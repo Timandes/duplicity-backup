@@ -72,8 +72,8 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
      }
     }
     stage=await privateTemp();repo=await repository(uid,g,signal,kind==='backup');await ensureSpace(stage);
-    const result=await operation({t,g,signal,stage,repo});run.state='succeeded';run.finishedAt=new Date().toISOString();await store.saveRun(run);return result;
-   }catch(e){run.state=e.code==='operation_interrupted'?'interrupted':'failed';run.detail=safeDetails.has(e.code)?e.code:'cli_failed';run.finishedAt=new Date().toISOString();await store.saveRun(run);throw Object.assign(new Error(run.detail),{code:run.detail,status:e.status??502});}
+    const result=await operation({t,g,signal,stage,repo});if(!context){run.state='succeeded';run.finishedAt=new Date().toISOString();await store.saveRun(run);}return result;
+   }catch(e){const detail=safeDetails.has(e.code)?e.code:'cli_failed';if(!context){run.state=e.code==='operation_interrupted'?'interrupted':'failed';run.detail=detail;run.finishedAt=new Date().toISOString();await store.saveRun(run);}throw Object.assign(new Error(detail),{code:detail,status:e.status??502});}
    finally{try{await repo?.close();if(stage)await fs.rm(stage,{recursive:true,force:true});}finally{leases.delete(lease);}}
   });
  }

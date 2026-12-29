@@ -13,4 +13,4 @@ docker exec -i "$task_name" node --input-type=module < docker/runtime-acceptance
 docker stop -t 45 "$task_name" >/dev/null
 docker rm "$task_name" >/dev/null
 start
-docker exec -i "$task_name" node --input-type=module -- --recreated < docker/runtime-acceptance.mjs
+docker exec -i "$task_name" node --input-type=module - --recreated < docker/runtime-acceptance.mjs
