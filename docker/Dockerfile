@@ -9,6 +9,7 @@ COPY scripts/build_runtime.py scripts/__init__.py ./scripts/
 COPY upstream/runtime-amd64.lock.json ./upstream/
 COPY packages/runtime ./packages/runtime/
 COPY inputs/*.deb inputs/*.whl ./inputs/
+COPY LICENSE ./
 RUN python3 -m scripts.build_runtime stage --inputs inputs --destination /opt/duplicity
 COPY docker/install-rclone.py docker/rclone.lock.json ./docker/
 COPY licenses/rclone-COPYING ./licenses/

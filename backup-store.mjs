@@ -42,7 +42,7 @@ export function createStore({stateDir,clock=Date.now}){
     try{for(const t of rows('tasks'))put('tasks',{...t,type:'backup',schedule:null,execution:{timeoutSeconds:21600,overlapPolicy:'skip'},retention:{mode:'all'},executionRevision:1,scheduleRevision:1});db.exec('PRAGMA user_version=2; COMMIT;');}catch(e){db.exec('ROLLBACK;');throw e;}
    }
    if(db.prepare('PRAGMA user_version').get().user_version!==2||db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('storage_unavailable',503);
-   for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',{...r,state:r.state==='queued'?'canceled':'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
+   for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',r.kind==='backup'&&typeof r.backupSucceededAt==='string'&&Number.isFinite(Date.parse(r.backupSucceededAt))?{...r,state:'succeeded',detail:undefined,retention:{state:'warning',detail:'retention_uncertain'},finishedAt:new Date(clock()).toISOString()}:{...r,state:r.state==='queued'?'canceled':'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
   })().catch(async()=>{db?.close();db=undefined;await handle?.close();handle=undefined;fail('storage_unavailable',503);});return opening;
  }
  const rows=table=>db.prepare('SELECT body FROM '+table+' ORDER BY rowid').all().map(r=>JSON.parse(r.body));
@@ -56,7 +56,7 @@ export function createStore({stateDir,clock=Date.now}){
   db.prepare('INSERT INTO generations VALUES(?,?,?,?)').run(g.id,g.taskId,g.targetId,JSON.stringify(g));return g;
  }
  function saveGeneration(g){db.prepare('UPDATE generations SET body=? WHERE id=?').run(JSON.stringify(g),g.id);}
- function taskPublic(t){const g=get('generations',t.generationId??t.config?.generationId),last=rows('runs').filter(r=>r.taskId===t.id&&r.generationId===g.id).at(-1);return {...t,...(t.type==='restore'?{}:{options:publicOptions(t.options)}),state:last?.state??'idle',lastRun:last,activeRuns:rows('runs').filter(r=>r.taskId===t.id&&['queued','running','stopping'].includes(r.state))};}
+ function taskPublic(t){const g=get('generations',t.generationId??t.config?.generationId),last=rows('runs').filter(r=>r.taskId===t.id&&r.generationId===g.id&&r.kind===(t.type??'backup')).at(-1);return {...t,...(t.type==='restore'?{}:{options:publicOptions(t.options)}),state:last?.state??'idle',lastRun:last,activeRuns:rows('runs').filter(r=>r.taskId===t.id&&['queued','running','stopping'].includes(r.state))};}
  const targetPublic=t=>({...publicTarget(t),taskCount:rows('tasks').filter(a=>a.targetId===t.id).length});
  function updateTargetData(old,next){
   put('targets',next);
