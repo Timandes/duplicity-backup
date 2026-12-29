@@ -13,7 +13,7 @@ import {createRcloneSources} from './backup-rclone-sources.mjs';
 const within=(root,p)=>{const r=relative(root,p);return r===''||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
 const safeDetails=new Set(['rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention']);
 export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createRcloneConfig({directory:store.stateDir,obscure:value=>engine.obscure(value)}),rcloneSources=createRcloneSources({shares}),fileOps={stageSource,publishRestore,openLocalRepository,openLocalTarget,preflightRestore},operationTimeout=6*60*60*1000,personalImport=true}){
- const previews=new Map();const leases=new Set(),operations=new Set();let busy=false,closed=false;const lifetime=new AbortController();let active;
+ const deadlines=new WeakMap(),previews=new Map();const leases=new Set(),operations=new Set();let busy=false,closed=false;const lifetime=new AbortController();let active;
  async function exclusive(fn){if(closed)fail('operation_interrupted',409);if(busy)fail('operation_busy',409);busy=true;try{active=Promise.resolve().then(fn);return await active;}finally{active=null;busy=false;}}
  function tracked(fn){if(closed)fail('operation_interrupted',409);const p=Promise.resolve().then(fn);operations.add(p);p.finally(()=>operations.delete(p)).catch(()=>{});return p;}
  const operationSignal=request=>AbortSignal.any([lifetime.signal,...(request?[request]:[]),AbortSignal.timeout(operationTimeout)]);
@@ -34,7 +34,7 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
  }
  async function namedTask(uid,body){if(body.type==='restore'){await shares.resolve(uid,body.config?.shareId,'write');return {...body,name:optionalName(body.name)||'恢复到'+body.config.destination};}const grant=await shares.resolve(uid,body.shareId,'read');return {...body,name:optionalName(body.name,{code:'invalid_task'})||('备份'+grant.label).slice(0,260)};}
  async function remoteList(){const current=await syncRclone(),targets=await store.listTargets();return {...current,remotes:current.remotes.map(r=>({...r,targets:targets.filter(t=>t.kind==='rclone'&&t.remote===r.name).map(t=>({id:t.id,name:t.name,taskCount:t.taskCount}))}))};}
- async function run(g,args){return engine.run({...args,generation:g,...(g.target.kind==='rclone'?{rcloneConfigPath:await rcloneConfig.runtimePath(g.target)}:{})});}
+ async function run(g,args){return engine.run({...args,deadlineAt:deadlines.get(args.signal),generation:g,...(g.target.kind==='rclone'?{rcloneConfigPath:await rcloneConfig.runtimePath(g.target)}:{})});}
  async function privateTemp(){const made=await fs.mkdir(tempDir,{recursive:true,mode:0o700});if(made)await fs.chmod(tempDir,0o700);const st=await fs.lstat(tempDir);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);const p=await fs.mkdtemp(join(tempDir,'operation-'));await fs.chmod(p,0o700);return p;}
  function remoteRepository(g){
   const suffix='tasks/'+g.taskId+'/generations/'+g.id,target=g.target;
@@ -59,7 +59,7 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
    await syncRclone();
    const t=context?.task??await task(id,body.expectedRevision),g=context?.generation??await store.resolveGeneration(id,body.generationId??t.generationId);
    const lease=g.taskId+':'+g.id;if(leases.has(lease))fail('operation_busy',409);leases.add(lease);
-   const signal=operationSignal(requestSignal),run=context?.run??{id:randomUUID(),taskId:id,generationId:g.id,kind,state:'running',startedAt:new Date().toISOString()};
+   const signal=context?AbortSignal.any([lifetime.signal,...(requestSignal?[requestSignal]:[])]):operationSignal(requestSignal);if(context)deadlines.set(signal,Date.parse(context.run.deadlineAt));const run=context?.run??{id:randomUUID(),taskId:id,generationId:g.id,kind,state:'running',startedAt:new Date().toISOString()};
    await store.saveRun(run);let stage,repo;
    try{
     checkSignal(signal);const status=await engine.status();if(status.duplicity.state!=='ready')fail('cli_unavailable',503);if(g.target.kind==='rclone'&&status.rclone.state!=='ready')fail('rclone_unavailable',503);
@@ -128,7 +128,7 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
    if(!context||!t.retention||t.retention.mode==='all')return {completed:true};
    const points=await run(g,{operation:'points',repository:repo.url,repositoryFd:repo.fd,signal});if(!points.some(p=>!before.some(old=>old.id===p.id)))fail('invalid_collections',502);
    context.run.backupSucceededAt=new Date().toISOString();await store.saveRun(context.run);
-   try{const budget=AbortSignal.any([signal,AbortSignal.timeout(300000)]),plan=await run(g,{operation:'retention-preview',retention:t.retention,repository:repo.url,repositoryFd:repo.fd,signal:budget});
+   try{const budget=AbortSignal.any([signal,AbortSignal.timeout(300000)]);deadlines.set(budget,Math.min(deadlines.get(signal)??Infinity,Date.now()+300000));const plan=await run(g,{operation:'retention-preview',retention:t.retention,repository:repo.url,repositoryFd:repo.fd,signal:budget});
     if(plan.chains.length)await run(g,{operation:'retention-clean',retention:t.retention,expectedRetention:collectionDigest(plan),repository:repo.url,repositoryFd:repo.fd,signal:budget});
     const after=await run(g,{operation:'points',repository:repo.url,repositoryFd:repo.fd,signal:budget}),deleted=new Set(plan.chains.flatMap(c=>c.points));
     if(collectionDigest(after.map(p=>p.id).sort())!==collectionDigest(plan.points.filter(p=>!deleted.has(p)).sort()))fail('publication_uncertain');

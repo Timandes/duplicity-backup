@@ -31,6 +31,7 @@ COPY package.json package-lock.json ./
 COPY inputs/npm-*.tgz /tmp/npm-inputs/
 RUN npm cache add --ignore-scripts --no-audit /tmp/npm-inputs/*.tgz && npm ci --offline --omit=dev --ignore-scripts --no-audit
 FROM ${NODE_IMAGE} AS runtime
+LABEL org.opencontainers.image.title="Duplicity Backup" org.opencontainers.image.source="https://github.com/Timandes/duplicity-backup"
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=build /opt/duplicity /opt/duplicity

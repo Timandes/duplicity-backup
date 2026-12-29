@@ -27,12 +27,12 @@ export function createAutomation({store,execute,cron=createCronAdapter(),uid=pro
    const settings=await store.settings();
    for(let i=0;i<queue.length&&!closed;){
     const job=queue[i];
-    if([...active.values()].some(j=>j.key===job.key)||job.run.trigger==='schedule'&&[...active.values()].filter(j=>j.run.trigger==='schedule').length>=settings.scheduledConcurrency){i++;continue;}
+    if([...active.values()].some(j=>j.key===job.key||j.task.id===job.task.id)||job.run.trigger==='schedule'&&[...active.values()].filter(j=>j.run.trigger==='schedule').length>=settings.scheduledConcurrency){i++;continue;}
     const current=await store.resolveTask(job.task.id).catch(()=>null);
-    if(!current||current.executionRevision!==job.task.executionRevision){queue.splice(i,1);await persist(job,{state:'canceled',detail:'task_changed',finishedAt:iso()});continue;}
-    queue.splice(i,1);active.set(job.run.id,job);
-    await persist(job,{state:'running',startedAt:iso(),deadlineAt:new Date(Date.now()+job.task.execution.timeoutSeconds*1000).toISOString()});
-    job.timer=setTimeout(()=>abort(job,'cli_timeout'),job.task.execution.timeoutSeconds*1000);
+    if(!current||current.executionRevision!==job.task.executionRevision||job.run.trigger==='schedule'&&(!current.schedule?.enabled||current.scheduleRevision!==job.task.scheduleRevision)){queue.splice(i,1);await persist(job,{state:'canceled',detail:'task_changed',finishedAt:iso()});continue;}
+    queue.splice(i,1);if(Date.parse(job.run.deadlineAt)<=Date.now()){await persist(job,{state:'failed',detail:'cli_timeout',finishedAt:iso()});continue;}active.set(job.run.id,job);
+    await persist(job,{state:'running',startedAt:iso()});
+    job.timer=setTimeout(()=>abort(job,'cli_timeout'),Math.max(1,Date.parse(job.run.deadlineAt)-Date.now()));
     job.done=(async()=>{
      try{const result=await execute(job.uid,job.task,job.generation,job.run,job.controller.signal);if(job.reason&&!job.run.backupSucceededAt)throw Error(job.reason);await persist(job,{state:'succeeded',finishedAt:iso(),...(result?.retention?{retention:result.retention}:{})});}
      catch(e){const reason=job.reason??(details.has(e.code)?e.code:'cli_failed');await persist(job,job.run.backupSucceededAt?{state:'succeeded',retention:{state:'warning',detail:'retention_uncertain'},finishedAt:iso()}:{state:reason==='operation_interrupted'?'interrupted':'failed',detail:reason,finishedAt:iso()});}
@@ -49,10 +49,11 @@ export function createAutomation({store,execute,cron=createCronAdapter(),uid=pro
    await init();return locked(async()=>{
     if(closed)fail('operation_interrupted',409);keys(body,['expectedRevision','forceFull'],'invalid_task');
     const task=await store.resolveTask(id);if(trigger==='schedule'){
+     if(!task.schedule?.enabled)fail('task_changed',409);
      if(scheduleRevision!==undefined&&task.scheduleRevision!==scheduleRevision)fail('task_changed',409);
      if(occurrence&&(await store.listRuns(id)).some(r=>r.triggerKey===occurrence.triggerKey&&r.scheduleRevision===task.scheduleRevision))fail('operation_busy',409);
     }else if(task.revision!==body.expectedRevision)fail('task_changed',409);
-    const generation=await store.resolveGeneration(id),same=[...active.values(),...queue].filter(j=>j.task.id===id),run={id:randomUUID(),taskId:id,generationId:generation.id,kind:task.type,trigger,state:'queued',requestedAt:iso(),executionUid:user,executionRevision:task.executionRevision,scheduleRevision:task.scheduleRevision,targetName:generation.target.name,...occurrence};
+    const generation=await store.resolveGeneration(id),same=[...active.values(),...queue].filter(j=>j.task.id===id),run={id:randomUUID(),taskId:id,generationId:generation.id,kind:task.type,trigger,state:'queued',requestedAt:iso(),deadlineAt:new Date(Date.now()+task.execution.timeoutSeconds*1000).toISOString(),executionUid:user,executionRevision:task.executionRevision,scheduleRevision:task.scheduleRevision,targetName:generation.target.name,...occurrence};
     if(same.length&&task.execution.overlapPolicy==='skip'){await store.saveRun({...run,state:'skipped',detail:'operation_busy',finishedAt:iso()});return {...run,state:'skipped'};}
     for(const old of same){if(active.has(old.run.id)){abort(old,'operation_interrupted');await persist(old,{state:'stopping'});}else{queue.splice(queue.indexOf(old),1);await persist(old,{state:'canceled',detail:'operation_interrupted',finishedAt:iso()});}}
     const job={uid:user,task:structuredClone(task),generation:structuredClone(generation),run,key:generation.taskId+':'+generation.id,controller:new AbortController(),forceFull:body.forceFull===true};job.run.forceFull=job.forceFull;
@@ -60,7 +61,7 @@ export function createAutomation({store,execute,cron=createCronAdapter(),uid=pro
    });
   },
   async stop(taskId,runId){await init();return locked(async()=>{const job=active.get(runId)??queue.find(j=>j.run.id===runId);if(!job||job.task.id!==taskId)fail('run_not_found',404);if(active.has(runId)){abort(job,'operation_interrupted');return persist(job,{state:'stopping'});}queue.splice(queue.indexOf(job),1);return persist(job,{state:'canceled',detail:'operation_interrupted',finishedAt:iso()});});},
-  async saveSchedule(user,id,body){await init();keys(body,['schedule','expectedRevision'],'invalid_schedule');parseSchedule(body.schedule);const t=await store.saveSchedule(id,body.schedule,body.expectedRevision,user);await refresh();return t;},
+  async saveSchedule(user,id,body){await init();keys(body,['schedule','expectedRevision'],'invalid_schedule');parseSchedule(body.schedule);return locked(async()=>{const t=await store.saveSchedule(id,body.schedule,body.expectedRevision,user);for(let i=queue.length-1;i>=0;i--){const job=queue[i];if(job.task.id===id&&job.run.trigger==='schedule'){queue.splice(i,1);await persist(job,{state:'canceled',detail:'schedule_changed',finishedAt:iso()});}}await refresh();return t;});},
   previewSchedule:schedule=>{const value=parseSchedule(schedule);let after=Date.now();const occurrences=[];for(let i=0;i<5&&value?.enabled;i++){const next=nextOccurrence(value,after);occurrences.push(next);after=Date.parse(next);}return {occurrences};},
   async close(){if(closed)return;closed=true;cron.close();await initializing?.catch(()=>{});await serial;for(const job of queue.splice(0))await persist(job,{state:'canceled',detail:'operation_interrupted',finishedAt:iso()});for(const job of active.values())abort(job,'operation_interrupted');await Promise.all([...active.values()].map(j=>j.done));},
  };

@@ -27,7 +27,8 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
  return {
   async status(){if(statusCache&&Date.now()<statusUntil)return structuredClone(statusCache);return statusPending??=(async()=>{try{const path=await rclone(),cli=await version(cliPath,['--version']);if(cli.state==='ready'&&!/^duplicity 3\.2\.2(?:\s|$)/.test(cli.version))cli.state='unsupported';statusCache={duplicity:cli,rclone:path?{...await version(path,['version']),path}:{state:'missing'}};statusUntil=Date.now()+(cli.state==='ready'?60000:2000);return structuredClone(statusCache);}finally{statusPending=null;}})();},
   obscure:value=>obscurePassword(value,rclonePaths),
-  async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,signal,monitorPaths=[]}){
+  async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,deadlineAt,signal,monitorPaths=[]}){
+   if(deadlineAt!==undefined&&(!Number.isFinite(deadlineAt)||deadlineAt<=Date.now()))fail('cli_timeout',502);
    if(stopped||signal?.aborted)fail('operation_interrupted',409);
    if(!['backup','points','restore','retention-preview','retention-clean'].includes(operation)||!isAbsolute(cliPath))fail('invalid_operation');
    await privateDir(workDir);const runDir=await fs.realpath(await fs.mkdtemp(join(workDir,'run-')));await fs.chmod(runDir,0o700);
@@ -60,7 +61,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
      const abort=()=>stop('operation_interrupted');
      try{child=spawn(launcherPath,[cliPath,...args],{env,cwd:runDir,detached:true,shell:false,stdio:['ignore','pipe','pipe','pipe',repositoryFd??'ignore','pipe']});}catch{fail('cli_failed',502);}
      const done=new Promise(r=>child.once('close',r));const item={child,done};active.add(item);
-     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();const deadline=setTimeout(()=>stop('cli_timeout'),timeout);
+     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();const deadline=setTimeout(()=>stop('cli_timeout'),deadlineAt===undefined?timeout:Math.max(1,deadlineAt-Date.now()));
      const monitor=setInterval(()=>{checking=checking.then(async()=>{for(const path of [runDir,cache,...monitorPaths])await ensureSpace(path);}).catch(()=>stop('insufficient_space'));},100);
      child.once('error',()=>{failure??='cli_unavailable';});
      child.stdio[5].on('error',()=>{});

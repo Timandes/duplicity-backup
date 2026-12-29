@@ -70,6 +70,16 @@ jobs:
           IMAGE: ${{ steps.tags.outputs.name }}
           TAG: ${{ steps.tags.outputs.tag }}
         run: |
+          if [ "$TAG" != latest ]; then
+            if docker manifest inspect "$IMAGE:$TAG" >/tmp/existing-manifest.json 2>/tmp/manifest-error.log; then
+              echo "Refusing to replace immutable version $IMAGE:$TAG" >&2
+              exit 1
+            fi
+            if ! grep -Eiq 'manifest unknown|no such manifest|not found' /tmp/manifest-error.log; then
+              cat /tmp/manifest-error.log >&2
+              exit 1
+            fi
+          fi
           docker tag duplicity-backup:local "$IMAGE:$TAG"
           docker push "$IMAGE:$TAG"
       - uses: actions/upload-artifact@v4

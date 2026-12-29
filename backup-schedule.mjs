@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { createCronAdapter } from './backup-cron-adapter.mjs';
 
 const MINUTE = 60_000;
+const validZones=new Set(),nextCache=new Map();
 function invalid() {
   return Object.assign(new Error('Invalid schedule.'), { code: 'invalid_schedule', status: 400 });
 }
@@ -10,7 +11,8 @@ const only = (value, keys) => Reflect.ownKeys(value).every(key => keys.includes(
 const validTime = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 function zone(value) {
   if (typeof value !== 'string' || !/^[A-Za-z][A-Za-z0-9_+.-]*(?:\/[A-Za-z0-9_+.-]+)*$/.test(value)) throw invalid();
-  try { new Intl.DateTimeFormat('en', { timeZone: value }); } catch { throw invalid(); }
+  if(validZones.has(value))return value;
+  try { new Intl.DateTimeFormat('en', { timeZone: value });if(validZones.size>=512)validZones.delete(validZones.values().next().value);validZones.add(value); } catch { throw invalid(); }
   return value;
 }
 
@@ -77,8 +79,10 @@ function instant(value) {
 export function nextOccurrence(value, after) {
   const schedule = parseSchedule(value);
   if (!schedule?.enabled) return null;
+  const ms=instant(after),key=JSON.stringify(schedule),cached=nextCache.get(key);
+  if(cached&&ms>=cached.after&&ms<cached.next)return new Date(cached.next).toISOString();
   const adapter = createCronAdapter();
-  try { return new Date(adapter.next(schedule, instant(after))).toISOString(); }
+  try { const next=adapter.next(schedule,ms);if(nextCache.size>=512)nextCache.delete(nextCache.keys().next().value);nextCache.set(key,{after:ms,next});return new Date(next).toISOString(); }
   finally { adapter.close(); }
 }
 
