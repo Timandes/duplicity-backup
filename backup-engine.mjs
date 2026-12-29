@@ -1,3 +1,4 @@
+import {parseRetentionFrame} from './backup-retention.mjs';
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {spawn,execFile} from 'node:child_process';
@@ -26,14 +27,15 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
  return {
   async status(){const path=await rclone(),cli=await version(cliPath,['--version']);if(cli.state==='ready'&&!/^duplicity 3\.2\.2(?:\s|$)/.test(cli.version))cli.state='unsupported';return {duplicity:cli,rclone:path?{...await version(path,['version']),path}:{state:'missing'}};},
   obscure:value=>obscurePassword(value,rclonePaths),
-  async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,signal,monitorPaths=[]}){
+  async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,signal,monitorPaths=[]}){
    if(stopped||signal?.aborted)fail('operation_interrupted',409);
-   if(!['backup','points','restore'].includes(operation)||!isAbsolute(cliPath))fail('invalid_operation');
+   if(!['backup','points','restore','retention-preview','retention-clean'].includes(operation)||!isAbsolute(cliPath))fail('invalid_operation');
    await privateDir(workDir);const runDir=await fs.realpath(await fs.mkdtemp(join(workDir,'run-')));await fs.chmod(runDir,0o700);
    try{
     const home=await privateDir(join(runDir,'home')),tmp=await privateDir(join(runDir,'tmp')),cache=await privateDir(join(workDir,'cache-'+generation.id));
     const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,GNUPGHOME:await privateDir(join(runDir,'gpg')),TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:cache};
     const opts=generation.options,target=generation.target,creds=target.credentials??{};
+    if(expectedRetention!==undefined){if(!/^[a-f0-9]{64}$/.test(expectedRetention))fail('invalid_retention');env.DB_RETENTION_EXPECTED=expectedRetention;}
     if(opts.encryption)env.PASSPHRASE=opts.passphrase;
     if(creds.password)env.BACKEND_PASSWORD=creds.password;
     if(creds.accessKey)env.AWS_ACCESS_KEY_ID=creds.accessKey;if(creds.secretKey)env.AWS_SECRET_ACCESS_KEY=creds.secretKey;if(creds.sessionToken)env.AWS_SESSION_TOKEN=creds.sessionToken;
@@ -48,6 +50,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
     const args=['--name','duplicity-backup-'+generation.id,'--archive-dir',cache,'--tempdir',tmp,'--log-fd','3','--verbosity','notice','--num-retries','1',...(!opts.encryption?['--no-encryption']:[])];
     if(operation==='backup'){args.push('--allow-source-mismatch',...(!opts.compression?['--no-compression']:[]),'--volsize',String(opts.volumeSize),'--full-if-older-than',opts.fullIfOlderThan,...(forceFull?['full']:[]),source,repository);}
     else if(operation==='points')args.push('collection-status',repository);
+    else if(operation.startsWith('retention-')){if(!retention||!['chains','age'].includes(retention.mode))fail('invalid_retention');if(operation==='retention-clean')args.push('--force');args.push(retention.mode==='chains'?'remove-all-but-n-full':'remove-older-than',String(retention.count??retention.age),repository);}
     else {if(!/^\d{8}T\d{6}Z$/.test(time??''))fail('invalid_restore_point');args.push('restore','--time',time,repository,destination);}
     if(target.kind==='native'&&target.url.startsWith('sftp:'))args.unshift('--ssh-options=-oStrictHostKeyChecking=yes');
     return await new Promise((resolve,reject)=>{
@@ -71,7 +74,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
      child.once('close',async code=>{
       clearTimeout(deadline);clearInterval(monitor);signal?.removeEventListener('abort',abort);await starting;await checking;active.delete(item);
       if(failure||code!==0)return reject(Object.assign(new Error(failure??safeError(diagnostic)),{code:failure??safeError(diagnostic),status:502}));
-      try{if(operation==='restore'&&!parseCollections(machine).some(p=>p.id===time))fail('snapshot_not_allowed',409);resolve(operation==='points'?parseCollections(machine):{completed:true});}catch(e){reject(e);}
+      try{if(operation==='restore'&&!parseCollections(machine).some(p=>p.id===time))fail('snapshot_not_allowed',409);resolve(operation==='points'?parseCollections(machine):operation.startsWith('retention-')?parseRetentionFrame(machine):{completed:true});}catch(e){reject(e);}
      });
     });
    }finally{await fs.rm(runDir,{recursive:true,force:true});}

@@ -247,3 +247,26 @@ class BuildTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SnapshotDownloadTests(unittest.TestCase):
+    def test_removed_debian_artifact_uses_fixed_official_snapshot_and_same_hash(self):
+        import tempfile
+        import hashlib
+        import io
+        import urllib.error
+        from unittest.mock import patch
+        from scripts import build_runtime
+        content = b'fixed-package'
+        artifact = {'filename': 'sample.deb', 'url': 'https://security.debian.org/debian-security/pool/updates/main/s/sample/sample.deb', 'sha256': hashlib.sha256(content).hexdigest()}
+        class Response(io.BytesIO):
+            url = 'https://snapshot.debian.org/file/fixed/sample.deb'
+        calls = []
+        def open_url(url, **kwargs):
+            calls.append(url)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(url, 404, 'removed', None, None)
+            return Response(content)
+        with tempfile.TemporaryDirectory() as d, patch.object(build_runtime.urllib.request, 'urlopen', open_url):
+            build_runtime.download(artifact, Path(d))
+            self.assertEqual((Path(d) / 'sample.deb').read_bytes(), content)
+        self.assertEqual(calls[1], 'https://snapshot.debian.org/archive/debian-security/20261209T000000Z/pool/updates/main/s/sample/sample.deb')

@@ -8,7 +8,7 @@ export function RcloneSourceChooser({shares,onDiscover,onPreview,onDirty,busy,ch
  async function discover(){setChecking(true);setError('');try{found(await onDiscover());}catch(e){setError(e.code);}finally{setChecking(false);}}
  useEffect(()=>{let active=true;onDiscover().then(result=>{if(active)found(result);}).catch(e=>{if(active)setError(e.code);}).finally(()=>{if(active)setChecking(false);});return()=>{active=false;};},[]);
  return <>
-  <section aria-label="当前用户个人配置">
+  <section aria-label="当前用户个人配置" hidden={personal?.available===false}>
    <h3>导入当前用户的 rclone 配置</h3>
    <p className="caption">自动定位当前飞牛登录用户的标准配置位置。点击预览后读取，原文件和权限不变。</p>
    {checking?<p role="status">正在查找个人配置…</p>:error?<ErrorBox code={error}/>:<>
@@ -28,7 +28,7 @@ export function RcloneSourceChooser({shares,onDiscover,onPreview,onDirty,busy,ch
    </>}
    <div className="toolbar"><button type="button" className="primary" disabled={busy||checking||!personal?.sources.some(item=>item.id===id&&item.state==='ready')} onClick={()=>onPreview({source:{kind:'personal',id}})}>预览个人配置</button><button type="button" disabled={busy||checking} onClick={discover}>重新查找</button></div>
   </section>
-  <details className="limits"><summary>其他导入方式</summary>
+  <details className="limits" open={personal?.available===false}><summary>其他导入方式</summary>
    <form aria-label="从 NAS 文件导入" onSubmit={e=>{e.preventDefault();onPreview({source:{kind:'nas',shareId,path}});}}><fieldset disabled={busy}>
     <h3>从已授权的 NAS 目录导入</h3>
     <label>NAS 授权目录<RequiredMark/><select aria-label="NAS 配置所在目录" required value={shareId} onChange={e=>{setShareId(e.target.value);onDirty();}}><option value="">请选择目录</option>{shares.filter(s=>s.readable).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>

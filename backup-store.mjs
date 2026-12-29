@@ -4,7 +4,7 @@ import {join,isAbsolute,normalize} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {parseSchedule} from './backup-schedule.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {fail,parseTarget,parseTask,publicTarget,publicOptions,targetIdentity,sameRcloneConnection,renameRcloneRemote,rotateRcloneSecrets} from './backup-model.mjs';
+import {fail,parseTarget,parseTask,publicTarget,publicOptions,targetIdentity,sameRcloneConnection,renameRcloneRemote,rotateRcloneSecrets,parseRetention,parseExecution} from './backup-model.mjs';
 
 export function createStore({stateDir,clock=Date.now}){
  let db,opening,handle,identity,fileIdentity,closed=false;
@@ -33,7 +33,8 @@ export function createStore({stateDir,clock=Date.now}){
     CREATE TABLE tasks(id TEXT PRIMARY KEY,body TEXT NOT NULL);
     CREATE TABLE generations(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE RESTRICT,body TEXT NOT NULL);
     CREATE TABLE runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,body TEXT NOT NULL);
-    PRAGMA user_version=1; COMMIT;`);
+    CREATE TABLE settings(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+    PRAGMA user_version=2; COMMIT;`);
    if(db.prepare('PRAGMA user_version').get().user_version===1){
     const backup=join(stateDir,'backup.sqlite.v1.bak');
     try{await fs.copyFile(diskFile,backup,constants.COPYFILE_EXCL);await fs.chmod(backup,0o600);}catch(e){if(e.code!=='EEXIST')throw e;if(!privateStat(await fs.lstat(backup),false))throw e;}
@@ -97,6 +98,7 @@ export function createStore({stateDir,clock=Date.now}){
   resolveTask:id=>access(()=>get('tasks',id)),
   settings:()=>access(()=>rows('settings').find(s=>s.id==='global')??{scheduledConcurrency:2}),
   saveSettings:body=>access(()=>{if(!body||Object.keys(body).some(k=>k!=='scheduledConcurrency')||!Number.isInteger(body.scheduledConcurrency)||body.scheduledConcurrency<1||body.scheduledConcurrency>8)fail('invalid_settings');return put('settings',{id:'global',scheduledConcurrency:body.scheduledConcurrency});}),
+  saveTaskSettings:(id,body)=>access(()=>tx(()=>{const old=get('tasks',id);version(old,body.expectedRevision,'task_changed');if(Object.keys(body).some(k=>!['execution','retention','expectedRevision'].includes(k)))fail('invalid_task');const patch={};if(body.execution!==undefined)patch.execution=parseExecution(body.execution);if(body.retention!==undefined){if(old.type!=='backup')fail('invalid_retention');patch.retention=parseRetention(body.retention);}return taskPublic(put('tasks',{...old,...patch,revision:old.revision+1,executionRevision:old.executionRevision+(patch.execution&&JSON.stringify(old.execution)!==JSON.stringify(patch.execution)?1:0)}));})),
   saveSchedule:(id,schedule,expected,executionUid)=>access(()=>tx(()=>{const old=get('tasks',id);version(old,expected,'task_changed');return taskPublic(put('tasks',{...old,schedule:parseSchedule(schedule),...(executionUid===undefined?{}:{executionUid}),revision:old.revision+1,scheduleRevision:(old.scheduleRevision??1)+1}));})),
   createTask:body=>access(()=>tx(()=>{const parsed=parseTask(body),target=get('targets',parsed.targetId),task={id:randomUUID(),...parsed,revision:1,executionRevision:1,scheduleRevision:1,schedule:null};
    if(task.type==='restore'){const source=get('tasks',task.config.sourceTaskId),g=get('generations',task.config.generationId);if(source.type!=='backup'||g.taskId!==source.id||g.targetId!==task.targetId)fail('generation_not_found',404);}

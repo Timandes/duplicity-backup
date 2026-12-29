@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import urllib.parse
 import urllib.request
+import urllib.error
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -161,13 +162,24 @@ def download(artifact, inputs):
         verify_file(target, artifact["sha256"])
         return
     url = artifact["url"]
-    allowed = {"deb.debian.org", "security.debian.org", "files.pythonhosted.org", "static2.fnnas.com"}
+    allowed = {"deb.debian.org", "security.debian.org", "files.pythonhosted.org", "static2.fnnas.com", "snapshot.debian.org"}
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname not in allowed:
         raise BuildError(f"unexpected download origin: {url}")
     temporary = target.with_name(target.name + ".part")
     try:
-        with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as output:
+        try:
+            response = urllib.request.urlopen(url, timeout=120)
+        except urllib.error.HTTPError as error:
+            if error.code != 404 or parsed.hostname not in {"deb.debian.org", "security.debian.org"}:
+                raise
+            archive = "debian-security" if parsed.hostname == "security.debian.org" else "debian"
+            prefix = "/debian-security/" if archive == "debian-security" else "/debian/"
+            if not parsed.path.startswith(prefix):
+                raise BuildError("unexpected Debian package path")
+            snapshot = "https://snapshot.debian.org/archive/" + archive + "/20261209T000000Z/" + parsed.path[len(prefix):]
+            response = urllib.request.urlopen(snapshot, timeout=120)
+        with response, temporary.open("wb") as output:
             final = urllib.parse.urlsplit(response.url)
             if final.scheme != "https" or final.hostname not in allowed:
                 raise BuildError("unexpected download redirect")

@@ -8,7 +8,7 @@ import {createEngine} from './backup-engine.mjs';
 import {createWorkflow} from './backup-workflow.mjs';
 import {createShareProvider} from './backup-shares.mjs';
 export const PREFIX='/app/duplicity-backup';
-export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),engine,store,dist=fileURLToPath(new URL('./dist-fnos',import.meta.url)),workflow}={}){
+export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),engine,store,cliPath,personalImport=true,rcloneSources,dist=fileURLToPath(new URL('./dist-fnos',import.meta.url)),workflow}={}){
  const app=express();app.disable('x-powered-by');app.enable('case sensitive routing');app.enable('strict routing');
  const key=randomBytes(32),single=(req,name)=>req.headersDistinct?.[name]?.length===1?req.headersDistinct[name][0]:undefined;
  const csrf=req=>createHmac('sha256',key).update(single(req,'x-trim-userid')).digest();
@@ -17,7 +17,7 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
   if(!/^(0|[1-9]\d{0,9})$/.test(uid??'')||Number(uid)>0xfffffffe||!['true','false'].includes(admin))return res.status(401).json({error:'invalid_gateway_identity'});
   if(admin!=='true')return res.status(403).json({error:'administrator_required'});req.uid=Number(uid);next();
  });
- const api=workflow??createWorkflow({store:store??createStore({stateDir}),engine:engine??createEngine({workDir:join(stateDir,'engine')}),shares,tempDir});app.locals.workflow=api;
+ const api=workflow??createWorkflow({store:store??createStore({stateDir}),engine:engine??createEngine({cliPath,workDir:join(stateDir,'engine')}),shares,tempDir,personalImport,rcloneSources});app.locals.workflow=api;
  app.get(PREFIX,(_req,res)=>res.redirect(308,PREFIX+'/'));
  app.get(PREFIX+'/api/status',async(req,res,next)=>{try{res.set('X-DB-CSRF',csrf(req).toString('hex'));res.json(await api.status());}catch(e){next(e);}});
  app.use(PREFIX+'/api',(req,res,next)=>{
@@ -43,6 +43,16 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
  app.post(PREFIX+'/api/rclone/remotes',action(r=>{const {name,...body}=r.body;return api.saveRclone(r.uid,name,{...body,create:true});}));
  app.put(PREFIX+'/api/rclone/remotes/:name',action(r=>api.saveRclone(r.uid,r.params.name,r.body)));
  app.delete(PREFIX+'/api/rclone/remotes/:name',action(r=>api.deleteRclone(r.uid,r.params.name,r.body)));
+ app.get(PREFIX+'/api/settings',action(()=>api.settings()));
+ app.put(PREFIX+'/api/settings',action(r=>api.saveSettings(r.uid,r.body)));
+ app.get(PREFIX+'/api/scheduling',action(()=>api.scheduling()));
+ app.post(PREFIX+'/api/schedule/preview',action(r=>api.previewSchedule(r.uid,r.body)));
+ app.put(PREFIX+'/api/tasks/:id/settings',action(r=>api.saveTaskSettings(r.uid,r.params.id,r.body)));
+ app.put(PREFIX+'/api/tasks/:id/schedule',action(r=>api.saveSchedule(r.uid,r.params.id,r.body)));
+ app.post(PREFIX+'/api/tasks/:id/retention/preview',action(r=>api.previewRetention(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/tasks/:id/retention/clean',action(r=>api.cleanRetention(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/tasks/:id/execute',action(r=>api.submit(r.uid,r.params.id,r.body)));
+ app.post(PREFIX+'/api/tasks/:id/runs/:runId/stop',action(r=>api.stopRun(r.uid,r.params.id,r.params.runId)));
  app.post(PREFIX+'/api/tasks',action(r=>api.createTask(r.uid,r.body)));
  app.put(PREFIX+'/api/tasks/:id',action(r=>api.updateTask(r.uid,r.params.id,r.body)));
  app.delete(PREFIX+'/api/tasks/:id',action(r=>api.deleteTask(r.uid,r.params.id,r.body)));
