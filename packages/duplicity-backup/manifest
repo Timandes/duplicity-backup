@@ -1,0 +1,14 @@
+appname=duplicity-backup
+version=0.1.12
+display_name=Duplicity Backup
+desc=Duplicity 全量/增量备份、恢复点与新目录恢复
+maintainer=Timandes
+maintainer_url=https://github.com/Timandes/fnos-duplicity-backup
+distributor=Timandes
+platform=x86
+source=thirdparty
+desktop_uidir=ui
+desktop_applaunchname=duplicity-backup.main
+install_dep_apps=nodejs_v22
+os_min_version=1.2.0401
+ctl_stop=true

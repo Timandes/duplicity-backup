@@ -1,0 +1,70 @@
+name: Validate and build FPK
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        node: ['22.13.0', '22']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: python3 -m unittest discover -s tests -v
+      - name: Isolated personal-config reader and non-root lifecycle
+        run: sudo env PATH="$PATH:/usr/sbin:/sbin" python3 scripts/check-personal-helper.py
+      - name: Fetch and stage hash-locked runtime
+        run: |
+          python3 -m scripts.build_runtime fetch --inputs inputs
+          python3 -m scripts.build_runtime stage --inputs inputs --destination dist/runtime-stage
+      - name: Optional external rclone CLI integration (test infrastructure only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rclone
+          sh scripts/smoke-runtime.sh "$PWD/dist/runtime-stage/app/bin/duplicity"
+      - name: Real application backup and restore (non-root)
+        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-engine.mjs
+      - name: Real managed rclone configuration and historical restore
+        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-rclone.mjs
+      - name: Browser configuration and HTTP integration
+        run: |
+          npm ci --prefix scripts/browser-tools
+          scripts/browser-tools/node_modules/.bin/playwright install --with-deps chromium
+          node scripts/check-browser.mjs
+          node scripts/check-browser.mjs --https
+          node scripts/check-ui-parity.mjs
+          node scripts/check-ui-parity.mjs --https
+      - name: Obtain official fnpack with locked SHA-256
+        run: |
+          python3 - <<'PY'
+          import json,hashlib,urllib.request,pathlib
+          item=next(x for x in json.loads(pathlib.Path('upstream/fnpack.lock.json').read_text())['artifacts'] if x['target']=='linux-amd64')
+          data=urllib.request.urlopen(item['url']).read()
+          assert hashlib.sha256(data).hexdigest()==item['sha256']
+          pathlib.Path('dist/fnpack').write_bytes(data)
+          pathlib.Path('dist/fnpack').chmod(0o700)
+          PY
+      - name: Build and verify actual FPK
+        run: |
+          python3 scripts/build-fpk.py --runtime-stage dist/runtime-stage --stage dist/fpk-stage --fnpack dist/fnpack --nosign
+          mkdir dist/unpacked
+          tar -xf dist/fpk/duplicity-backup.fpk -C dist/unpacked
+          mkdir dist/payload
+          tar -xf dist/unpacked/app.tgz -C dist/payload
+          DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-engine.mjs
+          DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-rclone.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs --https
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs --https
+      # Unsigned FPKs remain local test artifacts and are never published.

@@ -1,0 +1,60 @@
+import express from 'express';
+import {randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import fs from 'node:fs/promises';
+import {join} from 'node:path';
+import {createStore} from './backup-store.mjs';
+import {createEngine} from './backup-engine.mjs';
+import {createWorkflow} from './backup-workflow.mjs';
+import {createShareProvider} from './backup-shares.mjs';
+export const PREFIX='/app/duplicity-backup';
+export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),engine,store,dist=fileURLToPath(new URL('./dist-fnos',import.meta.url)),workflow}={}){
+ const app=express();app.disable('x-powered-by');app.enable('case sensitive routing');app.enable('strict routing');
+ const key=randomBytes(32),single=(req,name)=>req.headersDistinct?.[name]?.length===1?req.headersDistinct[name][0]:undefined;
+ const csrf=req=>createHmac('sha256',key).update(single(req,'x-trim-userid')).digest();
+ app.use(PREFIX,(req,res,next)=>{
+  res.set('Cache-Control','no-store');const uid=single(req,'x-trim-userid'),admin=single(req,'x-trim-isadmin');
+  if(!/^(0|[1-9]\d{0,9})$/.test(uid??'')||Number(uid)>0xfffffffe||!['true','false'].includes(admin))return res.status(401).json({error:'invalid_gateway_identity'});
+  if(admin!=='true')return res.status(403).json({error:'administrator_required'});req.uid=Number(uid);next();
+ });
+ const api=workflow??createWorkflow({store:store??createStore({stateDir}),engine:engine??createEngine({workDir:join(stateDir,'engine')}),shares,tempDir});app.locals.workflow=api;
+ app.get(PREFIX,(_req,res)=>res.redirect(308,PREFIX+'/'));
+ app.get(PREFIX+'/api/status',async(req,res,next)=>{try{res.set('X-DB-CSRF',csrf(req).toString('hex'));res.json(await api.status());}catch(e){next(e);}});
+ app.use(PREFIX+'/api',(req,res,next)=>{
+  if(req.method==='GET')return next();const origin=single(req,'origin'),token=single(req,'x-db-csrf'),host=single(req,'host');
+  // fnOS forwards Host using nginx $host, which removes the management port.
+  // The user/process CSRF token proves access to this gateway's status response;
+  // retain hostname validation and reject explicit cross-site Fetch Metadata.
+  let valid=false;try{const o=new URL(origin),proxy=new URL('http://'+host);valid=['http:','https:'].includes(o.protocol)&&o.origin===origin&&proxy.host===host&&o.hostname===proxy.hostname&&(!proxy.port||o.host===host);}catch{}
+  if(req.headersDistinct?.['sec-fetch-site']&&single(req,'sec-fetch-site')!=='same-origin')valid=false;
+  if(!valid||typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||!timingSafeEqual(Buffer.from(token,'hex'),csrf(req)))return res.status(403).json({error:'same_origin_required'});next();
+ });
+ app.use(PREFIX+'/api',express.json({limit:'128kb',strict:true}));
+ const action=fn=>async(req,res,next)=>{const controller=new AbortController();const cancel=()=>controller.abort();res.once('close',cancel);req.operationSignal=controller.signal;try{const result=await fn(req);if(!controller.signal.aborted)res.json(result);}catch(e){if(!controller.signal.aborted)next(e);}finally{res.removeListener('close',cancel);}};
+ for(const [path,fn] of [['shares',r=>api.listShares(r.uid)],['targets',()=>api.targets()],['tasks',()=>api.tasks()],['tasks/:id/generations',r=>api.generations(r.params.id)],['tasks/:id/runs',r=>api.runs(r.params.id)]])app.get(PREFIX+'/api/'+path,action(fn));
+ app.post(PREFIX+'/api/targets',action(r=>api.createTarget(r.uid,r.body)));
+ app.put(PREFIX+'/api/targets/:id',action(r=>api.updateTarget(r.uid,r.params.id,r.body)));
+ app.delete(PREFIX+'/api/targets/:id',action(r=>api.deleteTarget(r.uid,r.params.id,r.body)));
+ app.post(PREFIX+'/api/targets/:id/test',action(r=>api.testTarget(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.get(PREFIX+'/api/rclone/remotes',action(()=>api.rcloneRemotes()));
+ app.get(PREFIX+'/api/rclone/personal',action(r=>api.personalRclone(r.uid)));
+ app.post(PREFIX+'/api/rclone/import/preview',action(r=>api.previewRclone(r.uid,r.body)));
+ app.post(PREFIX+'/api/rclone/import',action(r=>api.importRclone(r.uid,r.body)));
+ app.post(PREFIX+'/api/rclone/remotes',action(r=>{const {name,...body}=r.body;return api.saveRclone(r.uid,name,{...body,create:true});}));
+ app.put(PREFIX+'/api/rclone/remotes/:name',action(r=>api.saveRclone(r.uid,r.params.name,r.body)));
+ app.delete(PREFIX+'/api/rclone/remotes/:name',action(r=>api.deleteRclone(r.uid,r.params.name,r.body)));
+ app.post(PREFIX+'/api/tasks',action(r=>api.createTask(r.uid,r.body)));
+ app.put(PREFIX+'/api/tasks/:id',action(r=>api.updateTask(r.uid,r.params.id,r.body)));
+ app.delete(PREFIX+'/api/tasks/:id',action(r=>api.deleteTask(r.uid,r.params.id,r.body)));
+ app.delete(PREFIX+'/api/tasks/:id/runs/:runId',action(r=>api.deleteRun(r.uid,r.params.id,r.params.runId,r.body)));
+ for(const operation of ['backup','points','restore'])app.post(PREFIX+'/api/tasks/:id/'+operation,action(r=>api[operation](r.uid,r.params.id,r.body,r.operationSignal)));
+ app.use(PREFIX,express.static(dist,{index:'index.html',redirect:false}));
+ app.use((error,_req,res,_next)=>{const code=typeof error.code==='string'&&/^[a-z][a-z_]+$/.test(error.code)?error.code:error.type==='entity.too.large'?'size_limit':'cli_failed';res.status(error.status>=400&&error.status<=599?error.status:500).json({error:code});});
+ return app;
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ process.umask(0o177);if(process.platform!=='linux'||process.getuid()===0)throw new Error('Requires non-root Linux application account.');
+ const state=join(process.env.TRIM_PKGVAR,'workflow'),app=createGatewayApp({stateDir:state,tempDir:join(process.env.TRIM_PKGTMP,'private')}),socket=process.env.DB_GATEWAY_SOCKET??join(process.env.TRIM_APPDEST,'duplicity-backup.sock');
+ const server=app.listen(socket,async()=>{await fs.chmod(socket,0o600);});
+ const stop=async()=>{server.close();await app.locals.workflow.close();await fs.rm(socket,{force:true});};process.once('SIGTERM',()=>stop().then(()=>process.exit(0)));process.once('SIGINT',()=>stop().then(()=>process.exit(0)));
+}

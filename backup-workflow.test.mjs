@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import {join} from 'node:path';
+import {createStore} from './backup-store.mjs';
+import {createWorkflow} from './backup-workflow.mjs';
+async function fixture(t,options={}){const root=await fs.mkdtemp(join(os.tmpdir(),'db-flow-'));const store=createStore({stateDir:join(root,'state')});const calls=[];
+const shares={list:async()=>[{id:'share-a',label:'数据',path:join(root,'shared'),readable:true,writable:true}],resolve:async(uid,id)=>{if(id!=='share-a')throw Object.assign(new Error(),{code:'authorization_required'});return (await shares.list())[0];},authorize:async()=>true};
+await fs.mkdir(join(root,'shared'));await fs.mkdir(join(root,'shared','source'));const engine={status:async()=>({duplicity:{state:'ready'},rclone:{state:'missing'}}),stop:async()=>{},run:async args=>{calls.push(args);if(args.operation==='points')return [{id:'20261212T010000Z',time:'2026-12-12T01:00:00.000Z',type:'full'}];return {completed:true};}};
+const flow=createWorkflow({store,engine,shares,tempDir:join(root,'tmp'),...options});t.after(async()=>{await flow.close();await fs.rm(root,{recursive:true,force:true});});const a=await flow.createTarget(1000,{name:'目标',kind:'local',shareId:'share-a',path:'archive'});const task=await flow.createTask(1000,{name:'备份',shareId:'share-a',source:'source',targetId:a.id,options:{}});return {root,store,flow,task,calls,shares,engine};}
+test('server-side personal preview is redacted and import revalidates UID and source bytes',async t=>{
+ const {createRcloneSources}=await import('./backup-rclone-sources.mjs');let content='[personal]\ntype=s3\nsecret_access_key=SERVER-ONLY-SECRET\n',reads=0;
+ const rcloneSources=createRcloneSources({shares:{},personal:{discover:async uid=>({sources:[{id:'standard',path:'/home/synthetic/.config/rclone/rclone.conf',state:'ready'}]}),read:async(uid,id)=>{assert.equal(uid,1000);assert.equal(id,'standard');reads++;return content;}}});
+ const {flow,root}=await fixture(t,{rcloneSources});await flow.personalRclone(1000);assert.equal(reads,0);
+ const preview=await flow.previewRclone(1000,{source:{kind:'personal',id:'standard'}});assert.equal(JSON.stringify(preview).includes('SERVER-ONLY-SECRET'),false);assert.ok(preview.sourceToken);
+ const body={sourceToken:preview.sourceToken,names:['personal'],expectedRevision:preview.revision};await assert.rejects(flow.importRclone(1001,body),{code:'rclone_source_expired'});
+ content+='region=changed\n';await assert.rejects(flow.importRclone(1000,body),{code:'rclone_source_changed'});assert.equal((await flow.rcloneRemotes()).remotes.length,0);
+ content=content.replace('region=changed\n','');await flow.importRclone(1000,body);assert.match(await fs.readFile(join(root,'state/rclone.conf'),'utf8'),/SERVER-ONLY-SECRET/);
+ await assert.rejects(flow.importRclone(1000,body),{code:'rclone_source_expired'});
+});
+test('stale revisions are rejected before executing CLI',async t=>{const {flow,task,calls}=await fixture(t);await assert.rejects(flow.backup(1000,task.id,{expectedRevision:99}),{code:'task_changed'});assert.equal(calls.length,0);});
+test('source nesting into local repository is rejected before any backup',async t=>{const {flow,task,store}=await fixture(t);const a=(await store.listTargets())[0];await flow.updateTarget(1000,a.id,{name:'目标',kind:'local',shareId:'share-a',path:'source/archive',expectedRevision:a.revision});const updated=(await store.listTasks())[0];await assert.rejects(flow.backup(1000,task.id,{expectedRevision:updated.revision}),{code:'nested_repository'});});
+test('restoring unknown recovery point is rejected and failure is recorded',async t=>{const {flow,task,store}=await fixture(t,{fileOps:{preflightRestore:async()=>{}}});const remote=await store.createTarget({name:'S3',kind:'native',url:'s3://test-bucket/archive',credentials:{}});const current=await store.updateTask(task.id,{name:task.name,shareId:task.shareId,source:task.source,targetId:remote.id,options:{},expectedRevision:task.revision});await assert.rejects(flow.restore(1000,task.id,{expectedRevision:current.revision,generationId:current.generationId,point:'20260101T010000Z',shareId:'share-a',destination:'new'}),{code:'snapshot_not_allowed'});const runs=await store.listRuns(task.id);assert.equal(runs[0].state,'failed');});
+test('no authorization prevents task creation',async t=>{const {flow,task}=await fixture(t);await assert.rejects(flow.createTask(1000,{...task,shareId:'missing'}),{code:'authorization_required'});});
+test('unnamed targets and tasks use the authorized share label on create and edit',async t=>{
+ const {flow,task}=await fixture(t);
+ const a=await flow.createTarget(1000,{kind:'local',shareId:'share-a',path:'archive'});assert.equal(a.name,'数据/archive');
+ const b=await flow.createTask(1000,{shareId:'share-a',source:'source',targetId:a.id});assert.equal(b.name,'备份数据');
+ const renamed=await flow.updateTask(1000,b.id,{name:'  custom  ',shareId:'share-a',source:'source',targetId:a.id,expectedRevision:b.revision});assert.equal(renamed.name,'custom');assert.equal(renamed.generationId,b.generationId);
+ const reset=await flow.updateTask(1000,b.id,{name:'  ',shareId:'share-a',source:'source',targetId:a.id,expectedRevision:renamed.revision});assert.equal(reset.name,'备份数据');assert.equal(reset.generationId,b.generationId);
+ const cleared=await flow.updateTarget(1000,a.id,{name:'',kind:'local',shareId:'share-a',path:'archive',expectedRevision:a.revision});assert.equal(cleared.name,'数据/archive');
+ await assert.rejects(flow.createTask(1000,{name:'\n',shareId:'share-a',source:'source',targetId:a.id}),{code:'invalid_task'});
+ assert.equal(task.name,'备份');
+});
+test('target connection test reads metadata without creating a task or writing backups',async t=>{
+ const {flow,store,calls}=await fixture(t);const remote=await flow.createTarget(1000,{name:'远端',kind:'native',url:'s3://test-bucket/archive',credentials:{}});
+ assert.deepEqual(await flow.testTarget(1000,remote.id,{expectedRevision:remote.revision}),{state:'readable'});assert.equal(calls.at(-1).operation,'points');assert.equal((await store.listTasks()).length,1);
+});
+async function useRemote(f){const a=await f.store.createTarget({name:'远端',kind:'native',url:'s3://bucket/archive',credentials:{}});return f.store.updateTask(f.task.id,{name:f.task.name,source:f.task.source,shareId:f.task.shareId,targetId:a.id,options:{},expectedRevision:f.task.revision});}
+test('dot-prefixed child names do not bypass source and repository nesting protection',async t=>{
+ const f=await fixture(t),a=(await f.store.listTargets())[0];await f.flow.updateTarget(1000,a.id,{name:a.name,kind:'local',shareId:a.shareId,path:'source/..archives',expectedRevision:a.revision});const updated=(await f.store.listTasks())[0];await assert.rejects(f.flow.backup(1000,f.task.id,{expectedRevision:updated.revision}),{code:'nested_repository'});
+});
+test('request cancellation covers source staging before any CLI write',async t=>{
+ const f=await fixture(t,{fileOps:{stageSource:async(_root,_path,_stage,_auth,{signal})=>{await new Promise(r=>setTimeout(r,80));if(signal.aborted)throw Object.assign(new Error(),{code:'operation_interrupted'});return {sourcePath:'/synthetic'};}}}),task=await useRemote(f),controller=new AbortController();
+ const pending=f.flow.backup(1000,task.id,{expectedRevision:task.revision},controller.signal);setTimeout(()=>controller.abort(),10);await assert.rejects(pending,{code:'operation_interrupted'});assert.equal(f.calls.length,0);
+});
+test('restore target is checked before repository extraction',async t=>{
+ const f=await fixture(t,{fileOps:{preflightRestore:async()=>{throw Object.assign(new Error(),{code:'target_exists',status:409});}}}),task=await useRemote(f);
+ await assert.rejects(f.flow.restore(1000,task.id,{expectedRevision:task.revision,point:'20261212T010000Z',shareId:task.shareId,destination:'existing'}),{code:'target_exists'});assert.equal(f.calls.length,0);
+});
+test('source authorization is rechecked after staging before remote writes',async t=>{
+ let revoked=false;const f=await fixture(t,{fileOps:{stageSource:async()=>{revoked=true;return {sourcePath:'/synthetic'};}}}),task=await useRemote(f);
+ f.shares.authorize=async()=>{if(revoked)throw Object.assign(new Error(),{code:'authorization_required',status:403});return true;};
+ await assert.rejects(f.flow.backup(1000,task.id,{expectedRevision:task.revision}),{code:'authorization_required'});assert.equal(f.calls.length,0);
+});
+test('managed rclone file edits synchronize targets and retain historical endpoints',async t=>{
+ const {flow,store,root,calls}=await fixture(t);const initial=await flow.rcloneRemotes();
+ await flow.importRclone(1000,{config:'[cloud]\ntype=s3\nendpoint=https://old.example.test\nsecret_access_key=OLD',names:['cloud'],expectedRevision:initial.revision});
+ const target=await flow.createTarget(1000,{kind:'rclone',remote:'cloud',path:'archive'});const task=await flow.createTask(1000,{shareId:'share-a',source:'source',targetId:target.id});
+ let list=await flow.rcloneRemotes();await flow.saveRclone(1000,'cloud',{fields:{secret_access_key:'ROTATED',env_auth:'false'},expectedRevision:list.revision});let current=(await flow.tasks()).find(t=>t.id===task.id);assert.equal(current.generationId,task.generationId);
+ list=await flow.rcloneRemotes();await flow.saveRclone(1000,'cloud',{fields:{endpoint:'https://new.example.test'},expectedRevision:list.revision});current=(await flow.tasks()).find(t=>t.id===task.id);assert.notEqual(current.generationId,task.generationId);
+ assert.match((await store.resolveGeneration(task.id,task.generationId)).target.config,/old.example.test/);assert.match((await store.resolveGeneration(task.id,task.generationId)).target.config,/ROTATED/);
+ await assert.rejects(flow.deleteRclone(1000,'cloud',{expectedRevision:(await flow.rcloneRemotes()).revision}),{code:'rclone_in_use'});
+ assert.equal(JSON.stringify(await flow.rcloneRemotes()).includes('ROTATED'),false);assert.match(await fs.readFile(join(root,'state','rclone.conf'),'utf8'),/new.example.test/);
+});
+test('legacy same-name rclone targets migrate on startup without changing tasks or generations',async t=>{
+ const {flow,store,task:local}=await fixture(t);const config='[cloud]\ntype=s3\nendpoint=https://one.example.test';
+ const a=await store.createTarget({name:'legacy-a',kind:'rclone',remote:'cloud',path:'archive',config}),b=await store.createTarget({name:'legacy-b',kind:'rclone',remote:'cloud',path:'archive',config:config.replace('one.example','two.example')});
+ const first=await store.createTask({name:'first',shareId:'share-a',source:'source',targetId:a.id}),second=await store.createTask({name:'second',shareId:'share-a',source:'source',targetId:b.id});
+ const targets=await flow.targets();assert.notEqual(targets.find(t=>t.id===a.id).remote,targets.find(t=>t.id===b.id).remote);const tasks=await flow.tasks();assert.equal(tasks.find(t=>t.id===first.id).generationId,first.generationId);assert.equal(tasks.find(t=>t.id===second.id).generationId,second.generationId);assert.equal(tasks.find(t=>t.id===local.id).generationId,local.generationId);
+ const remotes=await flow.rcloneRemotes();assert.equal(remotes.remotes.length,2);assert.deepEqual(await flow.targets(),targets);
+});
+test('password rotation follows the same managed Remote across historical paths but not independent remotes',async t=>{
+ const {flow,store}=await fixture(t);let list=await flow.rcloneRemotes();await flow.importRclone(1000,{config:'[cloud]\ntype=s3\nendpoint=https://same.example.test\nsecret_access_key=OLD\n[other]\ntype=s3\nendpoint=https://same.example.test\nsecret_access_key=OTHER',names:['cloud','other'],expectedRevision:list.revision});
+ let target=await flow.createTarget(1000,{kind:'rclone',remote:'cloud',path:'old'});const task=await flow.createTask(1000,{shareId:'share-a',source:'source',targetId:target.id});const oldId=task.generationId;
+ target=await flow.updateTarget(1000,target.id,{kind:'rclone',remote:'cloud',path:'new',expectedRevision:target.revision});
+ list=await flow.rcloneRemotes();await flow.saveRclone(1000,'cloud',{fields:{secret_access_key:'NEW'},expectedRevision:list.revision});
+ let historical=await store.resolveGeneration(task.id,oldId);assert.equal(historical.target.path,'old');assert.match(historical.target.config,/NEW/);
+ target=(await flow.targets()).find(t=>t.id===target.id);await flow.updateTarget(1000,target.id,{kind:'rclone',remote:'other',path:'new',expectedRevision:target.revision});historical=await store.resolveGeneration(task.id,oldId);assert.match(historical.target.config,/NEW/);assert.doesNotMatch(historical.target.config,/OTHER/);
+ const changed=await flow.rcloneRemotes();await flow.saveRclone(1000,'cloud',{fields:{secret_access_key:'NEWER'},expectedRevision:changed.revision});assert.match((await store.resolveGeneration(task.id,oldId)).target.config,/NEWER/);assert.match((await store.resolveTarget(target.id)).config,/OTHER/);
+});
+test('legacy alias migration keeps historical paths connected for future credential rotation',async t=>{
+ const {flow,store}=await fixture(t);let target=await store.createTarget({name:'legacy',kind:'rclone',remote:'cloud',path:'old',config:'[cloud]\ntype=s3\nendpoint=https://same.example.test\nsecret_access_key=OLD'});const task=await store.createTask({name:'legacy',shareId:'share-a',source:'source',targetId:target.id});
+ await store.updateTarget(target.id,{name:'legacy',kind:'rclone',remote:'cloud',path:'new',config:target.config??'[cloud]\ntype=s3\nendpoint=https://same.example.test\nsecret_access_key=OLD',expectedRevision:target.revision});
+ target=(await flow.targets()).find(t=>t.id===target.id);const before=await flow.rcloneRemotes();await flow.saveRclone(1000,target.remote,{fields:{secret_access_key:'NEW'},expectedRevision:before.revision});const historical=await store.resolveGeneration(task.id,task.generationId);assert.equal(historical.target.path,'old');assert.equal(historical.target.remote,target.remote);assert.match(historical.target.config,/NEW/);
+});

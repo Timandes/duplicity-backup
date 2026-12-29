@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "duplicity-backup.main": {
+      "title": "Duplicity Backup",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/duplicity-backup",
+      "gatewaySocket": "duplicity-backup.sock",
+      "url": "/app/duplicity-backup",
+      "allUsers": false
+    }
+  }
+}

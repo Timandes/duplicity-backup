@@ -1,0 +1,49 @@
+/** Isolated Linux integration: only synthetic loopback SFTP repositories and credentials. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import {join} from 'node:path';
+import {spawn,spawnSync} from 'node:child_process';
+import {generateKeyPairSync} from 'node:crypto';
+import {pathToFileURL,fileURLToPath} from 'node:url';
+const moduleRoot=process.env.DB_MODULE_ROOT??fileURLToPath(new URL('../',import.meta.url));
+const {createEngine,findSystemRclone}=await import(pathToFileURL(join(moduleRoot,'backup-engine.mjs')));
+const {createStore}=await import(pathToFileURL(join(moduleRoot,'backup-store.mjs')));
+const {createWorkflow}=await import(pathToFileURL(join(moduleRoot,'backup-workflow.mjs')));
+assert.equal(process.platform,'linux');assert.notEqual(process.getuid(),0);
+const binary=await findSystemRclone();assert.ok(binary,'test infrastructure must provide system rclone');
+const root=await fs.mkdtemp(join(os.tmpdir(),'db-real-rclone-')),shared=join(root,'shared');await fs.mkdir(shared);await fs.mkdir(join(shared,'source'));await fs.writeFile(join(shared,'source','中文.txt'),'persistent config first');
+const grant={id:'synthetic',label:'测试',path:shared,readable:true,writable:true},shares={list:async()=>[grant],resolve:async(_uid,id)=>{assert.equal(id,grant.id);return grant;},authorize:async(_uid,path)=>{assert.ok(path===shared||path.startsWith(shared+'/'));return true;}};
+const processes=[],captures=[];let flow;
+async function server(name){
+ const directory=join(root,name);await fs.mkdir(directory);const key=join(directory,'host-key'),pair=generateKeyPairSync('ed25519');await fs.writeFile(key,pair.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600});
+ const reserve=net.createServer();await new Promise(r=>reserve.listen(0,'127.0.0.1',r));const port=reserve.address().port;await new Promise(r=>reserve.close(r));
+ const child=spawn(binary,['serve','sftp',directory,'--addr','127.0.0.1:'+port,'--user','synthetic','--pass','test-password','--key',key,'--config','/dev/null','--cache-dir',join(directory,'cache')],{env:{PATH:'/usr/bin:/bin',HOME:directory},stdio:'ignore'});processes.push({child,done:new Promise(r=>child.once('close',r))});
+ let ready=false;for(let i=0;i<200;i++){if(child.exitCode!==null)break;ready=await new Promise(r=>{const socket=net.connect(port,'127.0.0.1');socket.once('connect',()=>{socket.destroy();r(true);});socket.once('error',()=>r(false));});if(ready)break;await new Promise(r=>setTimeout(r,20));}assert.ok(ready,'synthetic SFTP listener did not start');
+ const wire=b=>{const length=Buffer.alloc(4);length.writeUInt32BE(b.length);return Buffer.concat([length,b]);};const pub='ssh-ed25519 '+Buffer.concat([wire(Buffer.from('ssh-ed25519')),wire(pair.publicKey.export({type:'spki',format:'der'}).subarray(-32))]).toString('base64');return {port,knownHosts:'[127.0.0.1]:'+port+' '+pub};
+}
+function connect(){
+ const engine=createEngine({cliPath:process.env.DB_CLI,workDir:join(root,'engine')});const execute=engine.run.bind(engine);engine.run=args=>{if(args.generation.target.kind==='rclone')captures.push(args.rcloneConfigPath);return execute(args);};
+ return {engine,workflow:createWorkflow({store:createStore({stateDir:join(root,'state')}),engine,shares,tempDir:join(root,'temp')})};
+}
+try{
+ const first=await server('server-one'),second=await server('server-two');let connected=connect();flow=connected.workflow;const uid=process.getuid();process.umask(0o177);
+ const obscured=await connected.engine.obscure('test-password');const input='[archive]\ntype=sftp\nhost=127.0.0.1\nuser=synthetic\nport='+first.port+'\npass='+obscured+'\nknown_hosts_file=/not/imported/user/known_hosts\n';const userFile=join(root,'user.conf');await fs.writeFile(userFile,input);
+ let list=await flow.rcloneRemotes();await flow.importRclone(uid,{config:input,names:['archive'],expectedRevision:list.revision});list=await flow.rcloneRemotes();assert.equal(list.remotes[0].ready,false);
+ await flow.saveRclone(uid,'archive',{fields:{known_hosts:first.knownHosts},expectedRevision:list.revision});const persistent=join(root,'state','rclone.conf');assert.equal((await fs.stat(persistent)).mode&0o777,0o600);assert.equal(await fs.readFile(userFile,'utf8'),input);
+ const target=await flow.createTarget(uid,{kind:'rclone',remote:'archive',path:'backup'});let task=await flow.createTask(uid,{shareId:grant.id,source:'source',targetId:target.id,options:{volumeSize:1,encryption:true,passphrase:'synthetic-gpg'}});
+ try{await flow.backup(uid,task.id,{expectedRevision:task.revision});}catch(error){
+  // Synthetic-only diagnostic; never enabled by the application or used with user credentials.
+  const probe=spawnSync(binary,['lsd','archive:','--config',persistent],{encoding:'utf8',timeout:15000});console.error('Synthetic SFTP probe:',probe.status,probe.stdout,probe.stderr);
+  await fs.mkdir(join(root,'diagnostic-home'));await fs.chmod(join(root,'diagnostic-home'),0o700);const diagnostic=spawnSync(process.env.DB_CLI,['full','--no-encryption','--archive-dir',join(root,'diagnostic-cache'),'--tempdir',join(root,'diagnostic-home'),join(shared,'source'),'rclone://archive:/diagnostic'],{env:{PATH:'/usr/bin:/bin',HOME:join(root,'diagnostic-home'),RCLONE_CONFIG:persistent},encoding:'utf8',timeout:20000,maxBuffer:1024*1024});console.error('Synthetic CLI diagnostic:',diagnostic.status,diagnostic.stdout,diagnostic.stderr);throw error;
+ }console.log('Persisted configuration keys after full backup:',(await fs.readFile(persistent,'utf8')).split('\n').filter(line=>line.includes('=')).map(line=>line.split('=')[0].trim()));assert.equal(captures.at(-1),persistent);await new Promise(r=>setTimeout(r,1100));await fs.writeFile(join(shared,'source','中文.txt'),'persistent config second');await flow.backup(uid,task.id,{expectedRevision:task.revision});
+ const old=await flow.points(uid,task.id,{expectedRevision:task.revision});assert.equal(old.points.length,2);const oldGeneration=task.generationId;
+ list=await flow.rcloneRemotes();await flow.saveRclone(uid,'archive',{fields:{pass:'test-password'},expectedRevision:list.revision});assert.equal((await flow.tasks())[0].generationId,oldGeneration);
+ list=await flow.rcloneRemotes();await flow.saveRclone(uid,'archive',{fields:{port:String(second.port),known_hosts:second.knownHosts},expectedRevision:list.revision});task=(await flow.tasks())[0];assert.notEqual(task.generationId,oldGeneration);await flow.backup(uid,task.id,{expectedRevision:task.revision});assert.equal(captures.at(-1),persistent);
+ await flow.restore(uid,task.id,{generationId:oldGeneration,expectedRevision:task.revision,point:old.points[0].id,shareId:grant.id,destination:'old-restored'});assert.equal(await fs.readFile(join(shared,'old-restored','中文.txt'),'utf8'),'persistent config first');assert.ok(captures.at(-1).startsWith(join(root,'state','rclone-history')+'/'));
+ await flow.close();connected=connect();flow=connected.workflow;assert.equal((await flow.rcloneRemotes()).remotes.length,1);assert.equal((await flow.tasks())[0].generationId,task.generationId);
+ const points=await flow.points(uid,task.id,{expectedRevision:task.revision});assert.equal(points.points.length,1);await flow.restore(uid,task.id,{expectedRevision:task.revision,point:points.points[0].id,shareId:grant.id,destination:'after-restart'});assert.equal(await fs.readFile(join(shared,'after-restart','中文.txt'),'utf8'),'persistent config second');
+ assert.equal((await fs.stat(persistent)).mode&0o777,0o600);assert.equal(await fs.readFile(userFile,'utf8'),input);
+ console.log('PASS: real system rclone + persistent config, import, SSH pinning, full/incremental, GPG, password rotation, endpoint history restoration and restart');
+}finally{await flow?.close();for(const item of processes){item.child.kill('SIGTERM');await item.done;}await fs.rm(root,{recursive:true,force:true});}

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+: "${TRIM_APPDEST:?}" "${TRIM_PKGVAR:?}"
+if [ "$(/usr/bin/id -u)" = 0 ]; then
+  [ "${TRIM_APPNAME:-}" = duplicity-backup ] || exit 1
+  export DB_GATEWAY_SOCKET="$TRIM_PKGVAR/service/gateway.sock"
+  exec /usr/sbin/runuser --preserve-environment -u duplicity-backup -- /var/apps/nodejs_v22/target/bin/node "$TRIM_APPDEST/server/$1" "${2:-}"
+fi
+exec /var/apps/nodejs_v22/target/bin/node "$TRIM_APPDEST/server/$1" "${2:-}"

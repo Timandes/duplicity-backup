@@ -1,0 +1,6 @@
+Duplicity Backup
+Copyright 2026 Timandes White
+
+UI, fnOS integration and file helpers adapted from Timandes/fnos-proxmox-backup (Apache-2.0).
+Runtime builder adapted from Timandes/fnos-duplicity (MIT); original license in licenses/runtime-builder-MIT.txt.
+Bundled components retain their respective licenses and source references.

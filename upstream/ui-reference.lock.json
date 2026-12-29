@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/Timandes/fnos-proxmox-backup",
+  "branch": "main",
+  "commit": "f7aa6fe405368752f146104498d058f53e4fd453",
+  "checkedAt": "2026-12-13",
+  "purpose": "UI layout and interaction reference; backup engine semantics remain duplicity-specific",
+  "files": {
+    "src/proxmox-backup-app.jsx": "46ccf92d87243b3389c2106531f18bb3cec5d135ff97de5b017740a7d9ab7d9a",
+    "src/proxmox-backup-ui.jsx": "48c7a69c124de3bf45c80deb20572b1eefde1b80da116b56cf402bd540bbca6f",
+    "src/proxmox-backup-targets.jsx": "b99eb99a402fefb86ef0d831bbd93d2bc187f3e485734294c52754e80e15ce33",
+    "src/proxmox-backup-panels.jsx": "f5c1d3537fb4157370842298cc5b5b5d08dfe965a57f8ab6cb011566e93d694b",
+    "src/proxmox-backup-connection-ui.jsx": "f24920e8870fed93101642f5145d47cecd8a45034732260f7ce4a3ed93ca778b",
+    "src/proxmox-backup-app.css": "aca2e38799a9fb7756c1d4a0434158a03d1f867f77b33e6722e1ab137f20ed24",
+    "src/proxmox-backup-ui-state.mjs": "9fd8d6a6a292753ac65a1ccdbe87631375c53d6f07419425fbb4d038766d49b9",
+    "src/proxmox-backup-workflow-api.mjs": "8b3abb78ae1c8cc51bd3efb8921aeff2dba1b39fb8cd5890aa01b427d6182a5c",
+    "src/proxmox-backup-automation.jsx": "ded32b955bbd474f6fee79c665643ecbad0436aca366942275d40ab1432ae041",
+    "src/proxmox-backup-diagnostics.jsx": "b8036343f4119944184fc6c4c750515fb3ba10dba787e446c33e40b484fe820a"
+  }
+}
