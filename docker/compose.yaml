@@ -1,0 +1,30 @@
+services:
+  duplicity-backup:
+    image: ${DB_IMAGE:-duplicity-backup:local}
+    user: "${DB_UID:-1000}:${DB_GID:-1000}"
+    restart: unless-stopped
+    stop_grace_period: 45s
+    ports:
+      - "${DB_BIND_ADDRESS:-127.0.0.1}:${DB_HOST_PORT:-4173}:4173"
+    volumes:
+      - type: bind
+        source: ${DB_DATA_PATH:-/srv/duplicity-backup/data}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DB_SOURCE_PATH:-/srv/duplicity-backup/source}
+        target: /shares/source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DB_RESTORE_PATH:-/srv/duplicity-backup/restore}
+        target: /shares/restore
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DB_REPOSITORY_PATH:-/srv/duplicity-backup/repository}
+        target: /shares/repository
+        bind:
+          create_host_path: false

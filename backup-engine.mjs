@@ -17,15 +17,15 @@ export async function obscurePassword(value,paths=SYSTEM_RCLONE_PATHS,execute=ex
  const path=await findSystemRclone(paths);if(!path)fail('rclone_unavailable',503);
  return new Promise((resolve,reject)=>{const child=execute(path,['obscure','-'],{env:{LC_ALL:'C',PATH:'/usr/bin:/bin',RCLONE_CONFIG:'/dev/null'},timeout:2500,maxBuffer:16384,killSignal:'SIGKILL'},(error,stdout)=>error?reject(Object.assign(new Error('cli_failed'),{code:'cli_failed',status:502})):resolve(stdout.trim()));child.stdin.on('error',()=>{});child.stdin.end(value);});
 }
-const version=(path,args)=>new Promise(resolve=>execFile(path,args,{env:{LC_ALL:'C',PATH:'/usr/bin:/bin'},timeout:2500,maxBuffer:16384,killSignal:'SIGKILL'},(error,stdout)=>resolve(error?{state:error.code==='ENOENT'?'missing':'failed'}:{state:'ready',version:stdout.trim().split('\n')[0]})));
+const version=(path,args)=>new Promise(resolve=>execFile(path,args,{env:{LC_ALL:'C',PATH:'/usr/bin:/bin'},timeout:30000,maxBuffer:16384,killSignal:'SIGKILL'},(error,stdout)=>resolve(error?{state:error.code==='ENOENT'?'missing':'failed'}:{state:'ready',version:stdout.trim().split('\n')[0]})));
 
-export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS,workDir,timeout=6*60*60*1000,launcherPath=defaultLauncher}={}){
- const active=new Set();let stopped=false;
+export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS,workDir,timeout=6*60*60*1000,launcherPath=defaultLauncher,caFile}={}){
+ const active=new Set();let stopped=false,statusPending,statusCache,statusUntil=0;
  const rclone=()=>findSystemRclone(rclonePaths);
  async function privateDir(path){const made=await fs.mkdir(path,{recursive:true,mode:0o700});if(made)await fs.chmod(path,0o700);const st=await fs.lstat(path);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);return path;}
  function kill(child){try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}}
  return {
-  async status(){const path=await rclone(),cli=await version(cliPath,['--version']);if(cli.state==='ready'&&!/^duplicity 3\.2\.2(?:\s|$)/.test(cli.version))cli.state='unsupported';return {duplicity:cli,rclone:path?{...await version(path,['version']),path}:{state:'missing'}};},
+  async status(){if(statusCache&&Date.now()<statusUntil)return structuredClone(statusCache);return statusPending??=(async()=>{try{const path=await rclone(),cli=await version(cliPath,['--version']);if(cli.state==='ready'&&!/^duplicity 3\.2\.2(?:\s|$)/.test(cli.version))cli.state='unsupported';statusCache={duplicity:cli,rclone:path?{...await version(path,['version']),path}:{state:'missing'}};statusUntil=Date.now()+(cli.state==='ready'?60000:2000);return structuredClone(statusCache);}finally{statusPending=null;}})();},
   obscure:value=>obscurePassword(value,rclonePaths),
   async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,signal,monitorPaths=[]}){
    if(stopped||signal?.aborted)fail('operation_interrupted',409);
@@ -36,6 +36,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
     const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,GNUPGHOME:await privateDir(join(runDir,'gpg')),TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:cache};
     const opts=generation.options,target=generation.target,creds=target.credentials??{};
     if(expectedRetention!==undefined){if(!/^[a-f0-9]{64}$/.test(expectedRetention))fail('invalid_retention');env.DB_RETENTION_EXPECTED=expectedRetention;}
+    if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');env.SSL_CERT_FILE=caFile;env.REQUESTS_CA_BUNDLE=caFile;env.AWS_CA_BUNDLE=caFile;}
     if(opts.encryption)env.PASSPHRASE=opts.passphrase;
     if(creds.password)env.BACKEND_PASSWORD=creds.password;
     if(creds.accessKey)env.AWS_ACCESS_KEY_ID=creds.accessKey;if(creds.secretKey)env.AWS_SECRET_ACCESS_KEY=creds.secretKey;if(creds.sessionToken)env.AWS_SESSION_TOKEN=creds.sessionToken;

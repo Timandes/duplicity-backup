@@ -66,3 +66,10 @@ test('rclone execution uses the supplied persistent configuration path and keeps
  await engine.run({operation:'backup',generation:{...generation,target:{kind:'rclone',remote:'cloud',config:'[cloud]\ntype=s3'}},rcloneConfigPath:config,source:'/synthetic',repository:'rclone://cloud:/archive'});
  const observed=JSON.parse(await fs.readFile(capture,'utf8'));assert.equal(observed.config,config);assert.equal(observed.args.some(a=>a.includes('PRIVATE')),false);assert.match(await fs.readFile(config,'utf8'),/PRIVATE/);
 });
+test('cold Python startup has a bounded realistic probe budget and concurrent callers share one probe',async t=>{
+ const {dir,engine}=await fixture(t,"setTimeout(()=>console.log('duplicity 3.2.2'),3000);");
+ const before=Date.now();const [a,b]=await Promise.all([engine.status(),engine.status()]);assert.equal(a.duplicity.state,'ready');assert.equal(b.duplicity.state,'ready');assert.ok(Date.now()-before<7000);const hot=Date.now();await engine.status();assert.ok(Date.now()-hot<500);
+});
+test('explicit trusted CA is passed to verified TLS clients without disabling verification',async t=>{
+ const {dir}=await fixture(t,'');const cli=join(dir,'ca-cli'),capture=join(dir,'ca-capture'),ca=join(dir,'ca.pem');await fs.writeFile(ca,'synthetic CA');await fs.writeFile(cli,'#!'+process.execPath+'\nimport fs from "node:fs";fs.writeFileSync('+JSON.stringify(capture)+',JSON.stringify({ssl:process.env.SSL_CERT_FILE,requests:process.env.REQUESTS_CA_BUNDLE,aws:process.env.AWS_CA_BUNDLE,insecure:process.env.NODE_TLS_REJECT_UNAUTHORIZED}));',{mode:0o700});const engine=createEngine({cliPath:cli,workDir:join(dir,'ca-work'),caFile:ca});t.after(()=>engine.stop());await engine.run({operation:'backup',generation,repository:'file:///synthetic',source:'/synthetic'});assert.deepEqual(JSON.parse(await fs.readFile(capture,'utf8')),{ssl:ca,requests:ca,aws:ca});
+});

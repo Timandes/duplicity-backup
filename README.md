@@ -1,119 +1,107 @@
 # Duplicity Backup
 
-飞牛 fnOS 的独立目录备份应用。内置 duplicity 3.2.2 及其 Python/GnuPG 私有运行环境，界面与飞牛接入复用 [fnos-proxmox-backup](https://github.com/Timandes/fnos-proxmox-backup)，运行环境构建复用 [fnos-duplicity](https://github.com/Timandes/fnos-duplicity)。**rclone 使用 fnOS 内置程序，FPK 不包含 rclone，也不依赖独立的 rclone/duplicity FPK。**
+独立运行的 Duplicity 文件备份图形应用。产品流程参考 [proxmox-backup](https://github.com/Timandes/proxmox-backup)，目标与引擎继承 [fnos-duplicity-backup](https://github.com/Timandes/fnos-duplicity-backup) 最新个人配置导入分支。支持手动/定时备份、独立恢复任务、完整链保留和应用持久 rclone 配置。
 
-应用版本 0.1.12，包名 `duplicity-backup`，x86-64，要求 fnOS 1.2.0401+ 与 `nodejs_v22`（Node 22.13+）。本项目是第三方应用。
+本项目独立测试与发布；业务代码保持原相对路径，成熟后回移植 fnOS。首版镜像版本 **0.1.0**，架构 **linux/amd64**。源码继承的 fnOS 打包版本仍为 0.1.12，镜像版本记录在 [docker/version.json](docker/version.json)。
+
+## 启动
+
+宿主需要 Docker、Compose，以及现有来源目录。先按实际运行身份准备三个独立目录：
+
+```sh
+sudo install -d -o 1000 -g 1000 -m 0700 /srv/duplicity-backup/data
+sudo install -d -o 1000 -g 1000 -m 0755 /srv/duplicity-backup/restore /srv/duplicity-backup/repository
+cp .env.example .env
+```
+
+在 `.env` 填写来源、恢复、本地仓库和数据路径，再启动本地构建的镜像：
+
+```sh
+bash docker/build.sh -t duplicity-backup:local
+docker compose --env-file .env -f docker/compose.yaml up -d
+```
+
+访问 [http://127.0.0.1:4173/app/duplicity-backup/](http://127.0.0.1:4173/app/duplicity-backup/)。默认仅监听宿主回环地址；远程部署可修改 `DB_BIND_ADDRESS`。**访问入口即可管理全部备份和凭据**，应用没有内置账号系统；登录和 HTTPS 可由部署环境的反向代理提供。
+
+镜像发布后可把 `DB_IMAGE` 改为自己的 `ghcr.io/<owner>/<repo>:0.1.0`。本地实现不代表远端仓库、公开镜像或 Release 已创建。
 
 ## 使用
 
-通过飞牛桌面以管理员身份打开应用，并在应用设置中授权来源、备份目标和恢复目标共享目录。每次文件操作重新检查当前管理员 ACL；没有授权时不会执行文件操作。
+1. 在“备份目标”保存本地、原生 S3/SFTP/HTTPS WebDAV 或 rclone 目标。
+2. 创建备份任务：来源 → 目标 → 确认。唯一来源/目标自动选中，名称可留空，默认备份共享根目录。
+3. 立即备份后，在运行记录查看最终结果。受理后在后台继续，关闭浏览器不取消执行。
+4. 在任务详情设置计划、超时、重叠策略及保留规则。
+5. 在恢复点页选择当前或历史代次，创建独立恢复任务，再执行恢复。只恢复到尚不存在的新目录，拒绝覆盖。
 
-1. 在“备份目标”创建本地目录、Duplicity 原生远端或 rclone 远端目标。
-2. 在“备份任务”选择来源共享及相对路径，选择目标，设置 GPG 口令加密、压缩、卷大小和全量周期。
-3. 点击“立即备份”：首次全量，随后增量，超过全量周期时新建全量链。也可以选择本次强制全量。
-4. 在“恢复点与恢复”选择任务和仓库代次，读取远端恢复点，再恢复到授权共享中的新目录。已有目录不会被覆盖。
+### 目录与权限
 
-任务名称留空使用“备份”＋共享目录名；目标名称留空使用目标位置。名称可在编辑时清空以恢复默认值。
+| 容器目录 | 用途 |
+| --- | --- |
+| `/data` | 私有 SQLite、凭据、rclone、历史、运行状态和暂存，须由运行 UID 持有并可写 |
+| `/shares/source` | 来源，只读挂载即可 |
+| `/shares/restore` | 恢复目标，须可写 |
+| `/shares/repository` | 可选本地备份仓库，须可写 |
 
-默认卷大小 200 MiB、全量周期 1W、压缩开启、加密关闭。应用不会自动删除旧链；首版不提供定时、保留清理或覆盖恢复。
+`/shares/<名称>` 的实际目录挂载自动出现在界面，不需要 fnOS 或授权 JSON。运行用户使用数字 UID/GID，目录权限由部署者设置；应用不会递归修改用户数据属主。`/data`、来源、恢复和本地仓库必须独立，不允许父子或别名重叠。Compose 不自动创建拼错的宿主路径。
 
-UI 保留参考项目的左导航、中央列表、右侧向导、窄屏抽屉与未保存提示。来源先按授权暂存，不是文件系统一致性快照；GUI 拒绝链接、硬链接及特殊文件，不承诺所有权/ACL/完整元数据保真。暂存文件沿用参考实现的复制时间，未改文件也可能被增量扫描，暂未优化这一性能开销。暂存和恢复需要实际可用空间；空间检查不是磁盘配额，也不对备份大小或文件数另设固定上限。
+来源会暂存后备份，不是文件系统一致性快照。沿用来源项目的链接、硬链接和特殊文件拒绝规则；不承诺 ACL、所有者及完整元数据保真。暂存和恢复需要额外磁盘空间，空间检查不是配额。来源被撤回或丢失后仍可读取远端点并恢复到其他可写目录。
 
-## 备份目标
+### 目标、加密与 rclone
 
-本地目录必须位于获授权的可写共享内，并与来源相互独立。每个任务/代次使用 `tasks/<taskUUID>/generations/<generationUUID>`，不同任务不混写同一备份链。
+- 本地仓库按 `tasks/<任务UUID>/generations/<代次UUID>` 隔离，不同任务不会混写备份链。
+- 原生目标接受 `s3://bucket/path`、`sftp://host/path`、`webdavs://host/path`。凭据独立填写；SFTP 必须核对 known_hosts，TLS/SSH 不能跳过身份验证。
+- rclone 目标引用应用的持久 `rclone.conf`。支持 S3、SFTP、WebDAV、SMB 的受控字段；可创建、编辑、删除 Remote，或上传/粘贴/从挂载目录复制导入已有明文配置。
+- 导入先脱敏预览、选择条目，同名替换必须确认；源文件不改写、不持续同步。Docker 隐藏 fnOS 个人 HOME 自动发现入口，不扫描宿主 HOME。
+- 不支持的后端、外部命令、任意本地文件引用和 OAuth 向导不会被静默当作有效配置使用。SFTP 固定禁用远端 shell/哈希探测。
+- 高级备份默认：压缩开启、卷大小 200 MiB、全量周期 1W、加密关闭。可启用 GPG 口令加密和 D/W/M/Y 周期；立即备份可强制全量。
+- 目录模式 0700、数据库/配置 0600；秘密不回显、不存浏览器、不放入命令行参数。这不属于静态加密；rclone obscure 也可还原。请保护并备份整个 `/data`，另存加密口令。
 
-原生远端支持 `s3://bucket/path`、`sftp://host/path`、`webdavs://host/path`；凭据在独立字段填写，不放入 URL。SFTP 需要独立核对的 known_hosts 主机密钥行。连接保持 TLS/SSH 身份验证，不提供跳过验证选项。
+来源、目标位置或内容选项变化创建新代次；旧位置和口令供历史恢复。只改名称、计划、执行设置或保留策略不创建代次。只轮换同一连接的密码保持仓库身份。恢复任务固定引用原代次，改当前目标不会使其漂移。
 
-rclone 使用应用专用的持久配置 `${TRIM_PKGVAR}/workflow/rclone.conf`。在“备份目标”下方的“rclone 配置”中，新建、编辑或删除 Remote；rclone 目标仅选择 Remote 与远端路径，不再逐目标粘贴配置。
+### 调度与后台执行
 
-导入默认根据当前飞牛登录 UID 的系统 HOME 自动检查 `.config/rclone/rclone.conf` 和旧版 `.rclone.conf`。检查只返回路径/状态；点击预览才读取，原文不会返回浏览器。确认导入重新检查用户读取权限和文件摘要；来源变化或五分钟预览过期需重新预览。自定义 `XDG_CONFIG_HOME`、`RCLONE_CONFIG` 和 `--config` 不能从服务环境推断，可通过“其他导入方式”选择已授权 NAS 目录并填写相对文件路径，或上传/粘贴 UTF-8 明文配置。
+支持每日、每周、每月指定日/月底及五段/六段 Cron，使用 IANA 时区并预览未来执行。事件按浏览器本地时区显示；保存和恢复点标识使用 UTC。
 
-预览后勾选要导入的 Remote；同名替换需要明确确认，未选条目与其他已有 Remote 保留。不支持的后端/字段标为不可导入，加密文件需先在自己的环境中导出明文。导入是一次复制，不改写用户原文件或权限、不继续同步，也没有直接引用入口。导入后的 Remote 供应用管理员共享使用。
+定时并发默认 2，可设 1–8；同任务支持 skip/replace。同仓库操作互斥，不同代次可以并行。停止、replace 和超时等待子进程退出后才释放执行槽。默认超时 21600 秒，可在执行设置修改。
 
-支持 S3、SFTP、WebDAV、SMB 网络后端及明确字段白名单，不接受 local/alias/union、外部命令、凭据辅助程序或任意本地文件引用。SFTP 的源 `known_hosts_file` 路径不会读取：导入后通过编辑 Remote 补充可信 known_hosts 主机密钥行，应用保存私有主机密钥文件，再写入标准 `known_hosts_file`。未补充时不能用于新目标。SFTP 配置固定禁用远端 shell/校验命令探测；导入的探测命令缓存替换为禁用值，保留 SSH 主机身份验证和 duplicity 自身的数据校验。
+重启不补跑、不重试，中断记录保留；恢复任务再次执行时若目录已存在将失败。关闭计划不停止正在运行的执行。请求受理不代表成功，以运行记录的最终状态为准。
 
-秘密字段不回显；编辑时可保留、替换或明确清除。WebDAV/SMB/SFTP 密码在 UI 中填写原文，后端通过系统 `rclone obscure -` 的 stdin 转换；导入的 `pass` 按已有 obscure 格式保留。obscure 可以还原，不能视为静态加密。需要 OAuth 的云端向导仍未提供。
+### 保留和清理
 
-配置文件由应用账号持有，目录 0700、文件 0600，严格拒绝符号链接/硬链接与宽松权限。保存采用临时文件、fsync、原子替换，并检查 revision；应用内备份/恢复期间禁止编辑。Remote 被当前目标引用时不能删除。所有管理员共享应用配置，不是按登录用户隔离。
+新旧任务默认保留全部。可选“保留最近 N 条完整链”或“按年龄清理旧链”，规则互斥。一条完整链＝一次全量及其后增量。
 
-旧版目标升级时自动迁入稳定的独立 Remote 别名，避免同名不同服务器冲突，保留任务和原仓库代次。位置变化建立新代次，密码轮换保留仓库身份。当前配置直接使用持久文件执行；SQLite 历史快照及应用私有历史配置文件保留旧位置的恢复能力。卸载仍需确认清除应用自身数据。
+保留设置不立即删除。成功备份确认新恢复点并持久记录检查点后，使用 Duplicity 原生规则清理当前代次。清理失败或结果不确定时，仍保留备份成功，显示警告，不自动重试。
 
-服务只检测系统 `/usr/bin/rclone`、`/usr/sbin/rclone`，不下载替代程序。应用状态分别显示 duplicity 与 rclone 可用性。rclone 缺失只影响 rclone 目标。NAS-11 / fnOS 1.2.0800 已确认使用 `/usr/bin/rclone`，其他固件仍需检查。
+“预览清理”只读，不保存、不删除；预览按完整链列出受影响点，支持翻页。确认时核对版本和远端集合，变化后必须重新预览。可以明确确认立即清理预览中的旧链；不能任意删除单个增量或活动链。年龄规则保留较新点仍依赖的链。
 
-## 配置、历史与生命周期
+删除任务/运行记录不会删除远端备份。恢复任务引用其来源时拒绝删除源任务；历史代次引用目标时拒绝删除目标。删除任务会删除应用保存的代次、口令及历史，须自行保留恢复信息。
 
-任务 UUID 不变，来源/目标位置/加密或压缩选项变化时创建新代次，旧代次保留原位置与加密口令供恢复。只改名称或轮换连接密码保留仓库身份；rclone 更换 endpoint/后端等位置配置会创建新代次。目标被当前任务或旧代次引用时不能删除。
-
-原生远端凭据、加密口令和 rclone 历史快照保存在应用账户私有 SQLite，当前 rclone 配置保存在专用持久文件，目录 0700、数据库及配置 0600；API 不回显秘密，不存入浏览器持久存储，不写入命令参数和日志。这不属于静态加密，多个管理员共享应用配置。删除任务会删除该任务的应用内代次、口令和历史，备份文件保留；请自行保存加密口令。
-
-Web 服务、备份及数据清理以非 root 应用账户运行，通过飞牛网关校验管理员与同源/CSRF；HTTP、HTTPS 均可使用。0.1.6 起生命周期声明 root 模式，核对构建锁定摘要、原子发布受保护的启动文件、恢复应用私有目录归属并准备窄辅助程序和网关 Socket 链接后降权。启动检查同时验证应用账户的实际写权限，兼容 fnOS TrimACL 的目录穿行行为。辅助程序只允许应用账户调用，接受可信网关 UID 和两个固定配置位置标识，不接受任意路径/命令；在打开任何用户文件前永久切换为该用户，拒绝链接/特殊文件/非本人所有的配置及超过64KiB的文件。原配置权限不变。当前 fnOS 个人文件授权只支持存储卷路径，不能覆盖系统 HOME，因此使用此受限组件。
-
-网关入口的 `duplicity-backup.sock` 是 root 持有的链接，实际 Socket 位于应用私有 `service/gateway.sock`、0600。每次 GUI 命令由子进程监督器跟踪全部后代（包含独立会话的 GPG agent），停止或服务异常退出时清理这些进程，升级保留配置；卸载向导明确确认后才清除应用私有数据。源文件、备份和已恢复目录保留。
-
-## 命令行
-
-安装后提供独立全局入口，不抢占独立 Duplicity 应用的 `duplicity` 链接：
-
-```sh
-duplicity-backup-cli --version
-duplicity-backup-cli full --no-encryption /path/to/source file:///path/to/backup
-/var/apps/duplicity-backup/target/bin/duplicity --help
-```
-
-CLI 以调用者身份运行，使用调用者的 HOME/GPG/rclone 配置；GUI 使用应用私有配置。命令行符号链接支持等能力与上游一致。
-
-## 开发与构建
+## 开发、测试与发布
 
 ```sh
 npm ci
-npm run build
 npm test
 python3 -m unittest discover -s tests -v
-npm start
-```
-
-`npm start` 的 `http://127.0.0.1:4173` 只提供只读预览。正式文件操作及原生辅助程序需要 Linux。Node SQLite 在 Node 22 中仍为实验性 API。
-
-浏览器配置测试使用完全独立的合成执行器，不访问真实云端：
-
-```sh
+npm run build
 npm ci --prefix scripts/browser-tools
 scripts/browser-tools/node_modules/.bin/playwright install chromium
-node scripts/check-browser.mjs
+node scripts/check-standalone-ui.mjs
+node scripts/check-standalone-ui.mjs --https
 ```
 
-在 Linux x86-64 上安装 C 编译器和 Python 3，准备锁定运行环境：
+`npm start` 仍是只读界面预览；完整文件操作使用 Linux 镜像。macOS 会跳过 Linux 专项，不能代替最终验收。Apple Silicon 需要完整 x86 Linux Docker 引擎，部分用户态仿真不支持原生进程监管。
 
 ```sh
-python3 -m scripts.build_runtime fetch --inputs inputs
-python3 -m scripts.build_runtime stage --inputs inputs --destination dist/runtime-stage
-DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-engine.mjs
-sh scripts/smoke-runtime.sh "$PWD/dist/runtime-stage/app/bin/duplicity"
+node docker/prepare.mjs
+docker build --platform linux/amd64 -f docker/Dockerfile --target test -t duplicity-backup:test .
+docker build --platform linux/amd64 -f docker/Dockerfile -t duplicity-backup:local .
+bash docker/check.sh
 ```
 
-构建 FPK（先运行 `npm run build` 和 `npm test` 生成 Linux 辅助程序）：
+构建锁定 Duplicity 3.2.2 与官方 rclone 1.76.1，逐项核对 SHA-256；npm 制品按 package-lock 的 SHA-512 校验后离线安装。过期 Debian URL 仅在404时回退到固定官方 snapshot，仍要求原摘要。上下文白名单仅允许明确依赖文件，不包含本机依赖、Git、`.env`、私有数据或验收截图。
 
-```sh
-python3 scripts/build-fpk.py \
-  --runtime-stage dist/runtime-stage --stage dist/fpk-stage \
-  --fnpack /absolute/path/to/official/fnpack --nosign
-```
+[Docker / GHCR 工作流](.github/workflows/docker.yml) 对 feature/release/PR 验收；main 成功后发布 latest，版本标签发布对应不可变版本，预发布不更新 latest。发布使用 `GITHUB_TOKEN`，推送刚验收的同一个镜像。fnOS FPK 检查保留为手动流程，独立发布不需要 fnpack 或 NAS。
 
-macOS 可构建界面、组装私有运行环境与 FPK，但三个 C 辅助程序必须来自 Linux x86-64，使用 `--native-bin /path/to/linux-helpers` 显式传入。构建器拒绝 Mach-O/ARM 辅助程序、版本不一致及覆盖既有 stage。官方 fnpack 1.3.4 的 URL/摘要在 `upstream/fnpack.lock.json`，使用前须校验。
+验收证据见 [独立验收记录](docs/validation/2026-12-29-standalone.md)，回移植见 [回移植说明](docs/backport.md)。更新时停服务备份完整 `/data`，保持 UID/GID 与挂载路径；schema1 升级前生成私有备份，旧版不能读取新库。单个 `/data` 只允许一个实例。
 
-`--nosign` 产物仅用于本地调试；正式签名用 `--key /private/path/key --cert /private/path/cert` 替换 `--nosign`。构建器完整回读内容、权限、链接、元数据与 manifest checksum，再输出 FPK 和 SHA-256。签名记录检查不替代密码学验签。不会从其他仓库导出机密，也不会自动发布或安装到 NAS。
-
-CI 在两种 Node 22 版本运行后端/界面/打包检查，包含真实运行环境及实际 FPK 解包后的备份恢复。未签名 FPK 不作为公开附件上传。NAS-11 安装、本地和隔离 SFTP 文件闭环已通过；真实外部 S3/WebDAV/SMB 服务仍需独立验收。
-
-## 来源与验证
-
-运行环境从官方 Debian 包与 PyPI wheel 的固定版本、URL、大小、SHA-256 离线组装，不执行 APT/pip 或包维护脚本；输入清单不是 Debian OpenPGP 验签。源码来源及许可证随包保留。程序原创/GUI 派生部分采用 Apache-2.0，运行环境构建器采用原 MIT，duplicity 及第三方库采用各自许可证，见 `NOTICE` 与随包材料。
-
-本地验证见 [首版验证记录](docs/validation/2026-12-12-local.md)；GitHub CI、实机 0.1.1 产物和文件闭环见 [NAS-11 验收记录](docs/validation/2026-12-13-nas11.md)。
-
-UI 参考主干 `f7aa6fe`，基准见 `upstream/ui-reference.lock.json`；任务和目标表格支持整行选择，详细差异与回归范围见 [UI 对照记录](docs/validation/2026-12-13-ui-reference-audit.md)。
-
-0.1.3 的逐字段必填规则、留空默认值、编辑按钮及校验对照见 [表单元素复核](docs/validation/2026-12-13-ui-field-audit.md)。
-
-0.1.5 的应用持久 rclone 配置、导入/编辑、迁移及历史恢复验证见 [持久配置验收](docs/validation/2026-12-13-persistent-rclone.md)。
+原创/GUI 沿用 [Apache-2.0](LICENSE)，运行环境构建器沿用原 MIT；Duplicity、rclone、运行库各自许可及源码来源随制品保留，见 [NOTICE](NOTICE) 和 `licenses/`。

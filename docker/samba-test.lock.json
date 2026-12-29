@@ -1,0 +1,5 @@
+{
+  "image": "docker.io/dockurr/samba@sha256:fd2af5c2f1f5a507470ccbb062a9d474c1852550213bce5bc94d1b9057782d35",
+  "platform": "linux/amd64",
+  "source": "https://github.com/dockur/samba"
+}

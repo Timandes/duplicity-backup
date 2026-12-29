@@ -113,7 +113,7 @@ export function createStore({stateDir,clock=Date.now}){
    return taskPublic(put('tasks',next));
   })),
   deleteTask:(id,expected)=>access(()=>tx(()=>{version(get('tasks',id),expected,'task_changed');if(rows('tasks').some(t=>t.type==='restore'&&t.config.sourceTaskId===id))fail('task_in_use',409);if(rows('runs').some(r=>r.taskId===id&&['queued','running','stopping'].includes(r.state)))fail('operation_busy',409);db.prepare('DELETE FROM tasks WHERE id=?').run(id);return {deleted:true};})),
-  generations:taskId=>access(()=>{get('tasks',taskId);return rows('generations').filter(g=>g.taskId===taskId).map(g=>({...g,options:publicOptions(g.options),target:publicTarget(g.target)}));}),
+  generations:taskId=>access(()=>{const task=get('tasks',taskId);return rows('generations').filter(g=>g.taskId===(task.type==='restore'?task.config.sourceTaskId:taskId)).map(g=>({...g,options:publicOptions(g.options),target:publicTarget(g.target)}));}),
   resolveGeneration:(taskId,id)=>access(()=>{const t=get('tasks',taskId),g=get('generations',id??t.generationId??t.config?.generationId);if(g.taskId!==(t.type==='restore'?t.config.sourceTaskId:taskId))fail('generation_not_found',404);return g;}),
   listRuns:taskId=>access(()=>{get('tasks',taskId);return rows('runs').filter(r=>r.taskId===taskId).reverse();}),
   saveRun:run=>access(()=>tx(()=>{get('tasks',run.taskId);if(!['queued','running','stopping','succeeded','failed','interrupted','canceled','skipped'].includes(run.state)||!['backup','points','restore','test','clean'].includes(run.kind))fail('invalid_run');return put('runs',run);})),

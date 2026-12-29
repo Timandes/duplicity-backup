@@ -1,0 +1,80 @@
+name: Docker / GHCR
+on:
+  push:
+    branches: ['main', 'feature/**', 'release/**', 'hotfix/**']
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: duplicity-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Verify locked inputs
+        run: node docker/prepare.mjs
+      - name: Build test and production images
+        run: |
+          docker build --platform linux/amd64 -f docker/Dockerfile --target test -t duplicity-backup:test .
+          docker build --platform linux/amd64 -f docker/Dockerfile -t duplicity-backup:local .
+      - name: Source and real-engine acceptance
+        run: bash docker/check.sh
+      - name: Browser HTTP and HTTPS acceptance
+        run: |
+          npm ci --ignore-scripts
+          npm ci --prefix scripts/browser-tools
+          scripts/browser-tools/node_modules/.bin/playwright install --with-deps chromium
+          npm run build
+          node scripts/check-standalone-ui.mjs
+          node scripts/check-standalone-ui.mjs --https
+      - name: Derive release tags
+        id: tags
+        env:
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          node --input-type=module <<'JS'
+          import {appendFileSync} from 'node:fs';
+          const {REF,REPOSITORY,GITHUB_OUTPUT}=process.env;
+          let tag='';
+          if(REF==='refs/heads/main')tag='latest';
+          else if(REF.startsWith('refs/tags/')){
+            const m=/^refs\/tags\/v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)$/.exec(REF);
+            if(!m)throw Error('Invalid release tag');tag=m[1];
+          }
+          appendFileSync(GITHUB_OUTPUT,`name=ghcr.io/${REPOSITORY.toLowerCase()}\ntag=${tag}\n`);
+          JS
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: github.event_name != 'pull_request' && steps.tags.outputs.tag != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested image
+        if: github.event_name != 'pull_request' && steps.tags.outputs.tag != ''
+        env:
+          IMAGE: ${{ steps.tags.outputs.name }}
+          TAG: ${{ steps.tags.outputs.tag }}
+        run: |
+          docker tag duplicity-backup:local "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation
+          path: dist/validation/
+          if-no-files-found: ignore

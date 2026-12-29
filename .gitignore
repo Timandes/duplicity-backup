@@ -7,3 +7,8 @@ inputs/
 __pycache__/
 *.pyc
 dist-web/
+.worktrees/
+.env
+.env.*
+!.env.example
+docker/.local/
