@@ -9,13 +9,14 @@
 - `backup-workflow.mjs`、`backup-engine.mjs`、`backup-retention.mjs`：按代次互斥、原生完整链保留、机器帧、远端变化确认、备份成功检查点和清理警告。
 - `packages/runtime/app/worker/gui_worker.py`：保留严格manifest校验，增加原生链选择机器帧及删除前摘要核验。普通duplicity入口保持原功能。
 - `backup-gateway.mjs`、`src/`：新路由与调度/执行/保留/恢复任务交互；不再把浏览器断开与已受理任务生命周期绑定。
+- `backup-files.mjs`：采用参考项目的 EXDEV 重试策略；即使两个挂载点 `st_dev` 相同，重命名失败后也必须经目标私有工作区复制、原子禁止覆盖发布，不能降级为覆盖复制。
 - 新增和修改的 Node/Python 测试、`scripts/check-standalone-ui.mjs`、真实引擎验收脚本。
 
 ## 平台接线
 
 fnOS 使用原有可信网关UID、共享授权、受限个人配置helper和生命周期。Docker 用依赖注入提供目录授权与固定运行UID；容器专用文件 `docker/`、`.dockerignore`、独立GHCR工作流不要作为fnOS运行依赖。
 
-`createWorkflow` 默认 `personalImport=true`；fnOS保留默认的个人配置reader，`createRcloneSources`默认UID下限1000。Docker注入`personalImport=false`及仅挂载目录导入的reader，并允许有效非root UID。不要在fnOS取消个人配置读取权限保护。
+`createWorkflow` 默认 `personalImport=true`；fnOS保留默认的个人配置reader，`createRcloneSources`默认UID范围1000–65533。Docker注入`personalImport=false`及仅挂载目录导入的reader，并允许有效非root UID（包括大于65535的UID）。不要在fnOS取消个人配置读取权限保护。
 
 Docker从镜像提供rclone；fnOS继续检测系统rclone。不要把Docker的无登录代理用于fnOS公开入口。HTTP同源/CSRF、管理员校验及私有socket保持。
 

@@ -60,7 +60,7 @@ export async function startRuntime({dataDir='/data',shareRoot='/shares',cliPath=
     const socketPath=join(runtimeDir,'authorization.sock'),appSocket=join(runtimeDir,'app.sock'),token=randomBytes(32).toString('hex'),uid=process.getuid();
     authorization=await startAuthorization({socketPath,token,uid,access:mountAccess});signal?.throwIfAborted();
     const shares=createShareProvider({socketPath,getToken:()=>token});
-    app=gatewayFactory({cliPath,stateDir:join(dataDir,'workflow'),tempDir:join(dataDir,'temporary'),shares,personalImport:false,rcloneSources:createRcloneSources({shares,minimumUid:1,personal:{discover:async()=>({sources:[],available:false})}})});
+    app=gatewayFactory({cliPath,stateDir:join(dataDir,'workflow'),tempDir:join(dataDir,'temporary'),shares,personalImport:false,rcloneSources:createRcloneSources({shares,minimumUid:1,maximumUid:0xfffffffe,personal:{discover:async()=>({sources:[],available:false})}})});
     await app.locals.workflow.init();
     signal?.throwIfAborted();
     if(!await isWorkflowReady(app.locals.workflow))throw new Error('Original scheduler did not become ready');

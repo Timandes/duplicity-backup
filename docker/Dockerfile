@@ -35,12 +35,12 @@ FROM ${NODE_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="Duplicity Backup" org.opencontainers.image.source="https://github.com/Timandes/duplicity-backup"
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
-COPY --from=build /opt/duplicity /opt/duplicity
-COPY --from=build /usr/bin/rclone /usr/bin/rclone
-COPY --from=build /usr/bin/tini /usr/bin/tini
-COPY --from=build /usr/share/doc/tini /usr/share/doc/tini
+COPY --from=locked-runtime /opt/duplicity /opt/duplicity
+COPY --from=locked-runtime /usr/bin/rclone /usr/bin/rclone
+COPY --from=toolchain /usr/bin/tini /usr/bin/tini
+COPY --from=toolchain /usr/share/doc/tini /usr/share/doc/tini
 COPY --from=build /opt/application/ /app/
-COPY --from=build /opt/duplicity/app/runtime/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=locked-runtime /opt/duplicity/app/runtime/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt
 RUN mkdir /data /shares && chown 1000:1000 /data && chmod 0700 /data \
  && chmod 0755 /app/bin /app/bin/* \
  && /opt/duplicity/app/bin/duplicity-backup-worker --version && /usr/bin/rclone version

@@ -24,17 +24,18 @@ export function createPersonalRcloneReader({helperPath=helper}={}){
  };
 }
 /** Tokens retain only a digest and source locator; no source secrets are cached. */
-export function createRcloneSources({personal=createPersonalRcloneReader(),shares,readNas=readImportFile,now=Date.now,minimumUid=1000}={}){
+export function createRcloneSources({personal=createPersonalRcloneReader(),shares,readNas=readImportFile,now=Date.now,minimumUid=1000,maximumUid=65533}={}){
+ const checkUid=uid=>{if(!Number.isSafeInteger(uid)||uid<minimumUid||uid>maximumUid)fail('invalid_rclone_source',400);};
  const tokens=new Map(),digest=config=>createHash('sha256').update(config).digest('hex');
  function prune(){for(const [key,value] of tokens)if(value.expires<=now())tokens.delete(key);}
  async function read(uid,source){
-  if(minimumUid===1000)uidValue(uid);else if(!Number.isSafeInteger(uid)||uid<minimumUid||uid>=65534)fail('invalid_rclone_source');if(!source||typeof source!=='object')fail('invalid_rclone_source',400);
+  checkUid(uid);if(!source||typeof source!=='object')fail('invalid_rclone_source',400);
   if(source.kind==='personal'){keys(source,['kind','id'],'invalid_rclone_source');if(!['standard','legacy'].includes(source.id))fail('invalid_rclone_source',400);return {config:text(await personal.read(uid,source.id)),label:'当前用户个人配置'};}
   if(source.kind==='nas'){keys(source,['kind','shareId','path'],'invalid_rclone_source');relativePath(source.path,{empty:false});const grant=await shares.resolve(uid,source.shareId,'read');return {config:text(await readNas(grant.path,source.path,(path,access)=>shares.authorize(uid,path,access))),label:'NAS 文件：'+source.path};}
   fail('invalid_rclone_source',400);
  }
  return {
-  discover:uid=>{if(minimumUid===1000)uidValue(uid);return personal.discover(uid);},
+  discover:uid=>{checkUid(uid);return personal.discover(uid);},
   async prepare(uid,source){prune();const result=await read(uid,source);if(tokens.size>=32)fail('operation_busy',409);const token=randomBytes(32).toString('hex');tokens.set(token,{uid,source:structuredClone(source),hash:digest(result.config),expires:now()+300000});return {...result,token};},
   async resolve(uid,token){prune();const entry=tokens.get(token);if(!entry||entry.uid!==uid)fail('rclone_source_expired',409);const result=await read(uid,entry.source);if(digest(result.config)!==entry.hash)fail('rclone_source_changed',409);return result.config;},
   forget:token=>tokens.delete(token),close:()=>tokens.clear(),

@@ -23,3 +23,10 @@
 .db-app .rclone-source-option.is-selected{border-color:#a6bfe9;background:#eef4ff}
 .rclone-source-option.is-selected .rclone-source-state{color:#087653}
 .db-app .rclone-source-option.is-unavailable{color:var(--muted);cursor:default}
+/* Scheduling controls follow the current Proxmox Backup form geometry. */
+.db-app .check{display:inline-flex;align-items:center;gap:8px;font-weight:400;margin:8px 0}
+.db-app .check input{width:16px;height:16px;margin:0;accent-color:var(--blue)}
+.weekdays,.schedule-modes{display:flex;flex-wrap:wrap;gap:12px;margin:15px 0}
+.schedule-modes button[aria-pressed=true]{background:#eaf2ff;border-color:var(--blue);color:var(--blue)}
+.db-app form[aria-label="定时设置"] .field-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:650px){.db-app form[aria-label="定时设置"] .field-row{grid-template-columns:minmax(0,1fr)}.db-app .weekdays{gap:8px 16px}}

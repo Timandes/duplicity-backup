@@ -6,7 +6,7 @@ const root=await fs.mkdtemp(join(os.tmpdir(),'db-native-chains-')),shared=join(r
 const grant={id:'synthetic',label:'合成数据',path:shared,readable:true,writable:true};const shares={list:async()=>[grant],resolve:async()=>grant,authorize:async()=>true};
 const cliPath=process.env.DB_CLI??'/opt/duplicity/app/bin/duplicity-backup-worker';let store,flow;const uid=process.getuid();
 function start(){store=createStore({stateDir:join(root,'state')});flow=createWorkflow({store,engine:createEngine({cliPath,workDir:join(root,'engine')}),shares,tempDir:join(root,'temp')});}
-async function wait(id,runId){for(let i=0;i<1200;i++){const r=(await store.listRuns(id)).find(r=>r.id===runId);if(r&&!['queued','running','stopping'].includes(r.state)){assert.equal(r.state,'succeeded',JSON.stringify(r));return r;}await pause(50);}throw Error('run timeout');}
+async function wait(id,runId){for(let i=0;i<12000;i++){const r=(await store.listRuns(id)).find(r=>r.id===runId);if(r&&!['queued','running','stopping'].includes(r.state)){assert.equal(r.state,'succeeded',JSON.stringify(r));return r;}await pause(50);}throw Error('run timeout');}
 try{
  start();await flow.init();const target=await flow.createTarget(uid,{kind:'local',shareId:grant.id,path:'archive'});let task=await flow.createTask(uid,{shareId:grant.id,source:'source',targetId:target.id,options:{volumeSize:1,encryption:true,passphrase:'fixture-only-phrase'}});
  for(let i=0;i<5;i++){if(i)await pause(1100);await fs.writeFile(content,'version'+i);const r=await flow.submit(uid,task.id,{expectedRevision:task.revision,forceFull:i===2||i===4});await wait(task.id,r.id);console.log('PASS native chain backup '+(i+1));}

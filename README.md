@@ -6,7 +6,7 @@
 
 ## 启动
 
-宿主需要 Docker、Compose，以及现有来源目录。先按实际运行身份准备三个独立目录：
+运行镜像需要 Docker、Compose 和现有来源目录；首次本地构建还需要 Node.js 22.13+ 与 Python 3，以准备和校验锁定依赖。先按实际运行身份准备三个独立目录：
 
 ```sh
 sudo install -d -o 1000 -g 1000 -m 0700 /srv/duplicity-backup/data
