@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,isAbsolute,normalize} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {parseSchedule} from './backup-schedule.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {fail,parseTarget,parseTask,publicTarget,publicOptions,targetIdentity,sameRcloneConnection,renameRcloneRemote,rotateRcloneSecrets} from './backup-model.mjs';
 
@@ -33,8 +34,14 @@ export function createStore({stateDir,clock=Date.now}){
     CREATE TABLE generations(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE RESTRICT,body TEXT NOT NULL);
     CREATE TABLE runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,body TEXT NOT NULL);
     PRAGMA user_version=1; COMMIT;`);
-   if(db.prepare('PRAGMA user_version').get().user_version!==1||db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('storage_unavailable',503);
-   for(const r of rows('runs'))if(r.state==='running')put('runs',{...r,state:'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
+   if(db.prepare('PRAGMA user_version').get().user_version===1){
+    const backup=join(stateDir,'backup.sqlite.v1.bak');
+    try{await fs.copyFile(diskFile,backup,constants.COPYFILE_EXCL);await fs.chmod(backup,0o600);}catch(e){if(e.code!=='EEXIST')throw e;if(!privateStat(await fs.lstat(backup),false))throw e;}
+    db.exec('BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY,body TEXT NOT NULL);');
+    try{for(const t of rows('tasks'))put('tasks',{...t,type:'backup',schedule:null,execution:{timeoutSeconds:21600,overlapPolicy:'skip'},retention:{mode:'all'},executionRevision:1,scheduleRevision:1});db.exec('PRAGMA user_version=2; COMMIT;');}catch(e){db.exec('ROLLBACK;');throw e;}
+   }
+   if(db.prepare('PRAGMA user_version').get().user_version!==2||db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('storage_unavailable',503);
+   for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',{...r,state:r.state==='queued'?'canceled':'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
   })().catch(async()=>{db?.close();db=undefined;await handle?.close();handle=undefined;fail('storage_unavailable',503);});return opening;
  }
  const rows=table=>db.prepare('SELECT body FROM '+table+' ORDER BY rowid').all().map(r=>JSON.parse(r.body));
@@ -48,12 +55,12 @@ export function createStore({stateDir,clock=Date.now}){
   db.prepare('INSERT INTO generations VALUES(?,?,?,?)').run(g.id,g.taskId,g.targetId,JSON.stringify(g));return g;
  }
  function saveGeneration(g){db.prepare('UPDATE generations SET body=? WHERE id=?').run(JSON.stringify(g),g.id);}
- function taskPublic(t){const g=get('generations',t.generationId),last=rows('runs').filter(r=>r.taskId===t.id&&r.generationId===g.id).at(-1);return {...t,options:publicOptions(t.options),state:last?.state??'idle',lastRun:last};}
+ function taskPublic(t){const g=get('generations',t.generationId??t.config?.generationId),last=rows('runs').filter(r=>r.taskId===t.id&&r.generationId===g.id).at(-1);return {...t,...(t.type==='restore'?{}:{options:publicOptions(t.options)}),state:last?.state??'idle',lastRun:last,activeRuns:rows('runs').filter(r=>r.taskId===t.id&&['queued','running','stopping'].includes(r.state))};}
  const targetPublic=t=>({...publicTarget(t),taskCount:rows('tasks').filter(a=>a.targetId===t.id).length});
  function updateTargetData(old,next){
   put('targets',next);
   if(targetIdentity(old)!==targetIdentity(next)){
-   for(const t of rows('tasks').filter(t=>t.targetId===old.id)){const g=generation(t,next);put('tasks',{...t,generationId:g.id,revision:t.revision+1});}
+   for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore')){const g=generation(t,next);put('tasks',{...t,generationId:g.id,revision:t.revision+1,executionRevision:(t.executionRevision??1)+1});}
   }else for(const g of rows('generations').filter(g=>g.targetId===old.id&&targetIdentity(g.target)===targetIdentity(old)))saveGeneration({...g,target:next});
   if(next.kind==='rclone')for(const g of rows('generations').filter(g=>g.targetId===old.id&&sameRcloneConnection(g.target,next)))saveGeneration({...g,target:rotateRcloneSecrets(g.target,next)});
   return targetPublic(next);
@@ -71,7 +78,7 @@ export function createStore({stateDir,clock=Date.now}){
    for(const binding of bindings){const old=get('targets',binding.targetId);if(old.rcloneManaged)continue;
     const next={...old,...parseTarget({name:old.name,kind:'rclone',remote:binding.remote,path:old.path,config:binding.config}),rcloneManaged:true,revision:old.revision+1};put('targets',next);
     for(const g of rows('generations').filter(g=>g.targetId===old.id&&g.target.kind==='rclone'&&g.target.remote===old.remote))saveGeneration({...g,target:targetIdentity(g.target)===targetIdentity(old)?next:renameRcloneRemote(g.target,binding.remote)});
-    for(const t of rows('tasks').filter(t=>t.targetId===old.id))put('tasks',{...t,revision:t.revision+1});
+    for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore'))put('tasks',{...t,revision:t.revision+1});
    }
   })),
   syncRcloneTargets:configs=>access(()=>tx(()=>{
@@ -87,16 +94,27 @@ export function createStore({stateDir,clock=Date.now}){
   deleteTarget:(id,expected)=>access(()=>tx(()=>{version(get('targets',id),expected,'target_changed');if(rows('generations').some(g=>g.targetId===id)||rows('tasks').some(t=>t.targetId===id))fail('target_in_use',409);db.prepare('DELETE FROM targets WHERE id=?').run(id);return {deleted:true};})),
   resolveTarget:id=>access(()=>get('targets',id)),
   listTasks:()=>access(()=>rows('tasks').map(taskPublic)),
-  createTask:body=>access(()=>tx(()=>{const parsed=parseTask(body),target=get('targets',parsed.targetId),task={id:randomUUID(),...parsed,revision:1};put('tasks',task);task.generationId=generation(task,target).id;return taskPublic(put('tasks',task));})),
+  resolveTask:id=>access(()=>get('tasks',id)),
+  settings:()=>access(()=>rows('settings').find(s=>s.id==='global')??{scheduledConcurrency:2}),
+  saveSettings:body=>access(()=>{if(!body||Object.keys(body).some(k=>k!=='scheduledConcurrency')||!Number.isInteger(body.scheduledConcurrency)||body.scheduledConcurrency<1||body.scheduledConcurrency>8)fail('invalid_settings');return put('settings',{id:'global',scheduledConcurrency:body.scheduledConcurrency});}),
+  saveSchedule:(id,schedule,expected,executionUid)=>access(()=>tx(()=>{const old=get('tasks',id);version(old,expected,'task_changed');return taskPublic(put('tasks',{...old,schedule:parseSchedule(schedule),...(executionUid===undefined?{}:{executionUid}),revision:old.revision+1,scheduleRevision:(old.scheduleRevision??1)+1}));})),
+  createTask:body=>access(()=>tx(()=>{const parsed=parseTask(body),target=get('targets',parsed.targetId),task={id:randomUUID(),...parsed,revision:1,executionRevision:1,scheduleRevision:1,schedule:null};
+   if(task.type==='restore'){const source=get('tasks',task.config.sourceTaskId),g=get('generations',task.config.generationId);if(source.type!=='backup'||g.taskId!==source.id||g.targetId!==task.targetId)fail('generation_not_found',404);}
+   put('tasks',task);if(task.type==='backup')task.generationId=generation(task,target).id;return taskPublic(put('tasks',task));})),
   updateTask:(id,body)=>access(()=>tx(()=>{const old=get('tasks',id);version(old,body.expectedRevision,'task_changed');const parsed=parseTask(body,old),target=get('targets',parsed.targetId),next={...old,...parsed,revision:old.revision+1};
-   if(JSON.stringify([old.shareId,old.source,old.targetId,old.options])!==JSON.stringify([next.shareId,next.source,next.targetId,next.options]))next.generationId=generation(next,target).id;
+   const identity=t=>JSON.stringify([t.shareId,t.source,t.targetId,t.options,t.config]);
+   if(identity(old)!==identity(next)){
+    if(next.type==='backup')next.generationId=generation(next,target).id;
+    else{const source=get('tasks',next.config.sourceTaskId),g=get('generations',next.config.generationId);if(source.type!=='backup'||g.taskId!==source.id||g.targetId!==next.targetId)fail('generation_not_found',404);}
+   }
+   if(identity(old)!==identity(next)||JSON.stringify(old.execution)!==JSON.stringify(next.execution))next.executionRevision=(old.executionRevision??1)+1;
    return taskPublic(put('tasks',next));
   })),
-  deleteTask:(id,expected)=>access(()=>tx(()=>{version(get('tasks',id),expected,'task_changed');if(rows('runs').some(r=>r.taskId===id&&r.state==='running'))fail('operation_busy',409);db.prepare('DELETE FROM tasks WHERE id=?').run(id);return {deleted:true};})),
+  deleteTask:(id,expected)=>access(()=>tx(()=>{version(get('tasks',id),expected,'task_changed');if(rows('tasks').some(t=>t.type==='restore'&&t.config.sourceTaskId===id))fail('task_in_use',409);if(rows('runs').some(r=>r.taskId===id&&['queued','running','stopping'].includes(r.state)))fail('operation_busy',409);db.prepare('DELETE FROM tasks WHERE id=?').run(id);return {deleted:true};})),
   generations:taskId=>access(()=>{get('tasks',taskId);return rows('generations').filter(g=>g.taskId===taskId).map(g=>({...g,options:publicOptions(g.options),target:publicTarget(g.target)}));}),
-  resolveGeneration:(taskId,id)=>access(()=>{const t=get('tasks',taskId),g=get('generations',id??t.generationId);if(g.taskId!==taskId)fail('generation_not_found',404);return g;}),
+  resolveGeneration:(taskId,id)=>access(()=>{const t=get('tasks',taskId),g=get('generations',id??t.generationId??t.config?.generationId);if(g.taskId!==(t.type==='restore'?t.config.sourceTaskId:taskId))fail('generation_not_found',404);return g;}),
   listRuns:taskId=>access(()=>{get('tasks',taskId);return rows('runs').filter(r=>r.taskId===taskId).reverse();}),
-  saveRun:run=>access(()=>tx(()=>{get('tasks',run.taskId);if(!['running','succeeded','failed','interrupted'].includes(run.state)||!['backup','points','restore','test'].includes(run.kind))fail('invalid_run');return put('runs',run);})),
-  deleteRun:(taskId,id,expected)=>access(()=>tx(()=>{version(get('tasks',taskId),expected,'task_changed');const r=get('runs',id);if(r.taskId!==taskId)fail('run_not_found',404);if(r.state==='running')fail('operation_busy',409);db.prepare('DELETE FROM runs WHERE id=?').run(id);return {deleted:true};})),
+  saveRun:run=>access(()=>tx(()=>{get('tasks',run.taskId);if(!['queued','running','stopping','succeeded','failed','interrupted','canceled','skipped'].includes(run.state)||!['backup','points','restore','test','clean'].includes(run.kind))fail('invalid_run');return put('runs',run);})),
+  deleteRun:(taskId,id,expected)=>access(()=>tx(()=>{version(get('tasks',taskId),expected,'task_changed');const r=get('runs',id);if(r.taskId!==taskId)fail('run_not_found',404);if(['queued','running','stopping'].includes(r.state))fail('operation_busy',409);db.prepare('DELETE FROM runs WHERE id=?').run(id);return {deleted:true};})),
  };
 }

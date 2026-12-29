@@ -1,3 +1,4 @@
+import {parseSchedule} from './backup-schedule.mjs';
 import {rcloneSftpFixed} from './backup-rclone-schema.mjs';
 export function fail(code,status=400){throw Object.assign(new Error(code),{code,status});}
 export function keys(value,allowed,code='invalid_target'){
@@ -83,9 +84,29 @@ export function parseOptions(body={},old={}){
  if(typeof result.encryption!=='boolean'||typeof result.compression!=='boolean'||!Number.isInteger(result.volumeSize)||result.volumeSize<1||result.volumeSize>1024||!/^([1-9]\d{0,2})[DWMY]$/.test(result.fullIfOlderThan))fail('invalid_options');
  result.passphrase=result.encryption?text(body.passphrase||old.passphrase,{max:4096,code:'credential_missing'}):'';return result;
 }
+export function parseRetention(value={mode:'all'}){
+ keys(value,['mode','count','age'],'invalid_retention');
+ if(value.mode==='all'&&Object.keys(value).length===1)return {mode:'all'};
+ if(value.mode==='chains'&&Object.keys(value).length===2&&Number.isSafeInteger(value.count)&&value.count>=1&&value.count<=2147483647)return {mode:'chains',count:value.count};
+ if(value.mode==='age'&&Object.keys(value).length===2&&typeof value.age==='string'&&/^[1-9]\d{0,2}[DWMY]$/.test(value.age))return {mode:'age',age:value.age};
+ fail('invalid_retention');
+}
+export function parseExecution(value={timeoutSeconds:21600,overlapPolicy:'skip'}){
+ keys(value,['timeoutSeconds','overlapPolicy'],'invalid_execution');
+ if(!Number.isSafeInteger(value.timeoutSeconds)||value.timeoutSeconds<1||value.timeoutSeconds>604800||!['skip','replace'].includes(value.overlapPolicy))fail('invalid_execution');
+ return {...value};
+}
 export function parseTask(body,old){
- keys(body,['name','shareId','source','targetId','options','expectedRevision'],'invalid_task');
+ keys(body,['name','type','shareId','source','targetId','options','config','execution','retention','expectedRevision'],'invalid_task');
+ const type=body.type??old?.type??'backup';if(!['backup','restore'].includes(type)||old&&old.type!==type)fail('invalid_task');
  const name=optionalName(body.name,{code:'invalid_task'});if(!name)fail('invalid_task');
- return {name,shareId:text(body.shareId,{max:100,code:'invalid_task'}),source:relativePath(body.source??''),targetId:text(body.targetId,{max:100,code:'invalid_task'}),options:parseOptions(body.options,old?.options)};
+ const common={name,type,targetId:text(body.targetId,{max:100,code:'invalid_task'}),execution:parseExecution(body.execution??old?.execution)};
+ if(type==='restore'){
+  if(body.options!==undefined||body.retention!==undefined)fail('invalid_task');
+  const c=body.config;keys(c,['sourceTaskId','generationId','point','shareId','destination'],'invalid_task');
+  if(!/^\d{8}T\d{6}Z$/.test(c.point??''))fail('snapshot_not_allowed');
+  return {...common,config:{sourceTaskId:text(c.sourceTaskId),generationId:text(c.generationId),point:c.point,shareId:text(c.shareId),destination:relativePath(c.destination,{empty:false})}};
+ }
+ return {...common,shareId:text(body.shareId,{max:100,code:'invalid_task'}),source:relativePath(body.source??''),options:parseOptions(body.options??old?.options,old?.options),retention:parseRetention(body.retention??old?.retention)};
 }
 export function publicOptions(options){const {passphrase,...rest}=options;return {...rest,passphraseConfigured:!!passphrase};}

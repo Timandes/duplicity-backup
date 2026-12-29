@@ -1,0 +1,10 @@
+{
+  "duplicity": {
+    "repository": "Timandes/fnos-duplicity-backup",
+    "commit": "555f547f3995bfa0da7009d158bf364353a00627"
+  },
+  "product": {
+    "repository": "Timandes/proxmox-backup",
+    "commit": "920eedb5f5b01684c31e33e417d19e79bb47fcb0"
+  }
+}
