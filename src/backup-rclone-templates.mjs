@@ -7,7 +7,8 @@ export const rcloneTemplates={
 
 export function appendRcloneTemplate(config,type){
  if(!Object.hasOwn(rcloneTemplates,type))throw Object.assign(Error('invalid_rclone_config'),{code:'invalid_rclone_config'});
- const names=new Set([...config.matchAll(/^\s*\[([^\]\r\n]+)\][ \t]*(?:[#;].*)?$/gm)].map(match=>match[1].trim()));
+ const names=new Set();
+ for(const line of config.split('\n')){const match=/^\[([^\]]+)\](?:\s*[#;].*)?$/.exec(line.trim());if(match)names.add(match[1].trim());}
  const base=type+'_remote';let name=base,index=2;while(names.has(name))name=base+'_'+index++;
  const prefix=config+(config&&!config.endsWith('\n\n')?(config.endsWith('\n')?'\n':'\n\n'):'');
  const next=prefix+'['+name+']\n'+rcloneTemplates[type].fields;

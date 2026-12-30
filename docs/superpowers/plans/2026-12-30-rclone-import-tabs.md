@@ -1,6 +1,6 @@
 # rclone Import Tabs Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Ship the approved four-tab rclone import UI with independent drafts, reusable starter templates, and real preview/import behavior.
 
@@ -34,22 +34,22 @@
 
 **Interfaces:** Export `rcloneTemplates` (type to fields/help) and `appendRcloneTemplate(config, type)` returning `{config, name, selectionStart, selectionEnd}`; reject invalid types and results over 65,536 UTF-8 bytes.
 
-- [ ] Add failing Node tests for four templates parsed by `parseRcloneFile`, allowed fields, incomplete SFTP handling, preserving existing text, repeated/colliding names, comment-bearing section lines, unsupported type, and Unicode size boundary.
-- [ ] Run `node --test backup-rclone-templates.test.mjs`; expected failure before the module exists.
-- [ ] Implement the approved template fields and append function, then rerun; expected all pass.
-- [ ] Commit the template module and tests as `feat(rclone): add starter configuration templates`.
+- [x] Add failing Node tests for four templates parsed by `parseRcloneFile`, allowed fields, incomplete SFTP handling, preserving existing text, repeated/colliding names, comment-bearing section lines, unsupported type, and Unicode size boundary.
+- [x] Run `node --test backup-rclone-templates.test.mjs`; expected failure before the module exists.
+- [x] Implement the approved template fields and append function, then rerun; expected all pass.
+- [x] Commit the template module and tests as `feat(rclone): add starter configuration templates`.
 
 ### Task 2: Four-tab real import UI
 
-**Files:** Create `src/backup-rclone-import.jsx`; modify `src/backup-rclone.jsx`, `src/backup-rclone-sources.jsx`, `src/backup-app.css`, `scripts/check-rclone-ui.mjs`, and standalone UI checks as needed.
+**Files:** Create `src/backup-rclone-import.jsx`; modify `src/backup-rclone.jsx`, `src/backup-rclone-sources.jsx`, `src/backup-app.css`, `scripts/check-rclone-ui.mjs`, `scripts/check-rclone-imports.mjs`, `scripts/check-rclone-import-edges.mjs`, the main app callback, Docker CI, and standalone UI checks.
 
 **Interfaces:** Preserve `RcloneImportForm({shares,onDiscover,onPreview,onSave,onCancel,onDirty,busy})` and request bodies. `RclonePersonalSource({onDiscover,onSelect,busy})` reports the readable selection or null. Consume Task 1 templates without reproducing generation logic.
 
-- [ ] Extend browser regression before UI edits: fixed tab order/default, independent drafts, template insertion/name selection, keyboard movement, preview source/back, real upload/paste/NAS/personal saves, upload rejection/cancel, late discovery/no available personal source, and five viewport widths.
-- [ ] Build and run `DB_PLAYWRIGHT_MODULE=/Users/timandes/Projects/fnos/duplicity-backup/scripts/browser-tools/node_modules/playwright node scripts/check-browser.mjs`; expected failure for missing tab UI.
-- [ ] Extract and implement the form and personal-source component; apply scoped styles matching the approved demo. Keep drafts mounted in state across preview and submit only the active source; retain server tokens and expected revisions.
-- [ ] Run template tests, `npm test`, `npm run build`, source browser HTTP/HTTPS checks, and `node scripts/check-standalone-ui.mjs` with the existing browser tool path; expected all applicable checks pass.
-- [ ] Record validation, inspect the final diff, and commit implementation as `feat(rclone): separate configuration imports into tabs`.
+- [x] Extend browser regression before UI edits: fixed tab order/default, independent drafts, template insertion/name selection, keyboard movement, preview source/back, real upload/paste/NAS/personal saves, upload rejection/cancel, late discovery/no available personal source, and five viewport widths.
+- [x] Build and run `DB_PLAYWRIGHT_MODULE=/Users/timandes/Projects/fnos/duplicity-backup/scripts/browser-tools/node_modules/playwright node scripts/check-ui-parity.mjs`; expected failure for missing tab UI. The final dedicated runner is `scripts/check-rclone-imports.mjs`, because the old parity suite has an unrelated baseline failure documented in validation.
+- [x] Extract and implement the form and personal-source component; apply scoped styles matching the approved demo. Keep drafts mounted in state across preview and submit only the active source; retain server tokens and expected revisions.
+- [x] Run template tests, `npm test`, `npm run build`, source browser HTTP/HTTPS checks, and `node scripts/check-standalone-ui.mjs` with the existing browser tool path; expected all applicable checks pass.
+- [x] Record validation, inspect the final diff, and commit implementation as `feat(rclone): separate configuration imports into tabs`.
 
 ## Completion
 

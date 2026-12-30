@@ -49,3 +49,17 @@ test('template insertion enforces the UTF-8 byte limit without truncating input'
 test('unknown template kinds are rejected',()=>{
  for(const type of ['local','__proto__','constructor',''])assert.throws(()=>appendRcloneTemplate('',type),{code:'invalid_rclone_config'});
 });
+
+test('valid Unicode whitespace and separate comments never hide an existing Remote name',()=>{
+ for(const whitespace of ['\u00a0','\u3000','\r']){
+  const config='# existing Remote\n\n[smb_remote]'+whitespace+'\ntype=smb\nhost=server\n';
+  assert.equal(parseRcloneFile(config).size,1);
+  const result=appendRcloneTemplate(config,'smb');assert.equal(result.name,'smb_remote_2');
+  assert.equal(parseRcloneFile(result.config).size,2);
+ }
+});
+
+test('large blank input remains valid when a template is appended',()=>{
+ const config='\n'.repeat(64000),result=appendRcloneTemplate(config,'smb');
+ assert.ok(result.config.startsWith(config));assert.equal(parseRcloneFile(result.config).size,1);
+});

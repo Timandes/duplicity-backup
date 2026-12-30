@@ -1,7 +1,7 @@
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {RclonePersonalSource} from './backup-rclone-sources.jsx';
 import {appendRcloneTemplate,rcloneTemplates} from './backup-rclone-templates.mjs';
-import {RequiredMark} from './backup-ui.jsx';
+import {RequiredMark,ErrorBox} from './backup-ui.jsx';
 
 const methods=[['paste','粘贴文本'],['upload','上传文件'],['personal','个人配置'],['nas','NAS 文件']];
 
@@ -10,28 +10,30 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
  const [personal,setPersonal]=useState(null),[shareId,setShareId]=useState(shares.find(s=>s.readable)?.id??''),[path,setPath]=useState('');
  const [preview,setPreview]=useState(null),[names,setNames]=useState([]),[replace,setReplace]=useState(false);
  const [pasteError,setPasteError]=useState(''),[uploadError,setUploadError]=useState(''),[templateStatus,setTemplateStatus]=useState('');
+ const [sourceError,setSourceError]=useState('');
  const prefix=useId(),textarea=useRef(null),fileInput=useRef(null),tabs=useRef([]),uploadVersion=useRef(0),pending=useRef(null),templateSelection=useRef(null);
  useEffect(()=>()=>{uploadVersion.current++;},[]);
  useLayoutEffect(()=>{const selection=templateSelection.current;if(selection){templateSelection.current=null;textarea.current?.focus();textarea.current?.setSelectionRange(selection.selectionStart,selection.selectionEnd);}},[config]);
- function changeTab(index){setTab(methods[index][0]);tabs.current[index]?.focus();}
+ function changeTab(index){setTab(methods[index][0]);setSourceError('');tabs.current[index]?.focus();}
+ function selectPersonal(selection){setPersonal(selection);setSourceError('');}
  function tabKey(e,index){const next=e.key==='ArrowRight'?(index+1)%methods.length:e.key==='ArrowLeft'?(index+methods.length-1)%methods.length:e.key==='Home'?0:e.key==='End'?methods.length-1:null;if(next!==null){e.preventDefault();changeTab(next);}}
  function insertTemplate(type){
-  try{const result=appendRcloneTemplate(config,type);templateSelection.current=result;setConfig(result.config);setPasteError('');setTemplateStatus('已插入 '+type.toUpperCase()+' 模板。'+rcloneTemplates[type].help);onDirty();}
+  try{const result=appendRcloneTemplate(config,type);templateSelection.current=result;setConfig(result.config);setPasteError('');setSourceError('');setTemplateStatus('已插入 '+type.toUpperCase()+' 模板。'+rcloneTemplates[type].help);onDirty();}
   catch{setPasteError('内容超过 64 KiB，请精简配置后再插入模板。');}
  }
  async function upload(e){
   const file=e.target.files?.[0];e.target.value='';if(!file)return;
-  const version=++uploadVersion.current;setUploaded(null);setUploadError('');setReading(true);onDirty();
-  try{if(file.size>65536)throw Error('配置文件超过 64 KiB，请选择更小的文件。');let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}catch{throw Error('无法读取 UTF-8 配置文件，请检查文件编码后重新选择。');}if(version===uploadVersion.current)setUploaded({name:file.name,size:file.size,config:content});}
+  const version=++uploadVersion.current;setUploaded(null);setUploadError('');setSourceError('');setReading(true);onDirty();
+  try{if(file.size>65536)throw Error('配置文件超过 64 KiB，请选择更小的文件。');let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}catch{throw Error('无法读取 UTF-8 配置文件，请检查文件编码后重新选择。');}if(!content.trim())throw Error('配置文件内容为空，请选择包含 Remote 的配置文件。');if(version===uploadVersion.current)setUploaded({name:file.name,size:file.size,config:content});}
   catch(e){if(version===uploadVersion.current)setUploadError(e.message);}finally{if(version===uploadVersion.current)setReading(false);}
  }
  function submit(e){
-  e.preventDefault();let body,detail;
+  e.preventDefault();setSourceError('');let body,detail;
   if(tab==='personal'){if(!personal)return;body={source:{kind:'personal',id:personal.id}};detail=personal.path;}
   else if(tab==='nas'){body={source:{kind:'nas',shareId,path}};detail=(shares.find(s=>s.id===shareId)?.label??'')+' / '+path;}
   else{const content=tab==='upload'?uploaded?.config:config;if(!content||tab==='upload'&&reading)return;if(new TextEncoder().encode(content).length>65536){setPasteError('配置内容超过 64 KiB，请精简后再预览。');return;}body={config:content};detail=tab==='upload'?uploaded.name+' · '+uploaded.size+' 字节':'手动粘贴的配置文本';}
   const origin={method:methods.find(([id])=>id===tab)[1],detail};
-  onPreview(body,result=>{pending.current=body;setPreview({...result,origin});setNames(result.remotes.filter(r=>r.importable).map(r=>r.name));setReplace(false);onDirty();});
+  onPreview(body,result=>{pending.current=body;setPreview({...result,origin});setNames(result.remotes.filter(r=>r.importable).map(r=>r.name));setReplace(false);onDirty();},e=>setSourceError(e.code??'transport_failed'));
  }
  const disabledPreview=busy||(tab==='personal'?!personal:tab==='upload'?reading||!uploaded?.config:tab==='paste'?!config.trim():!shareId||!path.trim());
  const conflicts=preview?.remotes.filter(r=>names.includes(r.name)&&r.exists)??[];
@@ -39,12 +41,12 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
   <ol className="steps" aria-label="导入步骤"><li className={!preview?'current':'done'}>1 · 选择配置来源</li><li className={preview?'current':''}>2 · 确认 Remote</li></ol>
   <form aria-label="导入 rclone 配置" autoComplete="off" onSubmit={submit} hidden={!!preview}>
    <fieldset disabled={busy||!!preview}>
-    <div className="tabs rclone-import-tabs" role="tablist" aria-label="配置导入方式">{methods.map(([id,label],index)=><button type="button" role="tab" key={id} id={prefix+'-tab-'+id} aria-controls={prefix+'-pane-'+id} aria-selected={tab===id} tabIndex={tab===id?0:-1} ref={el=>{tabs.current[index]=el;}} className={tab===id?'active':''} onClick={()=>setTab(id)} onKeyDown={e=>tabKey(e,index)}>{label}</button>)}</div>
+    <div className="tabs rclone-import-tabs" role="tablist" aria-label="配置导入方式">{methods.map(([id,label],index)=><button type="button" role="tab" key={id} id={prefix+'-tab-'+id} aria-controls={prefix+'-pane-'+id} aria-selected={tab===id} tabIndex={tab===id?0:-1} ref={el=>{tabs.current[index]=el;}} className={tab===id?'active':''} onClick={()=>changeTab(index)} onKeyDown={e=>tabKey(e,index)}>{label}</button>)}</div>
     <section role="tabpanel" id={prefix+'-pane-paste'} aria-labelledby={prefix+'-tab-paste'} hidden={tab!=='paste'}><fieldset disabled={busy||tab!=='paste'}>
      <h3>粘贴配置文本</h3><p className="caption">粘贴已有配置，或插入一份精简模板开始填写。</p>
      <label htmlFor={prefix+'-config'}>配置内容<RequiredMark/></label>
      <div className="rclone-template-tools" role="group" aria-label="插入配置模板"><span>插入模板</span>{Object.keys(rcloneTemplates).map(type=><button type="button" key={type} aria-label={'插入 '+(type==='webdav'?'WebDAV':type.toUpperCase())+' 模板'} onClick={()=>insertTemplate(type)}>{type==='webdav'?'WebDAV':type.toUpperCase()}</button>)}</div>
-     <textarea ref={textarea} id={prefix+'-config'} aria-label="导入配置文本" aria-describedby={prefix+'-template-help '+prefix+'-template-status'} required maxLength="65536" spellCheck={false} value={preview?'':config} placeholder="点击上方按钮插入模板，或在此粘贴 rclone.conf 内容。" onChange={e=>{setConfig(e.target.value);setPasteError('');setTemplateStatus('');onDirty();}}/>
+     <textarea ref={textarea} id={prefix+'-config'} aria-label="导入配置文本" aria-describedby={prefix+'-template-help '+prefix+'-template-status'} required spellCheck={false} value={preview?'':config} placeholder="点击上方按钮插入模板，或在此粘贴 rclone.conf 内容。" onChange={e=>{setConfig(e.target.value);setPasteError('');setSourceError('');setTemplateStatus('');onDirty();}}/>
      <p className="caption" id={prefix+'-template-help'}>模板追加到末尾，保留已有内容；请修改 Remote 名称及连接参数。</p><p className="rclone-template-status" id={prefix+'-template-status'} role="status">{templateStatus}</p>
      {pasteError&&<div className="note error" role="alert">{pasteError}</div>}
     </fieldset></section>
@@ -54,14 +56,14 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
      {reading&&<p role="status">正在读取配置文件…</p>}{uploaded&&<div className="rclone-upload-meta" role="status"><b>{uploaded.name}</b><small>{uploaded.size} 字节 · 已选择，可预览</small></div>}
      {uploadError&&<div className="note error" role="alert">{uploadError}</div>}
     </fieldset></section>
-    <section role="tabpanel" id={prefix+'-pane-personal'} aria-labelledby={prefix+'-tab-personal'} hidden={tab!=='personal'}><fieldset disabled={busy||tab!=='personal'}><RclonePersonalSource onDiscover={onDiscover} onSelect={setPersonal} busy={busy}/></fieldset></section>
+    <section role="tabpanel" id={prefix+'-pane-personal'} aria-labelledby={prefix+'-tab-personal'} hidden={tab!=='personal'}><fieldset disabled={busy||tab!=='personal'}><RclonePersonalSource onDiscover={onDiscover} onSelect={selectPersonal} busy={busy}/></fieldset></section>
     <section role="tabpanel" id={prefix+'-pane-nas'} aria-labelledby={prefix+'-tab-nas'} hidden={tab!=='nas'}><fieldset disabled={busy||tab!=='nas'}>
      <h3>从 NAS 文件导入</h3><p className="caption">选择已授权目录，并填写配置文件在目录内的相对路径。</p>
-     <label>NAS 授权目录<RequiredMark/><select aria-label="NAS 配置所在目录" required value={shareId} onChange={e=>{setShareId(e.target.value);onDirty();}}><option value="">请选择目录</option>{shares.filter(s=>s.readable).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
-     <label>配置文件相对路径<RequiredMark/><input aria-label="NAS 配置相对路径" required value={path} onChange={e=>{setPath(e.target.value);onDirty();}} placeholder="例如 configs/rclone.conf"/><span className="hint">相对于所选目录，无需填写完整 NAS 路径。</span></label>
+     <label>NAS 授权目录<RequiredMark/><select aria-label="NAS 配置所在目录" required value={shareId} onChange={e=>{setShareId(e.target.value);setSourceError('');onDirty();}}><option value="">请选择目录</option>{shares.filter(s=>s.readable).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+     <label>配置文件相对路径<RequiredMark/><input aria-label="NAS 配置相对路径" required value={path} onChange={e=>{setPath(e.target.value);setSourceError('');onDirty();}} placeholder="例如 configs/rclone.conf"/><span className="hint">相对于所选目录，无需填写完整 NAS 路径。</span></label>
      <p className="caption">仅读取当前用户可读且已授权给应用的文件。{!shares.some(s=>s.readable)&&'暂无可读取的授权目录，请先在应用设置中授权目录。'}</p>
     </fieldset></section>
-    <ImportNote/><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary" disabled={disabledPreview}>预览导入</button></div>
+    <ErrorBox code={sourceError}/><ImportNote/><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary" disabled={disabledPreview}>预览导入</button></div>
    </fieldset>
   </form>
   {preview&&<>
@@ -70,7 +72,7 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
    {preview.remotes.map(r=><div className="rclone-import-remote" key={r.name}><label className="option-row"><input type="checkbox" aria-label={'导入 '+r.name} checked={names.includes(r.name)} disabled={!r.importable||busy} onChange={e=>{setNames(n=>e.target.checked?[...n,r.name]:n.filter(v=>v!==r.name));onDirty();}}/>{r.name} · {r.type}</label><span className={'pill '+(r.importable?'':'bad')}>{!r.importable?'不支持，不导入':r.exists?'同名 Remote':r.ready?'可导入':'可导入，需补充主机密钥/必填配置'}</span></div>)}
    {conflicts.length>0&&<><div className="note warning">将替换 {conflicts.length} 个同名 Remote，影响关联目标和任务；位置变化保留旧仓库代次。</div><label className="option-row"><input aria-label="替换同名 Remote" type="checkbox" checked={replace} disabled={busy} onChange={e=>{setReplace(e.target.checked);onDirty();}}/>确认替换同名 Remote</label></>}
    <p className="caption">已选择 {names.length} 个 Remote</p><ImportNote/>
-   <div className="panel-footer"><button type="button" disabled={busy} onClick={()=>{setPreview(null);setReplace(false);}}>返回修改</button><button type="button" className="primary" disabled={busy||!names.length||conflicts.length>0&&!replace} onClick={()=>onSave({...(preview.sourceToken?{sourceToken:preview.sourceToken}:{config:pending.current.config}),names,replace,expectedRevision:preview.revision})}>确认导入</button></div>
+   <div className="panel-footer"><button type="button" disabled={busy} onClick={()=>{setPreview(null);setReplace(false);onDirty();}}>返回修改</button><button type="button" className="primary" disabled={busy||!names.length||conflicts.length>0&&!replace} onClick={()=>onSave({...(preview.sourceToken?{sourceToken:preview.sourceToken}:{config:pending.current.config}),names,replace,expectedRevision:preview.revision})}>确认导入</button></div>
   </>}
  </div>;
 }
