@@ -4,7 +4,7 @@ import {RequiredMark,ErrorBox,Limits,TaskSummary,Time,targetKind,targetLocation}
 export {targetKind,targetLocation};
 const Steps=({step,labels})=><ol className="steps">{labels.map((label,i)=><li key={label} aria-current={i===step?'step':undefined} className={i===step?'current':i<step?'done':''}>{i+1}. {label}</li>)}</ol>;
 export function TargetForm({target,tasks=[],shares,remotes=[],onManage,onSave,onCancel,onDirty,busy}){
- const [draft,set]=useState(()=>({name:target?.name??'',kind:target?.kind??'local',shareId:target?.shareId??'',path:target?.path??'',url:target?.url??'s3://',remote:target?.remote??'',credentials:{}}));
+ const [draft,set]=useState(()=>({name:target?.name??'',kind:target?.kind??'rclone',shareId:target?.shareId??'',path:target?.path??'',url:target?.url??'s3://',remote:target?.remote??'',credentials:{}}));
  const [replace,setReplace]=useState(!target?.credentialConfigured),[confirming,setConfirming]=useState(false);const pending=useRef(null);
  useEffect(()=>()=>{pending.current=null;},[]);
  const refs=tasks.filter(t=>t.targetId===target?.id),credentialsNeeded=replace||draft.kind!==target?.kind||draft.kind==='native'&&draft.url!==target?.url||draft.kind==='rclone'&&!target?.remotes?.includes(draft.remote);

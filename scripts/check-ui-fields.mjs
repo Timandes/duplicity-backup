@@ -15,6 +15,11 @@ export async function checkUiFields({page,workflow}) {
  async function close(){await page.getByRole('button',{name:'关闭操作面板',exact:true}).click();if(await page.getByRole('dialog',{name:'放弃未保存的修改？'}).count())await page.getByRole('button',{name:'放弃修改',exact:true}).click();}
  await page.getByRole('button',{name:'备份目标',exact:true}).click();await page.getByRole('button',{name:'新建目标',exact:true}).click();
  const base=[field('目标名称',false,260),field('目标类型',true)];
+ const remote=[...base,field('Remote 名称',true),field('远端路径',false,1024)];
+ assert.equal(await page.getByLabel('目标类型',{exact:true}).inputValue(),'rclone');
+ await fields(remote);
+ await page.getByRole('button',{name:'新建或导入 Remote',exact:true}).waitFor();
+ await page.getByLabel('目标类型',{exact:true}).selectOption('local');
  await fields([...base,field('目标共享',true),field('目标相对路径',false,1024)]);
  assert.equal(await page.getByLabel('目标名称',{exact:true}).getAttribute('placeholder'),'留空使用目标位置');
  await page.getByLabel('目标共享',{exact:true}).selectOption('data');await page.getByLabel('目标相对路径',{exact:true}).fill('unnamed-local');await page.getByRole('button',{name:'保存目标',exact:true}).click();
@@ -29,8 +34,7 @@ export async function checkUiFields({page,workflow}) {
  await page.getByLabel('后端 URL',{exact:true}).fill('s3://unnamed-ui/archive');await page.getByRole('button',{name:'保存目标',exact:true}).click();await page.getByRole('heading',{name:'s3://unnamed-ui/archive',exact:true}).waitFor();
  await page.getByRole('button',{name:'编辑目标',exact:true}).click();await fields(native);await page.getByRole('button',{name:'更换凭据',exact:true}).click();await fields([...native,field('accessKey',false,4096),field('secretKey',false,4096),field('sessionToken',false,4096)]);await close();
  await workflow.importRclone(1000,{config:'[unnamed]\ntype=s3',names:['unnamed'],expectedRevision:(await workflow.rcloneRemotes()).revision});await page.getByRole('button',{name:'刷新 Remote',exact:true}).click();
- await page.getByRole('button',{name:'新建目标',exact:true}).click();await page.getByLabel('目标类型',{exact:true}).selectOption('rclone');
- const remote=[...base,field('Remote 名称',true),field('远端路径',false,1024)];
+ await page.getByRole('button',{name:'新建目标',exact:true}).click();assert.equal(await page.getByLabel('目标类型',{exact:true}).inputValue(),'rclone');
  await fields(remote);await page.getByLabel('Remote 名称',{exact:true}).selectOption('unnamed');await page.getByRole('button',{name:'保存目标',exact:true}).click();await page.getByRole('heading',{name:'unnamed:/',exact:true}).waitFor();
  await page.getByRole('button',{name:'编辑目标',exact:true}).click();await fields(remote);await close();
  await page.getByRole('button',{name:'备份任务',exact:true}).click();await page.getByRole('button',{name:'新建任务',exact:true}).click();
