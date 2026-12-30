@@ -22,6 +22,9 @@ async function checkRemoteForm({page,workflow,root}){
   const requiredLabels=await page.getByRole('complementary').locator('input[required],textarea[required]').evaluateAll(elements=>elements.map(el=>el.getAttribute('aria-label')));
   assert.deepEqual(requiredLabels,required);
  }
+ await page.getByLabel('Remote 类型',{exact:true}).selectOption('sftp');await page.getByLabel('服务器地址',{exact:true}).fill('ssh-ui.example');await page.getByLabel('SSH known_hosts 主机密钥行',{exact:true}).fill('ssh-ui.example ssh-ed25519 SYNTHETIC-KEY\n');
+ const [sshSave]=await Promise.all([page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/api/rclone/remotes')),page.getByRole('button',{name:'保存 Remote',exact:true}).click()]);
+ assert.equal(sshSave.status(),200,'pasting a known_hosts line with its trailing newline must still save');await saved('sftp-ssh-ui-example');await remove();await create();
  await page.getByLabel('Remote 类型',{exact:true}).selectOption('smb');
  for(const width of [1440,390,320]){
   await page.setViewportSize({width,height:900});

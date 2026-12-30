@@ -12,7 +12,9 @@ export function groupRcloneFields(type){
 export function generateRemoteName(draft,existingNames=[]){
  const source=String(draft.type==='s3'?draft.endpoint??'':draft.type==='webdav'?draft.url??'':draft.host??'').trim();
  let host='';
- if(source)try{host=new URL(source.includes('://')?source:'http://'+source).hostname;}catch{}
+ const address=source.includes('://')||draft.type==='s3'||draft.type==='webdav'?source:'http://'+source;
+ // URL's forgiving slash normalization can turn a path into a hostname.
+ if(/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\\s]+(?:[/?#]|$)/i.test(address))try{host=new URL(address).hostname;}catch{}
  const slug=String(host||(draft.type==='s3'?draft.provider??'':'')).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'remote';
  const base=(draft.type+'-'+slug).slice(0,64).replace(/-+$/g,''),existing=new Set(existingNames);
  let name=base;

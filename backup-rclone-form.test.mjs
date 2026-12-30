@@ -51,6 +51,13 @@ test('normalizes empty, Unicode and punctuation inputs into valid names',()=>{
  }
 });
 
+test('URL fields without an explicit authority never turn paths into names',()=>{
+ for(const address of ['/PRIVATE-PATH?token=secret','//PRIVATE-PATH','\\PRIVATE-PATH','https:///PRIVATE-PATH?token=secret','https:\\\\PRIVATE-PATH','https://?token=secret']){
+  assert.equal(generateRemoteName({type:'webdav',url:address}),'webdav-remote',address);
+  assert.equal(generateRemoteName({type:'s3',endpoint:address,provider:'Other'}),'s3-other',address);
+ }
+});
+
 test('disambiguates names against existing remotes without changing manual names',()=>{
  assert.equal(generateRemoteName({type:'smb',host:'nas-4'},['smb-nas-4','smb-nas-4-2']),'smb-nas-4-3');
  assert.equal(generateRemoteName({type:'smb'},['smb-remote']),'smb-remote-2');
