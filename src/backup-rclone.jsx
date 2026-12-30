@@ -1,6 +1,7 @@
 import React,{useRef,useState} from 'react';
 import {RcloneSourceChooser} from './backup-rclone-sources.jsx';
 import {rcloneFields,remoteNamePattern} from '../backup-rclone-schema.mjs';
+import {groupRcloneFields,generateRemoteName,changeRemoteName,updateRemoteName} from './backup-rclone-form.mjs';
 import {RequiredMark,ErrorBox} from './backup-ui.jsx';
 
 export function RcloneWorkspace({config,selected,onSelect,onCreate,onImport,onEdit,onDelete,onRefresh,disabled}){
@@ -10,18 +11,25 @@ export function RcloneWorkspace({config,selected,onSelect,onCreate,onImport,onEd
  <details className="limits"><summary>配置文件与导入说明</summary><p><code>{config?.configPath}</code></p><p>应用账户专用，目录 0700、文件 0600；使用 fnOS 系统 rclone。支持 S3、SFTP、WebDAV、SMB。导入不读取原配置引用的本地密钥文件；加密配置请先自行导出明文。不支持直接引用用户配置。</p></details></section>;
 }
 
-export function RcloneRemoteForm({remote,revision,onSave,onCancel,onDirty,busy}){
- const [name,setName]=useState(remote?.name??''),[draft,setDraft]=useState(()=>({type:remote?.type??'s3',...(remote?.fields??{})})),[clear,setClear]=useState([]),[confirming,setConfirming]=useState(false);const pending=useRef(null);
- const schema=rcloneFields[draft.type],refs=remote?.targets??[];
- function change(key,value){setDraft(d=>({...d,[key]:value}));onDirty();}
+export function RcloneRemoteForm({remote,existingNames=[],revision,onSave,onCancel,onDirty,busy}){
+ const [nameState,setNameState]=useState(()=>({name:remote?.name??'',manual:!!remote})),[draft,setDraft]=useState(()=>({type:remote?.type??'smb',...(remote?.fields??{})})),[clear,setClear]=useState([]),[confirming,setConfirming]=useState(false);const pending=useRef(null);
+ const name=nameState.name,schema=rcloneFields[draft.type],groups=groupRcloneFields(draft.type),refs=remote?.targets??[];
+ function changeDraft(next){setDraft(next);if(!remote)setNameState(state=>updateRemoteName(state,next,existingNames));onDirty();}
+ function change(key,value){changeDraft({...draft,[key]:value});}
  function submit(e){e.preventDefault();const fields={type:draft.type};for(const [key,spec] of Object.entries(schema)){if(spec.fixed)fields[key]=spec.fixed;else if(!spec.secret||draft[key])fields[key]=draft[key]??'';}
-  const body={fields,clearFields:clear,expectedRevision:revision};
-  if(refs.length){pending.current=body;setConfirming(true);}else onSave(name,body);
+  const body={fields,clearFields:clear,expectedRevision:revision},finalName=remote?name:name||generateRemoteName(draft,existingNames);
+  if(!remote)setNameState(state=>({...state,name:finalName}));
+  if(refs.length){pending.current=body;setConfirming(true);}else onSave(finalName,body);
+ }
+ function renderField([key,spec]){const Input=key==='known_hosts'?'textarea':'input',saved=remote?.type===draft.type&&remote.secretFields.includes(key);
+  return <label key={key}>{spec.label}{spec.required&&<RequiredMark/>}<Input aria-label={spec.label} type={Input==='input'?(spec.secret?'password':'text'):undefined} required={!!spec.required} maxLength={spec.max??4096} value={draft[key]??''} onChange={e=>change(key,e.target.value)} autoComplete={spec.secret?'new-password':'off'} spellCheck={false} placeholder={saved?'留空保留已保存值':undefined}/>{key==='known_hosts'&&<span className="hint">填写已独立核对的可信主机密钥，用于核对服务器身份。</span>}{spec.secret&&saved&&<span className="option-row"><input aria-label={'清除'+spec.label} type="checkbox" checked={clear.includes(key)} onChange={e=>{setClear(c=>e.target.checked?[...c,key]:c.filter(k=>k!==key));onDirty();}}/>清除已保存值</span>}</label>;
  }
  if(confirming)return <><div className="note warning">更新 Remote 将影响 {refs.length} 个关联目标及其任务。位置变化会建立新仓库代次，旧位置的恢复配置保留。</div><div className="summary"><b>{name}</b>{refs.map(t=><p key={t.id}>{t.name} · {t.taskCount} 个任务</p>)}</div><div className="panel-footer"><button onClick={()=>{pending.current=null;setConfirming(false);}}>返回编辑</button><button className="primary" disabled={busy} onClick={()=>onSave(name,pending.current)}>确认保存 Remote</button></div></>;
- return <form aria-label={remote?'编辑 rclone Remote':'创建 rclone Remote'} autoComplete="off" onSubmit={submit}><fieldset disabled={busy}><label>Remote 名称<RequiredMark/><input aria-label="Remote 名称" value={name} onChange={e=>{setName(e.target.value);onDirty();}} required maxLength="64" pattern={remoteNamePattern} readOnly={!!remote}/></label><label>Remote 类型<RequiredMark/><select aria-label="Remote 类型" required value={draft.type} onChange={e=>{setDraft({type:e.target.value});setClear([]);onDirty();}}>{Object.keys(rcloneFields).map(type=><option key={type} value={type}>{type.toUpperCase()}</option>)}</select></label>
- {Object.entries(schema).filter(([,spec])=>!spec.fixed).map(([key,spec])=><label key={key}>{spec.label}{spec.required&&<RequiredMark/>}<input aria-label={spec.label} type={spec.secret?'password':'text'} required={!!spec.required} maxLength={spec.max??4096} value={draft[key]??''} onChange={e=>change(key,e.target.value)} autoComplete={spec.secret?'new-password':'off'} spellCheck={false} placeholder={remote?.type===draft.type&&remote.secretFields.includes(key)?'留空保留已保存值':undefined}/>{spec.obscure&&<span className="hint">输入原始密码，保存时由系统 rclone 转为 obscure 格式。</span>}{spec.secret&&remote?.type===draft.type&&remote.secretFields.includes(key)&&<span className="option-row"><input aria-label={'清除'+spec.label} type="checkbox" checked={clear.includes(key)} onChange={e=>{setClear(c=>e.target.checked?[...c,key]:c.filter(k=>k!==key));onDirty();}}/>清除已保存值</span>}</label>)}
- <p className="caption">秘密字段不会回显。保存仅更新应用专用配置，不执行备份。</p><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary">保存 Remote</button></div></fieldset></form>;
+ return <form className="remote-form" aria-label={remote?'编辑 rclone Remote':'创建 rclone Remote'} autoComplete="off" onSubmit={submit}><fieldset disabled={busy}>
+ <section aria-label="连接信息"><h3 className="remote-group-title">连接信息 <span>必填</span></h3><label>Remote 类型<RequiredMark/><select aria-label="Remote 类型" required value={draft.type} onChange={e=>{changeDraft({type:e.target.value});setClear([]);}}>{['smb',...Object.keys(rcloneFields).filter(type=>type!=='smb')].map(type=><option key={type} value={type}>{type==='smb'?'SMB · Windows / NAS 共享':type.toUpperCase()}</option>)}</select></label>{groups.required.map(renderField)}</section>
+ <section className="remote-optional" aria-label="选填"><h3 className="remote-group-title">选填 <span>按需填写</span></h3><label><span className="remote-name-label">Remote 名称{!remote&&<span className={'remote-name-status'+(nameState.manual?' manual':'')}>{nameState.manual?'已手工命名':'自动生成'}</span>}</span><input aria-label="Remote 名称" value={name} onChange={e=>{setNameState(changeRemoteName(e.target.value));onDirty();}} maxLength="64" pattern={remoteNamePattern} readOnly={!!remote} spellCheck={false} placeholder="根据连接信息自动生成"/>{!remote&&<span className="hint">{nameState.manual?'已保留你的名称。清空后，再改其他内容可恢复自动生成。':'无需起名，也可以填写自己容易识别的名称。'}</span>}</label>{groups.optional.map(renderField)}</section>
+ <details className="remote-advanced" key={draft.type}><summary><span>高级选项</span><small>{groups.advanced.length>3?'更多连接与存储设置':groups.advanced.map(([,spec])=>spec.label).join('、')}</small></summary><div>{groups.advanced.map(renderField)}</div></details>
+ <p className="caption">保存到应用专用配置，密码不会回显。</p><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary">保存 Remote</button></div></fieldset></form>;
 }
 
 export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel,onDirty,busy}){

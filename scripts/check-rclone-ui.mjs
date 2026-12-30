@@ -1,7 +1,64 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {join} from 'node:path';
+
+async function checkRemoteForm({page,workflow,root}){
+ const create=async()=>page.getByRole('button',{name:'新建 Remote',exact:true}).click();
+ const saved=async name=>{await page.getByRole('heading',{name:'Remote：'+name,exact:true}).waitFor();await page.getByRole('complementary').waitFor({state:'detached'});};
+ const remove=async()=>{await page.getByRole('button',{name:'删除 Remote',exact:true}).click();await page.getByRole('button',{name:'确认删除 Remote',exact:true}).click();await page.getByRole('complementary').waitFor({state:'detached'});};
+ const close=async()=>{await page.getByRole('button',{name:'关闭操作面板',exact:true}).click();if(await page.getByRole('dialog').count())await page.getByRole('button',{name:'放弃修改',exact:true}).click();};
+ await page.getByRole('button',{name:'备份目标',exact:true}).click();await create();
+ assert.equal(await page.getByLabel('Remote 类型',{exact:true}).inputValue(),'smb');
+ assert.equal(await page.getByLabel('Remote 名称',{exact:true}).evaluate(el=>el.required),false);
+ assert.equal(await page.getByRole('complementary').locator('details').evaluate(el=>el.open),false);
+ assert.equal(await page.getByLabel('端口',{exact:true}).isVisible(),false);
+ const controls=await page.getByRole('complementary').locator('input,select,textarea').evaluateAll(elements=>elements.map(el=>({label:el.getAttribute('aria-label'),required:el.required,star:!!el.closest('label').querySelector('.required-mark')})));
+ assert.deepEqual(controls.map(c=>c.label),['Remote 类型','服务器地址','Remote 名称','用户名','密码','域','端口']);
+ for(const c of controls)assert.equal(c.required,c.star,c.label);
+ for(const [type,required,hidden] of [['sftp',['服务器地址','SSH known_hosts 主机密钥行'],['端口']],['webdav',['WebDAV HTTPS 地址'],['服务商','Bearer Token']],['s3',[],['Session Token','ACL']]]){
+  await page.getByLabel('Remote 类型',{exact:true}).selectOption(type);
+  for(const label of required){const field=page.getByLabel(label,{exact:true});assert.equal(await field.isVisible(),true);assert.equal(await field.evaluate(el=>el.required),true);}
+  for(const label of hidden)assert.equal(await page.getByLabel(label,{exact:true}).isVisible(),false);
+  const requiredLabels=await page.getByRole('complementary').locator('input[required],textarea[required]').evaluateAll(elements=>elements.map(el=>el.getAttribute('aria-label')));
+  assert.deepEqual(requiredLabels,required);
+ }
+ await page.getByLabel('Remote 类型',{exact:true}).selectOption('smb');
+ for(const width of [1440,390,320]){
+  await page.setViewportSize({width,height:900});
+  await page.getByText('高级选项',{exact:true}).click();await page.getByLabel('域',{exact:true}).fill('WORKGROUP');await page.getByLabel('端口',{exact:true}).fill('445');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  const overflow=await page.getByRole('form',{name:'创建 rclone Remote',exact:true}).evaluate(form=>{const panel=form.closest('.panel');return panel.scrollWidth>panel.clientWidth;});assert.equal(overflow,false,'remote panel overflow at '+width);
+  assert.equal(await page.getByRole('button',{name:'保存 Remote',exact:true}).isEnabled(),true);
+  await page.getByText('高级选项',{exact:true}).click();
+ }
+ await page.setViewportSize({width:1440,height:1050});
+ await page.getByLabel('服务器地址',{exact:true}).fill('ui-nas');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'smb-ui-nas');
+ await page.getByLabel('Remote 名称',{exact:true}).fill('my-remote');await page.getByLabel('服务器地址',{exact:true}).fill('ui-other');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'my-remote');
+ await page.getByLabel('Remote 类型',{exact:true}).selectOption('webdav');await page.getByLabel('WebDAV HTTPS 地址',{exact:true}).fill('https://ui.example.test/dav');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'my-remote');
+ await page.getByLabel('Remote 名称',{exact:true}).fill('');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'');await page.getByLabel('密码',{exact:true}).fill('NAME-IGNORES-SECRET');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'webdav-ui-example-test');
+ await page.getByLabel('Remote 类型',{exact:true}).selectOption('smb');await page.getByLabel('服务器地址',{exact:true}).fill('ui-nas');
+ let failOnce=true;
+ await page.route('**/api/rclone/remotes',async route=>{if(route.request().method()==='POST'&&failOnce){failOnce=false;await route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'cli_failed'})});}else await route.continue();});
+ await page.getByLabel('密码',{exact:true}).fill('CREATE-RETRY-SECRET');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await page.getByRole('complementary').getByRole('alert').waitFor();
+ assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'smb-ui-nas');assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'CREATE-RETRY-SECRET');
+ await page.getByLabel('服务器地址',{exact:true}).fill('ui-renamed');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'smb-ui-renamed');await page.getByLabel('服务器地址',{exact:true}).fill('ui-nas');
+ await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('smb-ui-nas');await page.unroute('**/api/rclone/remotes');
+ await create();await page.getByLabel('服务器地址',{exact:true}).fill('ui-nas');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'smb-ui-nas-2');
+ await page.getByLabel('Remote 名称',{exact:true}).fill('smb-ui-nas');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await page.getByRole('complementary').getByRole('alert').waitFor();assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'smb-ui-nas');
+ await page.getByLabel('Remote 名称',{exact:true}).fill('');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('smb-ui-nas-2');
+ await page.getByRole('button',{name:'编辑 Remote',exact:true}).click();assert.equal(await page.getByLabel('Remote 名称',{exact:true}).evaluate(el=>el.readOnly),true);await page.getByLabel('服务器地址',{exact:true}).fill('ui-edited');assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'smb-ui-nas-2');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('smb-ui-nas-2');await remove();
+ await page.getByRole('button',{name:'smb-ui-nas',exact:true}).click();await remove();
+ await create();await page.getByLabel('Remote 类型',{exact:true}).selectOption('s3');await page.getByLabel('Remote 名称',{exact:true}).fill('ui-advanced');await page.getByText('高级选项',{exact:true}).click();await page.getByLabel('Session Token',{exact:true}).fill('ADVANCED-TOKEN');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('ui-advanced');
+ await page.getByRole('button',{name:'编辑 Remote',exact:true}).click();assert.equal(await page.getByLabel('Session Token',{exact:true}).isVisible(),false);await page.getByLabel('区域',{exact:true}).fill('region-1');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('ui-advanced');assert.match(await fs.readFile(join(root,'state','rclone.conf'),'utf8'),/ADVANCED-TOKEN/);
+ await page.getByRole('button',{name:'编辑 Remote',exact:true}).click();await page.getByText('高级选项',{exact:true}).click();assert.equal(await page.getByLabel('Session Token',{exact:true}).inputValue(),'');await page.getByLabel('Session Token',{exact:true}).fill('ADVANCED-REPLACEMENT');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('ui-advanced');assert.match(await fs.readFile(join(root,'state','rclone.conf'),'utf8'),/ADVANCED-REPLACEMENT/);
+ await page.getByRole('button',{name:'编辑 Remote',exact:true}).click();await page.getByText('高级选项',{exact:true}).click();await page.getByLabel('清除Session Token',{exact:true}).check();await page.getByText('高级选项',{exact:true}).click();await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('ui-advanced');assert.doesNotMatch(await fs.readFile(join(root,'state','rclone.conf'),'utf8'),/ADVANCED-/);await remove();
+ await create();await page.getByLabel('Remote 类型',{exact:true}).selectOption('s3');await page.getByLabel('Remote 名称',{exact:true}).fill('   ');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await saved('s3-remote');await remove();
+ await create();await close();assert.equal((await workflow.rcloneRemotes()).remotes.some(r=>r.name.startsWith('smb-ui-')||r.name==='ui-advanced'||r.name==='s3-remote'),false);
+ console.log('PASS: grouped Remote forms, SMB default, generated/manual/cleared names, duplicates, retries, advanced secrets and narrow layouts');
+}
+
 export async function checkRcloneUi({page,workflow,root}){
+ await checkRemoteForm({page,workflow,root});
  await page.getByRole('button',{name:'备份目标',exact:true}).click();await page.getByRole('button',{name:'导入 rclone 配置',exact:true}).click();
  await page.getByText('已找到个人配置',{exact:true}).waitFor();assert.equal(await page.getByLabel('标准个人配置',{exact:true}).isChecked(),true);
  // The panel stays narrow on desktop too; long paths must not squeeze the
