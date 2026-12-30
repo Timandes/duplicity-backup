@@ -1,6 +1,6 @@
 # 远端目录浏览与选择验收
 
-分支：`feature/remote-directory-picker`。基线：`fc1dc76`（本次设计和计划）；工作区：项目内 `.worktrees/remote-directory-picker`。原目录保持 `feature/standalone-duplicity-backup` / `cb3a2cb`，本次进展未写回原分支。
+分支：`feature/remote-directory-picker`。基线：`fc1dc76`（本次设计和计划），最终产品代码：`014d1c9`；工作区：项目内 `.worktrees/remote-directory-picker`。原目录保持 `feature/standalone-duplicity-backup` / `cb3a2cb`，本次进展未写回原分支。
 
 ## 实现
 

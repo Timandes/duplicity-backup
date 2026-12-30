@@ -36,9 +36,9 @@
 **Interfaces:**
 - `remoteDirectoryPath(value: string): string`：沿用 `relativePath` 和 rclone 目标额外字符限制；空值为根目录。
 - `parseRemoteDirectories(output: string, parentPath: string): Array<{name, path, selectable, reason?}>`：只接受当前层目录 JSON，最多 2,000 项；不支持的名字显示但不可选择，结果按名称稳定排序。
-- `createRcloneBrowser({resolveBinary, launcherPath, workDir, caFile?, timeoutMs=30000, maxBytes=2097152})` 返回 `{list({remote,path,configPath,signal}), close()}`；list 返回上述目录数组。
-- `rcloneConfig.withBrowseSnapshot(name, expectedRevision, operation)`：在配置写队列内检查 revision 和完整性、建立仅含所选 Remote 的 0600 不变快照及已物化的 host-key 引用，释放队列后调用 `operation({revision,configPath})`，finally 删除本次快照。成功后复读 revision，不一致报 `rclone_changed`。
-- `engine.browseRclone({remote,path,configPath,signal})` 委托该执行器；`engine.stop()` 同时停止浏览执行器。
+- `createRcloneBrowser({resolveBinary, launcherPath, workDir, caFile?, timeoutMs=30000, maxBytes=2097152})` 返回 `{list({remote,path,type,configPath,signal}), close()}`；list 返回上述目录数组。`type` 由服务端配置快照确定，供 S3 存在性检查使用。
+- `rcloneConfig.withBrowseSnapshot(name, expectedRevision, operation)`：在配置写队列内检查 revision 和完整性、建立仅含所选 Remote 的 0600 不变快照及已物化的 host-key 引用，释放队列后调用 `operation({revision,configPath,type})`，finally 删除本次快照。成功后复读 revision，不一致报 `rclone_changed`。
+- `engine.browseRclone({remote,path,type,configPath,signal})` 委托该执行器；`engine.stop()` 同时停止浏览执行器。
 
 - [x] 写失败测试：`remoteDirectoryPath('../x')`、`remoteDirectoryPath('a:b')` 拒绝；根目录和 `bucket/中文目录` 通过；目录列表拒绝坏 JSON、非数组、越界 Path、重复项和 2,001 项，文件不作为目录返回；受限名字标注不可选择。
 - [x] 写失败测试：所选配置快照只包含指定 Remote，文件权限 0600、无秘密进入 argv，配置变更不改变正在使用的快照，结束/失败均清理；前后 revision 不一致拒绝结果。
@@ -71,8 +71,8 @@
 
 **Interfaces:**
 - `request(path, {method,body,signal})`：透传 AbortSignal，主动取消保留 AbortError，其他传输错误保持现有行为。
-- `RemoteDirectoryPicker({remote,initialPath,revision,onBrowse,onSelect,onClose})`；`onBrowse({path,expectedRevision}, signal)` 返回 Task 2 的响应；`onSelect(path)` 仅在成功读到当前目录并确认后触发。
-- `TargetForm` 增加 `rcloneRevision`、`onBrowseRemote(remote,body,signal)`，仅 rclone 分支出现浏览按钮；回填沿用 `change({path})`。
+- `RemoteDirectoryPicker({remote,initialPath,revision,onBrowse,onValidate,onSelect,onClose})`；`onBrowse({path,expectedRevision}, signal)` 返回 Task 2 的响应；`onValidate(expectedRevision,signal)` 用当前 Remote 元数据验证列表的 revision；`onSelect(path)` 仅在成功读到当前目录且确认复核通过后触发。
+- `TargetForm` 增加 `rcloneRevision`、`onBrowseRemote(remote,body,signal)`、`onValidateRemote(remote,expectedRevision,signal)`，仅 rclone 分支出现浏览按钮；回填沿用 `change({path})`。
 - `scripts/check-remote-directory-picker.mjs` 可独立运行，启动合成工作流及实际构建产物，支持 `--https` 与现有 `DB_MODULE_ROOT`/`DB_PLAYWRIGHT_MODULE`。
 
 - [x] 写失败浏览器用例：新建/编辑均可手填及浏览；定位现值；逐层进入、面包屑、上级、刷新、根目录空值回填；取消和 Escape 不改原值；确认后继续手改，保存仍有原关联任务确认。
@@ -91,3 +91,4 @@
 - Node.js `v22.23.3`；复用仓库现有、同锁文件的依赖安装，未修改依赖或 lockfile。
 - 基线 `npm test`：183 项，130 通过、53 条平台/环境条件跳过、0 失败。
 - 设计已获用户确认。计划已完成覆盖、接口一致性及 Review Focus 自检；用户已确认计划，选择由当前会话逐项实施。
+- 三个任务已完成，独立审阅的三项 Important 已通过先失败后通过的测试修复并完成整套复验；接口按真实 S3 行为和确认时的版本检查补充，详见验收记录。保留功能分支与 worktree，未合并、推送或部署。
