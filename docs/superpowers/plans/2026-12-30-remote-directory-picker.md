@@ -58,12 +58,12 @@
 - `POST /api/rclone/remotes/:name/directories`（现有网关前缀下）；传递请求取消 signal，沿用管理员、同源、CSRF 验证。
 - 错误沿用 `rclone_changed`、`rclone_remote_missing`、`rclone_not_ready`、`invalid_path`、`rclone_unavailable`、`cli_timeout`、`cli_permission_denied`、`cli_auth_failed`、`cli_tls_failed`、`operation_interrupted`；补充 `remote_directory_missing`、`invalid_directory_listing`、`directory_listing_limit` 和 `directory_browse_busy`，仅映射明确诊断，不把权限/网络错误当成空目录或目录不存在。
 
-- [ ] 写失败测试：不创建目标即可浏览；无配置、坏 revision、额外请求字段和非法路径不启动 CLI；只返回目录与脱敏错误；不创建任务或运行记录。
-- [ ] 写失败测试：第三个并发浏览被拒绝，取消/失败释放名额；浏览不占备份仓库锁；工作流关闭取消全部浏览并等待快照清理。
-- [ ] 写失败 HTTP 测试：无身份、非管理员、跨站、缺 CSRF 被拒绝；合法请求契约正确；HTTP 断开取消执行；Remote 在读取中更改则返回冲突。
-- [ ] 运行 `node --test backup-workflow.test.mjs backup-gateway.test.mjs`，确认新用例失败。
-- [ ] 实现 tracked 浏览流程、最多 2 个并发、快照调用和返回前 revision 校验，注册 POST 路由及错误文案。使用独立于备份任务的 30 秒期限，不占全局修改锁。
-- [ ] 重跑上述两文件和 Task 1 测试，全部通过后提交 `feat(api): expose authenticated remote directory browsing`。
+- [x] 写失败测试：不创建目标即可浏览；无配置、坏 revision、额外请求字段和非法路径不启动 CLI；只返回目录与脱敏错误；不创建任务或运行记录。
+- [x] 写失败测试：第三个并发浏览被拒绝，取消/失败释放名额；浏览不占备份仓库锁；工作流关闭取消全部浏览并等待快照清理。
+- [x] 写失败 HTTP 测试：无身份、非管理员、跨站、缺 CSRF 被拒绝；合法请求契约正确；HTTP 断开取消执行；Remote 在读取中更改则返回冲突。
+- [x] 运行 `node --test backup-workflow.test.mjs backup-gateway.test.mjs`，确认新用例失败。
+- [x] 实现 tracked 浏览流程、最多 2 个并发、快照调用和返回前 revision 校验，注册 POST 路由及错误文案。使用独立于备份任务的 30 秒期限，不占全局修改锁。
+- [x] 重跑上述两文件和 Task 1 测试，全部通过后提交 `feat(api): expose authenticated remote directory browsing`。
 
 ### Task 3: 对话框、实际表单接入与验收
 

@@ -9,6 +9,30 @@ async function fixture(t,options={}){const root=await fs.mkdtemp(join(os.tmpdir(
 const shares={list:async()=>[{id:'share-a',label:'数据',path:join(root,'shared'),readable:true,writable:true}],resolve:async(uid,id)=>{if(id!=='share-a')throw Object.assign(new Error(),{code:'authorization_required'});return (await shares.list())[0];},authorize:async()=>true};
 await fs.mkdir(join(root,'shared'));await fs.mkdir(join(root,'shared','source'));const engine={status:async()=>({duplicity:{state:'ready'},rclone:{state:'missing'}}),stop:async()=>{},run:async args=>{calls.push(args);if(args.operation==='points')return [{id:'20261212T010000Z',time:'2026-12-12T01:00:00.000Z',type:'full'}];return {completed:true};}};
 const flow=createWorkflow({store,engine,shares,tempDir:join(root,'tmp'),...options});t.after(async()=>{await flow.close();await fs.rm(root,{recursive:true,force:true});});const a=await flow.createTarget(1000,{name:'目标',kind:'local',shareId:'share-a',path:'archive'});const task=await flow.createTask(1000,{name:'备份',shareId:'share-a',source:'source',targetId:a.id,options:{}});return {root,store,flow,task,calls,shares,engine};}
+async function browseFixture(t){const f=await fixture(t);await f.flow.importRclone(1000,{config:'[cloud]\ntype=s3\nsecret_access_key=BROWSE-PRIVATE',names:['cloud'],expectedRevision:(await f.flow.rcloneRemotes()).revision});return {...f,revision:(await f.flow.rcloneRemotes()).revision};}
+test('browsing works before target creation and validates revision and paths without creating records',async t=>{
+ const f=await browseFixture(t);let calls=0,configPath;
+ f.engine.browseRclone=async args=>{calls++;assert.equal(args.remote,'cloud');assert.equal(args.path,'bucket/known');configPath=args.configPath;assert.match(await fs.readFile(configPath,'utf8'),/BROWSE-PRIVATE/);return [{name:'photos',path:'bucket/known/photos',selectable:true}];};
+ const body={path:'bucket/known',expectedRevision:f.revision};assert.equal(typeof f.flow.browseRclone,'function');
+ const result=await f.flow.browseRclone(1000,'cloud',body);assert.deepEqual(result,{remote:'cloud',path:'bucket/known',revision:f.revision,directories:[{name:'photos',path:'bucket/known/photos',selectable:true}]});assert.equal(JSON.stringify(result).includes('PRIVATE'),false);await assert.rejects(fs.stat(configPath),{code:'ENOENT'});
+ for(const [remote,patch,code] of [['cloud',{path:'../x'},'invalid_path'],['cloud',{expectedRevision:'stale'},'rclone_changed'],['missing',{},'rclone_remote_missing'],['cloud',{credentials:{}},'invalid_target']])await assert.rejects(f.flow.browseRclone(1000,remote,{...body,...patch}),{code});
+ assert.equal(calls,1);assert.equal((await f.flow.targets()).length,1);assert.equal((await f.flow.tasks()).length,1);assert.deepEqual(await f.flow.runs(f.task.id),[]);
+});
+test('browsing limits concurrency, cancels cleanly and does not lock Remote edits',async t=>{
+ const f=await browseFixture(t);const started=Promise.withResolvers();let calls=0;
+ f.engine.browseRclone=({signal})=>new Promise((resolve,reject)=>{calls++;if(calls===2)started.resolve();signal.addEventListener('abort',()=>reject(Object.assign(Error(),{code:'operation_interrupted'})),{once:true});});
+ const c=new AbortController(),body={path:'',expectedRevision:f.revision};const one=f.flow.browseRclone(1000,'cloud',body,c.signal),two=f.flow.browseRclone(1000,'cloud',body,c.signal);const settled=Promise.all([assert.rejects(one,{code:'operation_interrupted'}),assert.rejects(two,{code:'operation_interrupted'})]);await started.promise;
+ await assert.rejects(f.flow.browseRclone(1000,'cloud',body),{code:'directory_browse_busy'});await f.flow.saveRclone(1000,'cloud',{fields:{region:'new'},expectedRevision:f.revision});c.abort();await settled;
+ f.engine.browseRclone=async()=>[];const now=(await f.flow.rcloneRemotes()).revision;assert.deepEqual((await f.flow.browseRclone(1000,'cloud',{path:'',expectedRevision:now})).directories,[]);
+});
+test('Remote changes discard pending browsing results and shutdown waits for snapshot cleanup',async t=>{
+ const f=await browseFixture(t),started=Promise.withResolvers(),finish=Promise.withResolvers();let configPath;
+ f.engine.browseRclone=async args=>{configPath=args.configPath;started.resolve();return finish.promise;};
+ const body={path:'',expectedRevision:f.revision};const reading=f.flow.browseRclone(1000,'cloud',body);const rejected=assert.rejects(reading,{code:'rclone_changed'});await started.promise;await f.flow.deleteRclone(1000,'cloud',{expectedRevision:f.revision});finish.resolve([]);await rejected;await assert.rejects(fs.stat(configPath),{code:'ENOENT'});
+ const list=await f.flow.rcloneRemotes();await f.flow.importRclone(1000,{config:'[cloud]\ntype=s3',names:['cloud'],expectedRevision:list.revision});body.expectedRevision=(await f.flow.rcloneRemotes()).revision;const running=Promise.withResolvers();
+ f.engine.browseRclone=({signal})=>new Promise((resolve,reject)=>{running.resolve();signal.addEventListener('abort',()=>reject(Object.assign(Error(),{code:'operation_interrupted'})),{once:true});});
+ const pending=f.flow.browseRclone(1000,'cloud',body),aborted=assert.rejects(pending,{code:'operation_interrupted'});await running.promise;await f.flow.close();await aborted;assert.equal((await fs.readdir(join(f.root,'state'))).some(n=>n.startsWith('rclone-browse-')),false);await assert.rejects(f.flow.browseRclone(1000,'cloud',body),{code:'operation_interrupted'});
+});
 test('server-side personal preview is redacted and import revalidates UID and source bytes',async t=>{
  const {createRcloneSources}=await import('./backup-rclone-sources.mjs');let content='[personal]\ntype=s3\nsecret_access_key=SERVER-ONLY-SECRET\n',reads=0;
  const rcloneSources=createRcloneSources({shares:{},personal:{discover:async uid=>({sources:[{id:'standard',path:'/home/synthetic/.config/rclone/rclone.conf',state:'ready'}]}),read:async(uid,id)=>{assert.equal(uid,1000);assert.equal(id,'standard');reads++;return content;}}});

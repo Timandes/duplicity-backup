@@ -5,6 +5,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import {join} from 'node:path';
 import {createGatewayApp} from './backup-gateway.mjs';
+test('directory endpoint requires administrator and CSRF and cancels disconnected requests',async t=>{
+ const root=await fs.mkdtemp(join(os.tmpdir(),'db-browse-api-')),started=Promise.withResolvers(),aborted=Promise.withResolvers();let wait=false;
+ const app=createGatewayApp({stateDir:join(root,'state'),tempDir:join(root,'tmp'),shares:{list:async()=>[]},engine:{status:async()=>({}),stop:async()=>{},browseRclone:async({signal})=>{if(!wait)return [{name:'folder',path:'bucket/folder',selectable:true}];started.resolve();return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{aborted.resolve();reject(Object.assign(Error(),{code:'operation_interrupted'}));},{once:true}));}}});
+ const server=http.createServer(app);await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await app.locals.workflow.close();await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/app/duplicity-backup/api/',identity={'x-trim-userid':'1000','x-trim-isadmin':'true'},status=await fetch(url+'status',{headers:identity}),csrf=status.headers.get('X-DB-CSRF');
+ const revision=(await app.locals.workflow.importRclone(1000,{config:'[cloud]\ntype=s3\nsecret_access_key=SERVER-SECRET',names:['cloud'],expectedRevision:(await app.locals.workflow.rcloneRemotes()).revision})).revision;
+ const body={path:'bucket',expectedRevision:revision},headers={...identity,Origin:origin,'Content-Type':'application/json','X-DB-CSRF':csrf};const post=extra=>fetch(url+'rclone/remotes/cloud/directories',{method:'POST',headers:{...headers,...extra},body:JSON.stringify(body)});
+ assert.equal((await fetch(url+'rclone/remotes/cloud/directories',{method:'POST'})).status,401);assert.equal((await post({'x-trim-isadmin':'false'})).status,403);assert.equal((await post({'X-DB-CSRF':''})).status,403);assert.equal((await post({Origin:'https://foreign.test'})).status,403);
+ const response=await post({});assert.equal(response.status,200);assert.deepEqual(await response.json(),{remote:'cloud',path:'bucket',revision,directories:[{name:'folder',path:'bucket/folder',selectable:true}]});
+ wait=true;const req=http.request(url+'rclone/remotes/cloud/directories',{method:'POST',headers});req.on('error',()=>{});req.end(JSON.stringify(body));await started.promise;req.destroy();await aborted.promise;
+});
 test('gateway requires administrator identity, origin and session CSRF token',async t=>{
  const root=await fs.mkdtemp(join(os.tmpdir(),'db-api-'));const app=createGatewayApp({stateDir:join(root,'state'),tempDir:join(root,'tmp'),shares:{list:async()=>[],resolve:async()=>{throw Object.assign(new Error(),{code:'authorization_required',status:403});}},engine:{status:async()=>({duplicity:{state:'ready'},rclone:{state:'missing'}}),stop:async()=>{}}});
  const server=http.createServer(app);await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});t.after(async()=>{await app.locals.workflow.close();await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});});
