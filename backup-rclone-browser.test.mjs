@@ -51,3 +51,12 @@ test('cancellation and close wait for a running browser and prevent new invocati
 test('browser refuses configuration links and unsafe permissions before invoking rclone',async t=>{
  const {browser,configPath,root}=await executable(t,'console.log("[]");');await fs.chmod(configPath,0o644);await assert.rejects(browser.list({remote:'cloud',path:'',configPath}),{code:'storage_unavailable'});await fs.chmod(configPath,0o600);const link=join(root,'link');await fs.symlink(configPath,link);await assert.rejects(browser.list({remote:'cloud',path:'',configPath:link}),{code:'storage_unavailable'});
 });
+for(const [diagnostic,code] of [['403 Forbidden','cli_permission_denied'],['401 Unauthorized','cli_auth_failed'],['knownhosts: key mismatch','cli_tls_failed']])test('directory errors classify '+diagnostic,async t=>{
+ const f=await executable(t,'console.error('+JSON.stringify(diagnostic)+');process.exit(1);');await assert.rejects(f.browser.list({remote:'cloud',path:'',configPath:f.configPath}),{code});
+});
+test('S3 missing prefixes cannot masquerade as existing empty folders',async t=>{
+ const f=await executable(t,'console.log("[]");');await assert.rejects(f.browser.list({remote:'cloud',type:'s3',path:'bucket/missing',configPath:f.configPath}),{code:'remote_directory_missing'});
+});
+test('S3 file-only leaves remain selectable and empty buckets do not require root enumeration',async t=>{
+ const f=await executable(t,'console.log(process.argv.includes("--dirs-only")?"[]":JSON.stringify([{Path:"file.txt",Name:"file.txt",IsDir:false}]));');assert.deepEqual(await f.browser.list({remote:'cloud',type:'s3',path:'bucket/photos',configPath:f.configPath}),[]);assert.deepEqual(await f.browser.list({remote:'cloud',type:'s3',path:'bucket',configPath:f.configPath}),[]);
+});

@@ -102,8 +102,8 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
    const check=()=>{if(signal.aborted)fail(signal.reason?.name==='TimeoutError'?'cli_timeout':'operation_interrupted',409);};
    const operation=Promise.resolve().then(async()=>{
     check();keys(body,['path','expectedRevision']);if(!validRemoteName(remote))fail('invalid_target');const path=remoteDirectoryPath(body.path);
-    return rcloneConfig.withBrowseSnapshot(remote,body.expectedRevision,async({revision,configPath})=>{
-     check();const directories=await engine.browseRclone({remote,path,configPath,signal});check();return {remote,path,revision,directories};
+    return rcloneConfig.withBrowseSnapshot(remote,body.expectedRevision,async({revision,configPath,type})=>{
+     check();const directories=await engine.browseRclone({remote,path,type,configPath,signal});check();return {remote,path,revision,directories};
     });
    });
    browses.add(operation);try{return await operation;}finally{browses.delete(operation);}

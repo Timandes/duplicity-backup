@@ -75,15 +75,15 @@
 - `TargetForm` 增加 `rcloneRevision`、`onBrowseRemote(remote,body,signal)`，仅 rclone 分支出现浏览按钮；回填沿用 `change({path})`。
 - `scripts/check-remote-directory-picker.mjs` 可独立运行，启动合成工作流及实际构建产物，支持 `--https` 与现有 `DB_MODULE_ROOT`/`DB_PLAYWRIGHT_MODULE`。
 
-- [ ] 写失败浏览器用例：新建/编辑均可手填及浏览；定位现值；逐层进入、面包屑、上级、刷新、根目录空值回填；取消和 Escape 不改原值；确认后继续手改，保存仍有原关联任务确认。
-- [ ] 写失败用例：空目录、目录不存在、权限错误、已知 bucket 子路径不需根枚举、受限名称、未选 Remote、revision 冲突与草稿保留；快速导航及关闭重开时乱序响应不得覆盖新状态。
-- [ ] 写失败用例：320/390/650/1050/1440 宽度无横向溢出；背景不可操作、Tab 焦点约束、Escape 优先关闭选择器、关闭后焦点回浏览按钮；取消不中断其他后台任务。
-- [ ] 构建后运行新浏览器脚本，确认新增交互用例因组件缺失而失败。
-- [ ] 按已确认 Demo 实现独立组件和 CSS，使用原生 dialog 的模态焦点与背景隔离；保留界面原有样式。初始化路径不合法时说明并打开根目录，路径不存在时保留该位置并允许上级/根导航，错误状态不可确认。
-- [ ] 将浏览器脚本加入 Docker CI 和可选 fnOS/FPK 验收路径，确保新服务模块进入现有 `backup-*.mjs` 打包白名单。
-- [ ] 为现有本机合成协议验收补充真实 SFTP 根与子目录、SMB 共享层、S3 bucket/前缀的浏览和权限失败测试；需要 Linux/容器依赖时明确记录运行条件及跳过原因，不把模拟结果当真实通过。
-- [ ] 运行 `npm test`、`python3 -m unittest discover -s tests -v`、`npm run build`、新脚本 HTTP/HTTPS 和既有 `scripts/check-standalone-ui.mjs` HTTP/HTTPS；有可用 Docker 时运行相关真实协议验收。仅在新失败或新修改后重跑相关检查。
-- [ ] 更新 README、验收记录及计划复选项，记录通过/跳过/未验证内容；执行 `git diff --check`，提交 `feat(ui): select existing remote directories from target forms`。
+- [x] 写失败浏览器用例：新建/编辑均可手填及浏览；定位现值；逐层进入、面包屑、上级、刷新、根目录空值回填；取消和 Escape 不改原值；确认后继续手改，保存仍有原关联任务确认。
+- [x] 写失败用例：空目录、目录不存在、权限错误、已知 bucket 子路径不需根枚举、受限名称、未选 Remote、revision 冲突与草稿保留；快速导航及关闭重开时乱序响应不得覆盖新状态。
+- [x] 写失败用例：320/390/650/1050/1440 宽度无横向溢出；背景不可操作、Tab 焦点约束、Escape 优先关闭选择器、关闭后焦点回浏览按钮；取消不中断其他后台任务。
+- [x] 构建后运行新浏览器脚本，确认新增交互用例因组件缺失而失败。
+- [x] 按已确认 Demo 实现独立组件和 CSS，使用原生 dialog 的模态焦点与背景隔离；保留界面原有样式。初始化路径不合法时说明并打开根目录，路径不存在时保留该位置并允许上级/根导航，错误状态不可确认。
+- [x] 将浏览器脚本加入 Docker CI 和可选 fnOS/FPK 验收路径，确保新服务模块进入现有 `backup-*.mjs` 打包白名单。
+- [x] 为现有本机合成协议验收补充真实 SFTP 根与子目录、SMB 共享层、S3 bucket/前缀的浏览和权限失败测试；需要 Linux/容器依赖时明确记录运行条件及跳过原因，不把模拟结果当真实通过。
+- [x] 运行 `npm test`、`python3 -m unittest discover -s tests -v`、`npm run build`、新脚本 HTTP/HTTPS 和既有 `scripts/check-standalone-ui.mjs` HTTP/HTTPS；有可用 Docker 时运行相关真实协议验收。仅在新失败或新修改后重跑相关检查。
+- [x] 更新 README、验收记录及计划复选项，记录通过/跳过/未验证内容；执行 `git diff --check`，提交 `feat(ui): select existing remote directories from target forms`。
 
 ## 当前基线与执行交接
 

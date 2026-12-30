@@ -92,10 +92,10 @@ export function createRcloneConfig({directory,obscure}={}){
      const current=await read();revision(current,expectedRevision);const fields=current.sections.get(name);
      if(!fields)fail('rclone_remote_missing',409);if(!inspect(name,fields).ready)fail('rclone_not_ready',409);
      const path=await fs.mkdtemp(join(root(),'rclone-browse-'));
-     try{await fs.chmod(path,0o700);await atomic(join(path,'rclone.conf'),await materialize(new Map([[name,fields]])));return {name:basename(path),configPath:join(directory,basename(path),'rclone.conf'),revision:current.revision};}
+     try{await fs.chmod(path,0o700);await atomic(join(path,'rclone.conf'),await materialize(new Map([[name,fields]])));return {name:basename(path),type:fields.type,configPath:join(directory,basename(path),'rclone.conf'),revision:current.revision};}
      catch(error){await fs.rm(path,{recursive:true,force:true});throw error;}
     });
-    try{const result=await operation({configPath:snapshot.configPath,revision:snapshot.revision});revision(await read(),snapshot.revision);return result;}
+    try{const result=await operation({configPath:snapshot.configPath,revision:snapshot.revision,type:snapshot.type});revision(await read(),snapshot.revision);return result;}
     finally{await fs.rm(join(root(),snapshot.name),{recursive:true,force:true});}
    })();
    browses.add(pending);pending.finally(()=>browses.delete(pending)).catch(()=>{});return pending;
