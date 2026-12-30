@@ -55,8 +55,11 @@ for(const [diagnostic,code] of [['403 Forbidden','cli_permission_denied'],['401 
  const f=await executable(t,'console.error('+JSON.stringify(diagnostic)+');process.exit(1);');await assert.rejects(f.browser.list({remote:'cloud',path:'',configPath:f.configPath}),{code});
 });
 test('S3 missing prefixes cannot masquerade as existing empty folders',async t=>{
- const f=await executable(t,'console.log("[]");');await assert.rejects(f.browser.list({remote:'cloud',type:'s3',path:'bucket/missing',configPath:f.configPath}),{code:'remote_directory_missing'});
+ const f=await executable(t,'console.log(process.argv.includes("--stat")?JSON.stringify({Path:"missing",Name:"missing",IsDir:true}):"[]");');await assert.rejects(f.browser.list({remote:'cloud',type:'s3',path:'bucket/missing',configPath:f.configPath}),{code:'remote_directory_missing'});
 });
 test('S3 file-only leaves remain selectable and empty buckets do not require root enumeration',async t=>{
- const f=await executable(t,'console.log(process.argv.includes("--dirs-only")?"[]":JSON.stringify([{Path:"file.txt",Name:"file.txt",IsDir:false}]));');assert.deepEqual(await f.browser.list({remote:'cloud',type:'s3',path:'bucket/photos',configPath:f.configPath}),[]);assert.deepEqual(await f.browser.list({remote:'cloud',type:'s3',path:'bucket',configPath:f.configPath}),[]);
+ const f=await executable(t,'console.log(process.argv.includes("--stat")?JSON.stringify({Path:"photos",Name:"photos",IsDir:true}):process.argv.includes("--dirs-only")?"[]":JSON.stringify([{Path:"file.txt",Name:"file.txt",IsDir:false}]));');assert.deepEqual(await f.browser.list({remote:'cloud',type:'s3',path:'bucket/photos',configPath:f.configPath}),[]);assert.deepEqual(await f.browser.list({remote:'cloud',type:'s3',path:'bucket',configPath:f.configPath}),[]);
+});
+for(const type of ['sftp','s3','webdav'])test(type+' file paths must not be selectable empty directories',async t=>{
+ const f=await executable(t,'const file={Path:"file.txt",Name:"file.txt",IsDir:false};console.log(process.argv.includes("--stat")?JSON.stringify(file):process.argv.includes("--dirs-only")?"[]":JSON.stringify([file]));');await assert.rejects(f.browser.list({remote:'cloud',type,path:'bucket/file.txt',configPath:f.configPath}),{code:'remote_directory_missing'});
 });

@@ -75,6 +75,12 @@ export function createRcloneBrowser({resolveBinary,launcherPath,workDir,caFile,t
     });
    });
    const output=await execute(args),directories=parseRemoteDirectories(output,path);
+   if(path&&!directories.length){
+    const output=await execute(args.filter(arg=>arg!=='--dirs-only').concat('--stat'));let stat;
+    try{stat=JSON.parse(output);}catch{fail('invalid_directory_listing',502);}
+    if(!stat||Array.isArray(stat)||typeof stat.IsDir!=='boolean')fail('invalid_directory_listing',502);
+    if(!stat.IsDir)fail('remote_directory_missing',404);
+   }
    // S3 invents an empty directory for nonexistent prefixes. A file-only leaf
    // is real, but a prefix with no files or subdirectories is not selectable.
    if(type==='s3'&&path.includes('/')&&!directories.length){

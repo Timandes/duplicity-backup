@@ -26,7 +26,7 @@ try{
  else execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-addext','basicConstraints=critical,CA:TRUE','-keyout',key,'-out',cert],{stdio:'ignore'});
  const sftpRoot=join(root,'sftp'),s3Root=join(root,'s3'),webdavRoot=join(root,'webdav');
  for(const dir of [join(sftpRoot,'absolute-root'),join(sftpRoot,'home/user/docs'),join(sftpRoot,'empty'),join(s3Root,'bucket/backups/photos'),join(webdavRoot,'backups/photos')])await fs.mkdir(dir,{recursive:true});
- await fs.writeFile(join(s3Root,'bucket/backups/photos/file.txt'),'fixture');await fs.writeFile(join(webdavRoot,'backups/photos/file.txt'),'fixture');
+ await fs.writeFile(join(s3Root,'bucket/backups/photos/file.txt'),'fixture');await fs.writeFile(join(webdavRoot,'backups/photos/file.txt'),'fixture');await fs.writeFile(join(sftpRoot,'home/user/docs/file.txt'),'fixture');
  await fs.writeFile(join(root,'host-key'),sshKey.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600});
  const ssh=await service('sftp',sftpRoot,['--user','fixture','--pass','fixture-pass','--key',join(root,'host-key')]);
  const s3=await service('s3',s3Root,['--auth-key','fixture-key,fixture-secret','--cert',cert,'--key',key]);
@@ -46,5 +46,6 @@ try{
  await assert.rejects(browse('forbidden',''),{code:'cli_permission_denied'});console.log('PASS real HTTPS permission denial');
  if(names.includes('smb')){assert.ok((await browse('smb','')).directories.some(d=>d.name==='data'));await browse('smb','data');console.log('PASS real SMB share root and directory browsing');}else console.log('SKIP real SMB: DB_SMB_HOST is not set');
  assert.deepEqual(await flow.targets(),[]);assert.deepEqual(await flow.tasks(),[]);assert.equal((await fs.readdir(join(root,'state'))).some(n=>n.startsWith('rclone-browse-')),false);
+ for(const [remote,path] of [['ssh','home/user/docs/file.txt'],['s3','bucket/backups/photos/file.txt'],['dav','backups/photos/file.txt']])await assert.rejects(browse(remote,path),{code:'remote_directory_missing'});console.log('PASS real SFTP/S3/WebDAV existing files cannot be selected as directories');
  console.log('PASS real remote browsing creates no targets/tasks and removes snapshots');
 }finally{await flow?.close();if(deniedServer)await new Promise(r=>deniedServer.close(r));for(const {child} of processes)child.kill('SIGTERM');await Promise.all(processes.map(p=>p.done));await fs.rm(root,{recursive:true,force:true});}
