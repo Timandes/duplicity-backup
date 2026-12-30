@@ -43,6 +43,8 @@ jobs:
           node scripts/check-standalone-ui.mjs --https
           node scripts/check-remote-form-ui.mjs
           node scripts/check-remote-form-ui.mjs --https
+          node scripts/check-rclone-imports.mjs
+          node scripts/check-rclone-imports.mjs --https
       - name: Derive release tags
         id: tags
         env:
