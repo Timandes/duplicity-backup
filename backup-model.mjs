@@ -9,6 +9,7 @@ export function text(value,{empty=false,max=1024,code='invalid_target'}={}){
 export function relativePath(value,{empty=true}={}){
  text(value,{empty,code:'invalid_path'});if(value&&value.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('-'))||/[\\:]/.test(value))fail('invalid_path');return value;
 }
+export function remoteDirectoryPath(value){relativePath(value);if(/['%?#]/.test(value))fail('invalid_path');return value;}
 export function optionalName(value,{code='invalid_target'}={}){return text(value===undefined?'':value,{empty:true,max:260,code}).trim();}
 export function defaultTargetName(target,shareLabel=target.shareId){
  const location=target.kind==='local'?[shareLabel,target.path].filter(Boolean).join('/'):target.kind==='rclone'?target.remote+':/'+(target.path??''):target.url;
@@ -47,8 +48,8 @@ export function parseTarget(body,old){
  if(kind==='local')return named({kind,shareId:text(body.shareId,{max:100}),path:relativePath(body.path??'')});
  if(kind==='rclone'){
   if(typeof body.remote!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(body.remote))fail('invalid_target');
-  const {config,remotes}=parseRclone(body.config||old?.config,body.remote);if(/['%?#]/.test(body.path??''))fail('invalid_path');
-  return named({kind,remote:body.remote,path:relativePath(body.path??''),config,remotes});
+  const {config,remotes}=parseRclone(body.config||old?.config,body.remote);
+  return named({kind,remote:body.remote,path:remoteDirectoryPath(body.path??''),config,remotes});
  }
  if(kind!=='native')fail('invalid_target');
  const raw=text(body.url);if(/[?#]/.test(raw)||raw.includes('..')||raw.includes('\\')||/%(?:2e|2f|5c)/i.test(raw))fail('invalid_target');

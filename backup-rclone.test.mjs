@@ -7,6 +7,22 @@ import {createRcloneConfig} from './backup-rclone.mjs';
 const config='[cloud]\ntype = s3\nprovider = Minio\nendpoint = https://old.example.test\nsecret_access_key = PRIVATE\n';
 async function fixture(t){const directory=await fs.mkdtemp(join(os.tmpdir(),'db-rclone-'));await fs.chmod(directory,0o700);const manager=createRcloneConfig({directory,obscure:async value=>'OBSCURED-'+value});t.after(async()=>{await manager.close();await fs.rm(directory,{recursive:true,force:true});});return {directory,manager};}
 async function imported(manager,input=config){const before=await manager.list();return manager.importConfig({config:input,names:['cloud'],expectedRevision:before.revision});}
+test('browse uses a private selected config snapshot and cleans up after success and failure',async t=>{
+ const {directory,manager}=await fixture(t);await imported(manager);let list=await manager.list();await manager.importConfig({config:'[other]\ntype=s3\nsecret_access_key=OTHER',names:['other'],expectedRevision:list.revision});list=await manager.list();let snapshot;
+ const result=await manager.withBrowseSnapshot('cloud',list.revision,async({configPath,revision})=>{
+  snapshot=configPath;assert.equal(revision,list.revision);const saved=await fs.readFile(configPath,'utf8');assert.match(saved,/PRIVATE/);assert.doesNotMatch(saved,/OTHER|\[other\]/);assert.equal((await fs.stat(configPath)).mode&0o777,0o600);return ['directory'];
+ });assert.deepEqual(result,['directory']);await assert.rejects(fs.stat(snapshot),{code:'ENOENT'});
+ await assert.rejects(manager.withBrowseSnapshot('cloud',list.revision,async({configPath})=>{snapshot=configPath;throw Object.assign(Error(),{code:'cli_permission_denied'});}),{code:'cli_permission_denied'});await assert.rejects(fs.stat(snapshot),{code:'ENOENT'});
+ assert.equal((await fs.readdir(directory)).some(n=>n.startsWith('rclone-browse-')),false);
+});
+test('browse snapshots reject stale configuration and discard results when Remote changes during listing',async t=>{
+ const {manager}=await fixture(t);await imported(manager);const before=await manager.list();let path;
+ await assert.rejects(manager.withBrowseSnapshot('cloud','stale',async()=>assert.fail('must not run')),{code:'rclone_changed'});
+ await assert.rejects(manager.withBrowseSnapshot('missing',before.revision,async()=>assert.fail('must not run')),{code:'rclone_remote_missing'});
+ await assert.rejects(manager.withBrowseSnapshot('cloud',before.revision,async({configPath})=>{
+  path=configPath;const original=await fs.readFile(path,'utf8');await manager.saveRemote('cloud',{fields:{region:'changed'},expectedRevision:before.revision});assert.equal(await fs.readFile(path,'utf8'),original);return [];
+ }),{code:'rclone_changed'});await assert.rejects(fs.stat(path),{code:'ENOENT'});
+});
 test('imports standard config into one persistent private file and never returns secrets',async t=>{
  const {directory,manager}=await fixture(t);const preview=await manager.preview('\ufeff'+config.replaceAll('\n','\r\n'));assert.equal(preview.remotes[0].importable,true);assert.equal(JSON.stringify(preview).includes('PRIVATE'),false);
  const result=await imported(manager);assert.equal(result.remotes[0].name,'cloud');assert.equal(result.remotes[0].fields.endpoint,'https://old.example.test');assert.equal(JSON.stringify(result).includes('PRIVATE'),false);

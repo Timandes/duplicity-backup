@@ -1,6 +1,6 @@
 # Remote Directory Picker Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 新建、编辑 rclone 目标时保留手填路径，并能通过已确认的对话框浏览、选择已有远端目录。
 
@@ -40,14 +40,14 @@
 - `rcloneConfig.withBrowseSnapshot(name, expectedRevision, operation)`：在配置写队列内检查 revision 和完整性、建立仅含所选 Remote 的 0600 不变快照及已物化的 host-key 引用，释放队列后调用 `operation({revision,configPath})`，finally 删除本次快照。成功后复读 revision，不一致报 `rclone_changed`。
 - `engine.browseRclone({remote,path,configPath,signal})` 委托该执行器；`engine.stop()` 同时停止浏览执行器。
 
-- [ ] 写失败测试：`remoteDirectoryPath('../x')`、`remoteDirectoryPath('a:b')` 拒绝；根目录和 `bucket/中文目录` 通过；目录列表拒绝坏 JSON、非数组、越界 Path、重复项和 2,001 项，文件不作为目录返回；受限名字标注不可选择。
-- [ ] 写失败测试：所选配置快照只包含指定 Remote，文件权限 0600、无秘密进入 argv，配置变更不改变正在使用的快照，结束/失败均清理；前后 revision 不一致拒绝结果。
-- [ ] 运行 `node --test backup-rclone-browser.test.mjs backup-rclone.test.mjs`，确认失败来自尚未实现的接口。
-- [ ] 实现路径/输出校验和快照接口；复用现有配置目录验证与 `materialize`，不扩大允许的 rclone 配置字段。
-- [ ] 写失败执行器测试：固定参数按 `remote:/path` 调用非递归 `lsjson`，已知子路径不触发根枚举；30 秒超时、2 MiB 输出上限、退出失败、取消及 close 等待清理；原始诊断不能进响应。使用合成 executable 测控制流，生产使用 `findSystemRclone`。
-- [ ] 实现浏览执行器并接入 engine；复用 `bin/db-cli` 监管后代和父进程死亡，隔离浏览暂存目录，避免影响既有 duplicity 进程收据扫描。CLI 参数先核对锁定运行时支持，再固定为目录、深度 1 的 JSON 输出。
-- [ ] 运行 `node --test backup-rclone-browser.test.mjs backup-rclone.test.mjs backup-engine.test.mjs`；全部通过。
-- [ ] 提交 `feat(rclone): add bounded remote directory browsing`。
+- [x] 写失败测试：`remoteDirectoryPath('../x')`、`remoteDirectoryPath('a:b')` 拒绝；根目录和 `bucket/中文目录` 通过；目录列表拒绝坏 JSON、非数组、越界 Path、重复项和 2,001 项，文件不作为目录返回；受限名字标注不可选择。
+- [x] 写失败测试：所选配置快照只包含指定 Remote，文件权限 0600、无秘密进入 argv，配置变更不改变正在使用的快照，结束/失败均清理；前后 revision 不一致拒绝结果。
+- [x] 运行 `node --test backup-rclone-browser.test.mjs backup-rclone.test.mjs`，确认失败来自尚未实现的接口。
+- [x] 实现路径/输出校验和快照接口；复用现有配置目录验证与 `materialize`，不扩大允许的 rclone 配置字段。
+- [x] 写失败执行器测试：固定参数按 `remote:/path` 调用非递归 `lsjson`，已知子路径不触发根枚举；30 秒超时、2 MiB 输出上限、退出失败、取消及 close 等待清理；原始诊断不能进响应。使用合成 executable 测控制流，生产使用 `findSystemRclone`。
+- [x] 实现浏览执行器并接入 engine；复用 `bin/db-cli` 监管后代和父进程死亡，隔离浏览暂存目录，避免影响既有 duplicity 进程收据扫描。CLI 参数先核对锁定运行时支持，再固定为目录、深度 1 的 JSON 输出。
+- [x] 运行 `node --test backup-rclone-browser.test.mjs backup-rclone.test.mjs backup-engine.test.mjs`；全部通过。
+- [x] 提交 `feat(rclone): add bounded remote directory browsing`。
 
 ### Task 2: 工作流与网关浏览接口
 
@@ -90,4 +90,4 @@
 - 新 worktree 起点为本次设计提交 `839590b`；原分支已恢复到 `cb3a2cb`。未自动合入其他分支的新功能，后续集成时应保留主线最新 Remote 表单和导入交互。
 - Node.js `v22.23.3`；复用仓库现有、同锁文件的依赖安装，未修改依赖或 lockfile。
 - 基线 `npm test`：183 项，130 通过、53 条平台/环境条件跳过、0 失败。
-- 设计已获用户确认。计划已完成覆盖、接口一致性及 Review Focus 自检；等待用户按 writing-plans 技能要求审阅计划并选择执行方式。
+- 设计已获用户确认。计划已完成覆盖、接口一致性及 Review Focus 自检；用户已确认计划，选择由当前会话逐项实施。

@@ -9,6 +9,7 @@ import {recordProcess} from './backup-processes.mjs';
 import {parseCollections} from './backup-collections.mjs';
 import {classifyCliError as safeError} from './backup-errors.mjs';
 import {fail} from './backup-model.mjs';
+import {createRcloneBrowser} from './backup-rclone-browser.mjs';
 const defaultCli=fileURLToPath(new URL('../bin/duplicity-backup-worker',import.meta.url));
 const defaultLauncher=fileURLToPath(new URL('./bin/db-cli',import.meta.url));
 export const SYSTEM_RCLONE_PATHS=['/usr/bin/rclone','/usr/sbin/rclone'];
@@ -22,11 +23,13 @@ const version=(path,args)=>new Promise(resolve=>execFile(path,args,{env:{LC_ALL:
 export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS,workDir,timeout=6*60*60*1000,launcherPath=defaultLauncher,caFile}={}){
  const active=new Set();let stopped=false,statusPending,statusCache,statusUntil=0;
  const rclone=()=>findSystemRclone(rclonePaths);
+ const browser=createRcloneBrowser({resolveBinary:rclone,launcherPath,workDir:workDir&&join(workDir,'browse'),caFile});
  async function privateDir(path){const made=await fs.mkdir(path,{recursive:true,mode:0o700});if(made)await fs.chmod(path,0o700);const st=await fs.lstat(path);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);return path;}
  function kill(child){try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}}
  return {
   async status(){if(statusCache&&Date.now()<statusUntil)return structuredClone(statusCache);return statusPending??=(async()=>{try{const path=await rclone(),cli=await version(cliPath,['--version']);if(cli.state==='ready'&&!/^duplicity 3\.2\.2(?:\s|$)/.test(cli.version))cli.state='unsupported';statusCache={duplicity:cli,rclone:path?{...await version(path,['version']),path}:{state:'missing'}};statusUntil=Date.now()+(cli.state==='ready'?60000:2000);return structuredClone(statusCache);}finally{statusPending=null;}})();},
   obscure:value=>obscurePassword(value,rclonePaths),
+  browseRclone:args=>browser.list(args),
   async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,deadlineAt,signal,monitorPaths=[]}){
    if(deadlineAt!==undefined&&(!Number.isFinite(deadlineAt)||deadlineAt<=Date.now()))fail('cli_timeout',502);
    if(stopped||signal?.aborted)fail('operation_interrupted',409);
@@ -81,6 +84,6 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
     });
    }finally{await fs.rm(runDir,{recursive:true,force:true});}
   },
-  async stop(){stopped=true;for(const {child} of active)kill(child);await Promise.all([...active].map(x=>x.done));},
+  async stop(){stopped=true;for(const {child} of active)kill(child);await Promise.all([...active].map(x=>x.done).concat(browser.close()));},
  };
 }
