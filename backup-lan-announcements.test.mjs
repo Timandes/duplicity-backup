@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'dns-packet';
+import {createSocket} from 'node:dgram';
 import {createMdnsCandidates,parseWsdCandidates,discoverAnnouncements} from './backup-lan-announcements.mjs';
 const packet=answers=>dns.encode({type:'response',answers});
 test('mDNS associates PTR, SRV and multiple A records across packets and requests missing records',()=>{
@@ -33,4 +34,21 @@ test('WSD refuses malformed XML, entities and excessive depth',()=>{
 test('automatic discovery with no eligible interfaces exits without network traffic and abort is clean',async()=>{
  const warnings=[],c=new AbortController();c.abort();await discoverAnnouncements({signal:c.signal,onCandidate:()=>assert.fail(),onWarning:w=>warnings.push(w),interfaces:()=>({}),durationMs:5});
  await discoverAnnouncements({onCandidate:()=>assert.fail(),onWarning:w=>warnings.push(w),interfaces:()=>({}),durationMs:5});assert.ok(warnings.includes('discovery_no_interface'));
+});
+test('real UDP discovery returns candidates and closes every socket on cancellation',async t=>{
+ const responder=createSocket('udp4');await new Promise(r=>responder.bind(0,'127.0.0.1',r));t.after(()=>new Promise(r=>responder.close(r)));
+ responder.on('message',(data,rinfo)=>{
+  let response;if(data[0]===60){const id=/<a:MessageID>([^<]+)<\/a:MessageID>/.exec(data.toString())?.[1];if(!id)return;response=wsd({relates:id,xaddrs:'http://127.0.0.1:5357/device'});}
+  else response=packet([{name:'_smb._tcp.local',type:'PTR',ttl:120,data:'Loopback._smb._tcp.local'},{name:'Loopback._smb._tcp.local',type:'SRV',ttl:120,data:{target:'loopback.local',port:1445,priority:0,weight:0}},{name:'loopback.local',type:'A',ttl:120,data:'127.0.0.1'}]);
+  responder.send(response,rinfo.port,rinfo.address);
+ });
+ let closed=0;const found=[],controller=new AbortController();
+ const socketFactory=options=>{
+  const socket=createSocket(options),bind=socket.bind.bind(socket),send=socket.send.bind(socket);socket.on('close',()=>closed++);
+  // Keep real UDP IO on loopback; no multicast leaves the test environment.
+  socket.bind=(...args)=>bind(0,'127.0.0.1',args.at(-1));socket.addMembership=()=>{};socket.setMulticastInterface=()=>{};
+  socket.send=(data,_port,_group,callback)=>send(data,responder.address().port,'127.0.0.1',callback);return socket;
+ };
+ await discoverAnnouncements({port:445,signal:controller.signal,socketFactory,interfaces:()=>({fixture:[{family:'IPv4',address:'127.0.0.1',internal:false}]}),durationMs:1000,onCandidate:c=>{found.push(c);if(new Set(found.map(c=>c.source)).size===2)controller.abort();}});
+ assert.deepEqual(found.map(c=>c.source).sort(),['mdns','wsd']);assert.ok(found.every(c=>c.host==='127.0.0.1'));assert.equal(closed,2);
 });

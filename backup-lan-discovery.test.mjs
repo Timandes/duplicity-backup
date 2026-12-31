@@ -40,3 +40,7 @@ test('a discovery error does not skip the scan and only the previous round is re
  const snapshot=s.current();snapshot.job.results.length=0;assert.equal(s.current().job.results.length,1);
  await s.close();assert.throws(()=>s.start({cidr:'10.0.0.4/32',port:445}),{code:'operation_interrupted'});
 });
+test('an announcement storm cannot consume the probe reserved for the selected scan port',async t=>{
+ const visited=[];const s=createLanDiscovery({discover:async({onCandidate})=>{for(let port=10000;port<14096;port++)onCandidate({host:'127.0.0.1',port,source:'mdns'});},probe:async({port})=>{visited.push(port);return false;}});t.after(()=>s.close());
+ s.start({cidr:'127.0.0.1/32',port:445});await done(s);assert.ok(visited.includes(445));assert.equal(s.current().job.processed,1);assert.ok(visited.length<=2049);
+});

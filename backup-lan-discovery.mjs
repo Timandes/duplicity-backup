@@ -11,7 +11,7 @@ export function createLanDiscovery({defaults,discover=discoverAnnouncements,prob
  let job=null,previous=null,controller=null,execution=null,closed=false;
  const snapshot=()=>structuredClone({job,previous});
  async function run(current,network,abort){
-  const signal=abort.signal,metadata=new Map(),tasks=[];let slots=0;const waiters=[];
+  const signal=abort.signal,metadata=new Map(),tasks=[];let slots=0,announcementProbes=0;const waiters=[];
   const take=()=>slots<concurrency?(slots++,Promise.resolve()):new Promise(resolve=>waiters.push(resolve));
   const release=()=>{if(waiters.length)waiters.shift()();else slots--;};
   const warning=code=>{if(job===current&&!signal.aborted&&!current.warnings.includes(code)&&current.warnings.length<8)current.warnings.push(code);};
@@ -21,7 +21,8 @@ export function createLanDiscovery({defaults,discover=discoverAnnouncements,prob
    if(address<network.first||address>network.last)return Promise.resolve(false);
    const key=candidate.host+':'+port;let meta=metadata.get(key);
    if(meta){if(!meta.row.name&&candidate.name)meta.row.name=String(candidate.name).replace(/[\x00-\x1f\x7f]/g,'').slice(0,120);if(!meta.row.sources.includes(source))meta.row.sources.push(source);meta.row.sources.sort();return meta.promise;}
-   if(metadata.size>=network.total+2048)return Promise.resolve(false);
+   if(source!=='scan'&&announcementProbes>=2048)return Promise.resolve(false);
+   if(source!=='scan')announcementProbes++;
    const row={host:candidate.host,port,name:String(candidate.name??'').replace(/[\x00-\x1f\x7f]/g,'').slice(0,120),sources:[source],verifiedAt:''};
    meta={row,promise:null};metadata.set(key,meta);
    meta.promise=(async()=>{
