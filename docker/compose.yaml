@@ -4,6 +4,9 @@ services:
     user: "${DB_UID:-1000}:${DB_GID:-1000}"
     restart: unless-stopped
     stop_grace_period: 45s
+    environment:
+      DB_NETWORK_MODE: bridge
+      DB_LAN_CIDR: ${DB_LAN_CIDR:-}
     ports:
       - "${DB_BIND_ADDRESS:-127.0.0.1}:${DB_HOST_PORT:-4173}:4173"
     volumes:

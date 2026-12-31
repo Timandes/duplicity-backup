@@ -10,9 +10,11 @@ import {stageSource,publishRestore,openLocalRepository,openLocalTarget,preflight
 import {ensureSpace} from './backup-space.mjs';
 import {createRcloneConfig,serializeRclone} from './backup-rclone.mjs';
 import {createRcloneSources} from './backup-rclone-sources.mjs';
+import {createLanDiscovery} from './backup-lan-discovery.mjs';
 const within=(root,p)=>{const r=relative(root,p);return r===''||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
 const safeDetails=new Set(['rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention']);
-export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createRcloneConfig({directory:store.stateDir,obscure:value=>engine.obscure(value)}),rcloneSources=createRcloneSources({shares}),fileOps={stageSource,publishRestore,openLocalRepository,openLocalTarget,preflightRestore},operationTimeout=6*60*60*1000,personalImport=true}){
+export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createRcloneConfig({directory:store.stateDir,obscure:value=>engine.obscure(value)}),rcloneSources=createRcloneSources({shares}),fileOps={stageSource,publishRestore,openLocalRepository,openLocalTarget,preflightRestore},operationTimeout=6*60*60*1000,personalImport=true,lanDiscovery,lanNetwork}){
+ let discovery=lanDiscovery;const discoveryService=()=>{if(closed)fail('operation_interrupted',409);return discovery??=createLanDiscovery(lanNetwork);};
  const deadlines=new WeakMap(),previews=new Map();const leases=new Set(),operations=new Set();let busy=false,closed=false;const lifetime=new AbortController();let active;
  async function exclusive(fn){if(closed)fail('operation_interrupted',409);if(busy)fail('operation_busy',409);busy=true;try{active=Promise.resolve().then(fn);return await active;}finally{active=null;busy=false;}}
  function tracked(fn){if(closed)fail('operation_interrupted',409);const p=Promise.resolve().then(fn);operations.add(p);p.finally(()=>operations.delete(p)).catch(()=>{});return p;}
@@ -95,6 +97,8 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
   targets:async()=>{const remotes=await syncRclone();return (await store.listTargets()).map(t=>t.kind==='rclone'?{...t,credentialConfigured:remotes.remotes.some(r=>r.name===t.remote&&r.ready)}:t);},
   tasks:async()=>{await syncRclone();return (await store.listTasks()).map(t=>({...t,nextRunAt:t.schedule?.enabled?nextOccurrence(t.schedule,Date.now()):null}));},generations:id=>store.generations(id),runs:id=>store.listRuns(id),listShares:uid=>shares.list(uid),
   rcloneRemotes:remoteList,
+  discoveryDefaults:()=>discoveryService().defaults(),discoveryCurrent:()=>discoveryService().current(),
+  startDiscovery:(_uid,body)=>discoveryService().start(body),stopDiscovery:(_uid,body)=>discoveryService().stop(body),
   personalRclone:uid=>personalImport?rcloneSources.discover(uid):Promise.resolve({sources:[],available:false}),
   previewRclone:(uid,body)=>exclusive(async()=>{keys(body,['config','source'],'invalid_rclone_config');await syncRclone();if(body.source!==undefined){if(body.config!==undefined)fail('invalid_rclone_source');const source=await rcloneSources.prepare(uid,body.source);try{return {...await rcloneConfig.preview(source.config),sourceToken:source.token,sourceLabel:source.label};}catch(e){rcloneSources.forget(source.token);throw e;}}return rcloneConfig.preview(body.config);}),
   importRclone:(uid,body)=>exclusive(async()=>{if(operations.size)fail('operation_busy',409);await syncRclone();if(body.sourceToken!==undefined){keys(body,['sourceToken','names','replace','expectedRevision'],'invalid_rclone_config');const {sourceToken,...rest}=body;await rcloneConfig.importConfig({...rest,config:await rcloneSources.resolve(uid,sourceToken)});rcloneSources.forget(sourceToken);}else await rcloneConfig.importConfig(body);return remoteList();}),
@@ -162,7 +166,7 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
     if(collectionDigest(after.map(p=>p.id).sort())!==collectionDigest(expected))fail('publication_uncertain',409);return {deleted:deleted.size};
    },requestSignal);
   },
-  async close(){if(closed)return;closed=true;lifetime.abort();await automation.close();await engine.stop();await Promise.allSettled([...operations]);await active?.catch(()=>{});await syncing?.catch(()=>{});rcloneSources.close();await rcloneConfig.close();await store.close();},
+  async close(){if(closed)return;closed=true;lifetime.abort();await discovery?.close();await automation.close();await engine.stop();await Promise.allSettled([...operations]);await active?.catch(()=>{});await syncing?.catch(()=>{});rcloneSources.close();await rcloneConfig.close();await store.close();},
  };
  return api;
 }

@@ -18,6 +18,7 @@ export async function runContainer(start=startRuntime){
       dataDir:process.env.DB_DATA_DIR??'/data',shareRoot:process.env.DB_SHARE_ROOT??'/shares',
       cliPath:process.env.DB_CLI_PATH??'/opt/duplicity/app/bin/duplicity-backup-worker',
       host:process.env.DB_LISTEN_HOST??'0.0.0.0',port:Number(process.env.DB_PORT??4173),signal:controller.signal,
+      networkMode:process.env.DB_NETWORK_MODE??'bridge',lanCidr:process.env.DB_LAN_CIDR??'',
     });
     runtime=await startup;
     if(controller.signal.aborted){await stop();return;}
