@@ -101,9 +101,9 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
    const signal=AbortSignal.any([lifetime.signal,...(requestSignal?[requestSignal]:[])]);checkSignal(signal);
    const current=await rcloneConfig.read();if(current.revision!==body.expectedRevision)fail('rclone_changed',409);
    const remote=current.remotes.find(r=>r.name===name);if(!remote)fail('rclone_remote_missing',409);if(!remote.ready)fail('rclone_not_ready',409);
-   try{await engine.testRclone({remote:name,path,rcloneConfigPath:current.configPath,signal});}
-   catch(e){const allowed=new Set(['cli_failed','cli_auth_failed','cli_permission_denied','cli_tls_failed','cli_timeout','rclone_path_missing','rclone_unavailable','storage_unavailable','operation_interrupted']);const code=allowed.has(e.code)?e.code:'cli_failed';fail(code,code==='operation_interrupted'?409:502);}
+   let failure;try{await engine.testRclone({remote:name,path,config:serializeRclone(new Map([[name,current.sections.get(name)]])),signal});}catch(e){failure=e;}
    checkSignal(signal);if((await rcloneConfig.read()).revision!==body.expectedRevision)fail('rclone_changed',409);
+   if(failure){const allowed=new Set(['cli_failed','cli_auth_failed','cli_permission_denied','cli_tls_failed','cli_timeout','rclone_path_missing','rclone_unavailable','storage_unavailable','operation_interrupted']);const code=allowed.has(failure.code)?failure.code:'cli_failed';fail(code,code==='operation_interrupted'?409:502);}
    return {state:'readable',remote:name,path,testedAt:new Date().toISOString()};
   }),
   rcloneRemotes:remoteList,

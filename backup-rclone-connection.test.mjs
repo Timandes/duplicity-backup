@@ -12,7 +12,7 @@ test('standalone test works with zero targets tasks and missing Duplicity',async
  for(const [path,want] of [[undefined,''],['/',''],['bucket/照片 folder','bucket/照片 folder']]){
   const result=await f.flow.testRclone(1000,'cloud',{expectedRevision:f.revision,...(path===undefined?{}:{path})});
   assert.deepEqual({...result,testedAt:undefined},{state:'readable',remote:'cloud',path:want,testedAt:undefined});assert.ok(Number.isFinite(Date.parse(result.testedAt)));
-  assert.equal(f.calls.at(-1).path,want);assert.equal(f.calls.at(-1).remote,'cloud');assert.equal(f.calls.at(-1).rcloneConfigPath,join(f.root,'state','rclone.conf'));
+  assert.equal(f.calls.at(-1).path,want);assert.equal(f.calls.at(-1).remote,'cloud');assert.match(f.calls.at(-1).config,/\[cloud\]/);assert.doesNotMatch(f.calls.at(-1).config,/\[incomplete\]/);
  }
  assert.deepEqual(await f.store.listTasks(),[]);assert.deepEqual(await f.store.listTargets(),[]);
 });

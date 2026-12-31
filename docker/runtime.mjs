@@ -1,3 +1,5 @@
+import {fileURLToPath} from 'node:url';
+import {recoverRcloneProbes} from '../backup-processes.mjs';
 import {createRcloneSources} from '../backup-rclone-sources.mjs';
 import {mkdir,mkdtemp,lstat,realpath,open,access,chmod,rm} from 'node:fs/promises';
 import {constants} from 'node:fs';
@@ -56,6 +58,7 @@ export async function startRuntime({dataDir='/data',shareRoot='/shares',cliPath=
     database=new DatabaseSync(lockPath);
     try{database.exec('PRAGMA busy_timeout=0; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS instance(id INTEGER); BEGIN EXCLUSIVE;');}
     catch{throw new Error('Data directory already owned by another instance or locked');}
+    await recoverRcloneProbes(join(dataDir,'workflow/engine'),fileURLToPath(new URL('../bin/db-cli',import.meta.url)));
     runtimeDir=await mkdtemp('/tmp/duplicity-backup-');
     const socketPath=join(runtimeDir,'authorization.sock'),appSocket=join(runtimeDir,'app.sock'),token=randomBytes(32).toString('hex'),uid=process.getuid();
     authorization=await startAuthorization({socketPath,token,uid,access:mountAccess});signal?.throwIfAborted();

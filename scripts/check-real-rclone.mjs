@@ -33,8 +33,9 @@ try{
  let list=await flow.rcloneRemotes();await flow.importRclone(uid,{config:input,names:['archive'],expectedRevision:list.revision});list=await flow.rcloneRemotes();assert.equal(list.remotes[0].ready,false);
  await flow.saveRclone(uid,'archive',{fields:{known_hosts:first.knownHosts},expectedRevision:list.revision});const persistent=join(root,'state','rclone.conf');assert.equal((await fs.stat(persistent)).mode&0o777,0o600);assert.equal(await fs.readFile(userFile,'utf8'),input);
  const testRemote=async(path='')=>flow.testRclone(uid,'archive',{path,expectedRevision:(await flow.rcloneRemotes()).revision});
- await fs.mkdir(join(root,'server-one','empty'));await fs.chmod(join(root,'server-one','empty'),0o700);await testRemote();await testRemote('/');await testRemote('empty');
+ await fs.mkdir(join(root,'server-one','empty'));await fs.chmod(join(root,'server-one','empty'),0o700);await fs.writeFile(join(root,'server-one','ordinary-file.txt'),'synthetic file');await testRemote();await testRemote('/');await testRemote('empty');
  await assert.rejects(testRemote('does-not-exist'),{code:'rclone_path_missing'});
+ await assert.rejects(testRemote('ordinary-file.txt'),{code:'rclone_path_missing'});
  await flow.saveRclone(uid,'archive',{fields:{pass:'wrong-password'},expectedRevision:(await flow.rcloneRemotes()).revision});
  await assert.rejects(testRemote(),{code:'cli_auth_failed'});
  await flow.saveRclone(uid,'archive',{fields:{pass:'test-password',known_hosts:first.knownHosts.split(' ')[0]+' '+second.knownHosts.split(' ').slice(1).join(' ')},expectedRevision:(await flow.rcloneRemotes()).revision});
@@ -42,6 +43,7 @@ try{
  await flow.saveRclone(uid,'archive',{fields:{known_hosts:first.knownHosts},expectedRevision:(await flow.rcloneRemotes()).revision});
  assert.equal((await flow.tasks()).length,0);assert.equal((await flow.targets()).length,0);
  console.log('PASS standalone SFTP before targets, root and empty path, bad password and host key pinning');
+ if(!process.argv.includes('--connection-only')){
  const target=await flow.createTarget(uid,{kind:'rclone',remote:'archive',path:'backup'});let task=await flow.createTask(uid,{shareId:grant.id,source:'source',targetId:target.id,options:{volumeSize:1,encryption:true,passphrase:'synthetic-gpg'}});
  try{await flow.backup(uid,task.id,{expectedRevision:task.revision});}catch(error){
   // Synthetic-only diagnostic; never enabled by the application or used with user credentials.
@@ -58,4 +60,5 @@ try{
  const native=await flow.createTarget(uid,{kind:'native',url:'sftp://127.0.0.1:'+first.port+'/native',credentials:{username:'synthetic',password:'test-password',knownHosts:first.knownHosts}});
  const nativeTask=await flow.createTask(uid,{shareId:grant.id,source:'source',targetId:native.id,options:{volumeSize:1}});await flow.backup(uid,nativeTask.id,{expectedRevision:nativeTask.revision});const nativePoints=await flow.points(uid,nativeTask.id,{expectedRevision:nativeTask.revision});assert.equal(nativePoints.points.length,1);await flow.restore(uid,nativeTask.id,{expectedRevision:nativeTask.revision,point:nativePoints.points[0].id,shareId:grant.id,destination:'native-sftp-restored'});assert.equal(await fs.readFile(join(shared,'native-sftp-restored','中文.txt'),'utf8'),'persistent config second');console.log('PASS native SFTP with pinned host key and exact restored contents');
  console.log('PASS: real system rclone + persistent config, import, SSH pinning, full/incremental, GPG, password rotation, endpoint history restoration and restart');
+ }
 }finally{await flow?.close();for(const item of processes){item.child.kill('SIGTERM');await item.done;}await fs.rm(root,{recursive:true,force:true});}

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import {stopOwnedProcesses} from './backup-processes.mjs';
+import {stopOwnedProcesses,recoverRcloneProbes} from './backup-processes.mjs';
 import {constants} from 'node:fs';
 import {join,isAbsolute,normalize} from 'node:path';
 import {spawn} from 'node:child_process';
@@ -46,7 +46,7 @@ export async function serviceCommand({action,env,timeout=6000}){
    }return result;
   }
   const socketReady=async()=>{const s=await fs.lstat(socket).catch(e=>{if(e.code!=='ENOENT')throw e;});return !!s&&s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o7777)===0o600;};
-  const cleanWorkers=()=>stopOwnedProcesses(join(root,'workflow/engine'),join(target,'server/bin/db-cli'),join(target,'bin/duplicity-backup-worker'));
+  const cleanWorkers=async()=>{await stopOwnedProcesses(join(root,'workflow/engine'),join(target,'server/bin/db-cli'),join(target,'bin/duplicity-backup-worker'));await recoverRcloneProbes(join(root,'workflow/engine'),join(target,'server/bin/db-cli'));};
   async function removeStaleSocket(){
    const original=await fs.lstat(socket).catch(e=>{if(e.code!=='ENOENT')throw e;});if(!original)return;
    if(!original.isSocket()||original.uid!==process.getuid()||(original.mode&0o777)!==0o600)fail();

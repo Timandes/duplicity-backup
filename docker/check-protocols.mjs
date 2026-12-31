@@ -1,5 +1,6 @@
 /** Independent loopback service compatibility. Credentials and certificates are synthetic. */
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import {join} from 'node:path';import net from 'node:net';import {spawn,execFileSync} from 'node:child_process';
+import {parseRcloneFile,serializeRclone} from '../backup-rclone.mjs';
 import {createStore} from '../backup-store.mjs';import {createEngine} from '../backup-engine.mjs';import {createWorkflow} from '../backup-workflow.mjs';
 const root=await fs.mkdtemp(join(os.tmpdir(),'db-protocol-')),children=[];let flow;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));const cliPath='/opt/duplicity/app/bin/duplicity-backup-worker';
@@ -13,17 +14,22 @@ try{
  await flow.importRclone(process.getuid(),{config,names:remotes,expectedRevision:(await flow.rcloneRemotes()).revision});
  const uid=process.getuid(),testRemote=async(name,path='')=>flow.testRclone(uid,name,{path,expectedRevision:(await flow.rcloneRemotes()).revision});
  await fs.mkdir(join(root,'s3','bucket'));await fs.mkdir(join(root,'webdav','empty'));
+ await fs.writeFile(join(root,'s3','bucket','ordinary-file.txt'),'fixture');await fs.writeFile(join(root,'webdav','ordinary-file.txt'),'fixture');
+ if(remotes.includes('smbfixture'))execFileSync('/usr/bin/rclone',['copyto',join(shared,'source','fixture.txt'),'smbfixture:data/ordinary-file.txt','--config',join(root,'state','rclone.conf')],{timeout:30000,stdio:'ignore'});
  for(const name of remotes)await testRemote(name,name==='smbfixture'?'data':'');
  await testRemote('s3fixture','bucket/empty-prefix');await testRemote('webdavfixture','empty');
+ await assert.rejects(testRemote('s3fixture','bucket/ordinary-file.txt'),{code:'rclone_path_missing'});await assert.rejects(testRemote('webdavfixture','ordinary-file.txt'),{code:'rclone_path_missing'});if(remotes.includes('smbfixture'))await assert.rejects(testRemote('smbfixture','data/ordinary-file.txt'),{code:'rclone_path_missing'});
  await assert.rejects(testRemote('webdavfixture','does-not-exist'),{code:'rclone_path_missing'});
  assert.equal((await flow.tasks()).length,0);assert.equal((await flow.targets()).length,0);
  await flow.saveRclone(uid,'webdavfixture',{fields:{pass:'wrong-password'},expectedRevision:(await flow.rcloneRemotes()).revision});
  await assert.rejects(testRemote('webdavfixture'),{code:'cli_auth_failed'});
  await flow.saveRclone(uid,'webdavfixture',{fields:{pass:'fixture-pass'},expectedRevision:(await flow.rcloneRemotes()).revision});
  const untrustedProbe=createEngine({cliPath,workDir:join(root,'untrusted-probe')});
- try{await assert.rejects(untrustedProbe.testRclone({remote:'webdavfixture',path:'',rcloneConfigPath:join(root,'state','rclone.conf')}),{code:'cli_tls_failed'});}finally{await untrustedProbe.stop();}
+ try{await assert.rejects(untrustedProbe.testRclone({remote:'webdavfixture',path:'',config:serializeRclone(new Map([['webdavfixture',parseRcloneFile(config).get('webdavfixture')]]))}),{code:'cli_tls_failed'});}finally{await untrustedProbe.stop();}
  console.log('PASS standalone S3/WebDAV/SMB read-only tests before targets, empty prefix, missing directory, bad password and untrusted TLS');
+ if(!process.argv.includes('--connection-only')){
  for(const name of remotes){const target=await flow.createTarget(process.getuid(),{kind:'rclone',remote:name,path:name==='s3fixture'?'bucket/backups':name==='smbfixture'?'data/backups':'backups'});const task=await flow.createTask(process.getuid(),{shareId:grant.id,source:'source',targetId:target.id,options:{volumeSize:1}});await flow.backup(process.getuid(),task.id,{expectedRevision:task.revision});const points=(await flow.points(process.getuid(),task.id,{expectedRevision:task.revision})).points;assert.equal(points.length,1);await flow.restore(process.getuid(),task.id,{expectedRevision:task.revision,point:points[0].id,shareId:grant.id,destination:name});assert.equal(await fs.readFile(join(shared,name,'fixture.txt'),'utf8'),'verified protocol fixture');console.log('PASS actual '+name+' full/points/restore with verified transport');}
  const native=await flow.createTarget(process.getuid(),{kind:'native',url:`webdavs://127.0.0.1:${webdav}/native`,credentials:{username:'fixture',password:'fixture-pass'}});const t=await flow.createTask(process.getuid(),{shareId:grant.id,source:'source',targetId:native.id,options:{volumeSize:1}});await flow.backup(process.getuid(),t.id,{expectedRevision:t.revision});const p=(await flow.points(process.getuid(),t.id,{expectedRevision:t.revision})).points;await flow.restore(process.getuid(),t.id,{expectedRevision:t.revision,point:p[0].id,shareId:grant.id,destination:'native-webdav'});assert.equal(await fs.readFile(join(shared,'native-webdav','fixture.txt'),'utf8'),'verified protocol fixture');console.log('PASS native HTTPS WebDAV full/points/restore');
  const untrusted=createEngine({cliPath,workDir:join(root,'untrusted')});try{const generation=await flow.tasks();const task=generation.find(t=>t.targetId===native.id);await assert.rejects(untrusted.run({operation:'points',generation:{id:'untrusted',target:{kind:'native',url:native.url,credentials:{username:'fixture',password:'fixture-pass'}},options:{encryption:false}},repository:`webdavs://fixture@127.0.0.1:${webdav}/native/tasks/${task.id}/generations/${task.generationId}`}));console.log('PASS untrusted TLS certificate rejected');}finally{await untrusted.stop();}
+ }
 }finally{await flow?.close();for(const {child}of children)child.kill('SIGTERM');await Promise.all(children.map(c=>c.done));await fs.rm(root,{recursive:true,force:true});}

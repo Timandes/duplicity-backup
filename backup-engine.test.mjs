@@ -77,5 +77,5 @@ test('an admitted deadline overrides the legacy engine timeout cap',async t=>{co
 test('independent rclone probe does not require a working duplicity CLI',async t=>{
  const dir=await fs.mkdtemp(join(os.tmpdir(),'db-engine-probe-')),config=join(dir,'rclone.conf');await fs.writeFile(config,'[cloud]\ntype=s3\n',{mode:0o600});
  const engine=createEngine({cliPath:join(dir,'missing-duplicity'),workDir:join(dir,'work'),rclonePaths:['/usr/bin/true']});t.after(async()=>{await engine.stop();await fs.rm(dir,{recursive:true,force:true});});
- await engine.testRclone({remote:'cloud',path:'',rcloneConfigPath:config});await engine.stop();await assert.rejects(engine.testRclone({remote:'cloud',rcloneConfigPath:config}),{code:'operation_interrupted'});
+ await engine.testRclone({remote:'cloud',path:'',config:await fs.readFile(config,'utf8')});await engine.stop();await assert.rejects(engine.testRclone({remote:'cloud',config:await fs.readFile(config,'utf8')}),{code:'operation_interrupted'});
 });

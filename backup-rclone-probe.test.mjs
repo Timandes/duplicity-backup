@@ -9,7 +9,7 @@ async function fixture(t,body,options={}){
  await fs.writeFile(cli,'#!'+process.execPath+'\n'+body,{mode:0o700});await fs.writeFile(config,'[cloud]\ntype=s3\nsecret_access_key=PRIVATE',{mode:0o600});
  const probe=createRcloneProbe({workDir:join(root,'work'),findRclone:async()=>cli,...options});
  t.after(async()=>{await probe.stop();await fs.rm(root,{recursive:true,force:true});});
- return {root,probe,config,args:{remote:'cloud',path:'',rcloneConfigPath:config}};
+ return {root,probe,config,args:{remote:'cloud',path:'',config:await fs.readFile(config,'utf8')}};
 }
 test('root and nested paths use bounded read-only argv and isolated env',async t=>{
  const f=await fixture(t,`import fs from 'node:fs';fs.writeFileSync(process.env.HOME+'/../capture',JSON.stringify({args:process.argv.slice(2),env:process.env}));`);
@@ -46,8 +46,7 @@ test('missing rclone and unsafe config fail before spawn',async t=>{
  const f=await fixture(t,"throw Error('must not run')");
  for(const path of ['../escape','other:bucket','https://host','/absolute','-flag','a//b'])await assert.rejects(f.probe.test({...f.args,path}),{code:'invalid_path'});
  await assert.rejects(f.probe.test({...f.args,remote:'-flag'}),{code:'invalid_rclone_config'});
- await fs.chmod(f.config,0o644);await assert.rejects(f.probe.test(f.args),{code:'storage_unavailable'});
- await fs.chmod(f.config,0o600);const link=join(f.root,'link.conf');await fs.symlink(f.config,link);await assert.rejects(f.probe.test({...f.args,rcloneConfigPath:link}),{code:'storage_unavailable'});
+ for(const config of ['[cloud]\ntype=local\n','[cloud]\ntype=s3\n[other]\ntype=s3\n','[cloud]\ntype=sftp\nhost=nas.example\n'])await assert.rejects(f.probe.test({...f.args,config}),{code:'invalid_rclone_config'});
  const missing=createRcloneProbe({workDir:join(f.root,'other'),findRclone:async()=>null});t.after(()=>missing.stop());await assert.rejects(missing.test(f.args),{code:'rclone_unavailable'});
 });
 test('HTTP unauthorized and SMB logon errors are reported as authentication failures',async t=>{
@@ -63,4 +62,14 @@ test('private probe directories remain usable under the application restrictive 
  const f=await fixture(t,"process.exit(0);"),{createEngine}=await import('./backup-engine.mjs');
  const engine=createEngine({cliPath:join(f.root,'missing'),workDir:join(f.root,'engine'),rclonePaths:['/usr/bin/true']});t.after(()=>engine.stop());
  const previous=process.umask(0o177);try{await f.probe.test(f.args);await engine.testRclone(f.args);}finally{process.umask(previous);}
+});
+
+test('SSH host keys are materialized privately from the supplied logical snapshot',async t=>{
+ const f=await fixture(t,''),capture=join(f.root,'host-capture');
+ await fs.writeFile(join(f.root,'rclone'),'#!'+process.execPath+`\nimport fs from 'node:fs';const a=process.argv.slice(2),p=a[a.indexOf('--config')+1],c=fs.readFileSync(p,'utf8'),h=/known_hosts_file = (.+)/.exec(c)[1];fs.writeFileSync(${JSON.stringify(capture)},JSON.stringify({config:c,hosts:fs.readFileSync(h,'utf8'),mode:fs.statSync(h).mode&511}));`,{mode:0o700});
+ await f.probe.test({...f.args,config:'[cloud]\ntype=sftp\nhost=nas.example\nknown_hosts=nas.example ssh-ed25519 PINNED\n'});const observed=JSON.parse(await fs.readFile(capture,'utf8'));assert.equal(observed.hosts,'nas.example ssh-ed25519 PINNED\n');assert.equal(observed.mode,0o600);assert.doesNotMatch(observed.config,/known_hosts =/);assert.match(observed.config,/known_hosts_file = .*probe-/);
+});
+test('a linked ancestor of the private engine directory uses canonical supervisor cwd',{skip:process.platform!=='linux'},async t=>{
+ const f=await fixture(t,"process.exit(0);"),physical=join(f.root,'physical'),alias=join(f.root,'alias');await fs.mkdir(physical,{mode:0o700});await fs.symlink(physical,alias);
+ const probe=createRcloneProbe({workDir:join(alias,'engine'),findRclone:async()=>join(f.root,'rclone')});t.after(()=>probe.stop());await probe.test(f.args);assert.deepEqual(await fs.readdir(join(physical,'engine')),[]);
 });

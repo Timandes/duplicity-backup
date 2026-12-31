@@ -71,7 +71,7 @@ export function createRcloneConfig({directory,obscure}={}){
     const content=await readPrivate(join(root(),'rclone-hosts',path.slice(prefix.length)));fields.known_hosts=content.replace(/\n$/,'');delete fields.known_hosts_file;
    }
    for(const [name,fields] of sections)sections.set(name,normalizeFields(fields));
-   await checkRoot();return {sections,revision:createHmac('sha256',key).update(raw).digest('hex'),configPath:file,remotes:[...sections].map(([name,fields])=>publicRemote(name,fields))};
+   await checkRoot();return {sections,revision:createHmac('sha256',key).update(raw).update('\0').update(serializeRclone(sections)).digest('hex'),configPath:file,remotes:[...sections].map(([name,fields])=>publicRemote(name,fields))};
   }catch(e){if(['invalid_rclone_config','storage_unavailable','rclone_encrypted_config'].includes(e.code))throw e;storage();}
  }
  async function write(sections){try{await checkRoot();const content=await materialize(sections);if(Buffer.byteLength(content)>65536)fail('invalid_rclone_config');await atomic(join(root(),'rclone.conf'),content);await checkRoot();}catch(e){if(e.code==='invalid_rclone_config'||e.code==='storage_unavailable')throw e;storage();}}

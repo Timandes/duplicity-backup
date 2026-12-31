@@ -35,7 +35,7 @@
 
 **Interfaces:**
 - Consumes: trusted `findRclone(): Promise<string|null>`, `launcherPath`, `workDir`, optional `caFile`.
-- Produces: `createRcloneProbe(options)` → `{test({remote,path,rcloneConfigPath,signal}): Promise<void>, stop(): Promise<void>}`; engine exposes `testRclone(args)` and stops probes in `stop()`.
+- Produces: `createRcloneProbe(options)` → `{test({remote,path,config,signal}): Promise<void>, stop(): Promise<void>}`; engine exposes `testRclone(args)` and stops probes in `stop()`.
 
 - [x] Write failing tests `root and nested paths use bounded read-only argv and isolated env`, `large output and failed exit never become success`, `timeout cancellation and stop reap children and clean private directories`, `missing rclone and unsafe config fail before spawn`. Assert no external RCLONE/AWS/proxy environment, 30_000 default, no Duplicity invocation, valid private config and CA handling; include SSH identity error classification.
 - [x] Run `node --test backup-rclone-probe.test.mjs`; verify missing-module failure.
@@ -48,12 +48,12 @@
 **Files:** Modify `backup-workflow.mjs`, `backup-gateway.mjs`, `src/backup-api.mjs`; create `backup-rclone-connection.test.mjs`.
 
 **Interfaces:**
-- Consumes Task 1 `engine.testRclone({remote,path,rcloneConfigPath,signal})`.
+- Consumes Task 1 `engine.testRclone({remote,path,config,signal})`.
 - Produces workflow `testRclone(uid,name,{expectedRevision,path?},requestSignal)` and `POST /api/rclone/remotes/:name/test` returning `{state:'readable',remote,path,testedAt}`.
 
 - [x] Write failing tests for a Remote with zero targets/tasks and missing Duplicity; default/explicit root and Unicode nested paths; invalid payload/path; missing/incomplete Remote; stale revision before/after execution; concurrent config mutation rejection; cancellation and safe errors. Exercise authenticated gateway and Docker proxy; no CSRF token must reject before probe.
 - [x] Run `node --test backup-rclone-connection.test.mjs`; expect absent API failures.
-- [x] Implement request validation, version checks, existing workflow mutex, lifetime/request cancellation and runtime configuration lookup. Call rclone probe directly, avoid engine.status() Duplicity discovery and avoid store writes. Map probe-only errors to useful safe Chinese messages.
+- [x] Implement request validation, version checks, existing workflow mutex, lifetime/request cancellation and a single checked selected-Remote snapshot (including the SSH host key). Call rclone probe directly, avoid engine.status() Duplicity discovery and avoid store writes. Map probe-only errors to useful safe Chinese messages.
 - [x] Run `node --test backup-rclone-connection.test.mjs backup-workflow.test.mjs backup-gateway.test.mjs`; require zero failures.
 - [x] Commit `feat(rclone): expose independent remote connection tests` by explicit paths.
 
@@ -70,3 +70,10 @@
 - [x] Extend existing real S3/WebDAV/SMB and SFTP fixtures to call independent test before a target/task exists, plus missing-directory/empty-prefix and invalid-credential/strict-transport cases where supported. Wire new browser acceptance into CI for HTTP and HTTPS.
 - [x] Run `npm test`, `python3 -m unittest discover -s tests -v`, `npm run build`, `node scripts/check-rclone-connection-ui.mjs` and `--https`, and existing Remote/import browser regression. Run available Linux/protocol acceptance; accurately record unavailable host facilities.
 - [x] Review branch diff against approved spec, record validation and remaining platform limitations, update handoff, mark this plan complete, commit `feat(rclone): add standalone connection test panel` by explicit paths.
+
+## Final review fixes
+
+- [x] Reject ordinary-file paths while retaining empty-directory/S3-prefix behavior; real protocol regression reproduces the original false success.
+- [x] Pass only the selected Remote from one validated read as a logical config string; materialize its host key privately, bind host-key bytes into revision, and recheck revisions after non-canceled failures too.
+- [x] Recover private `probe-*` snapshots only after exclusive instance ownership on Docker/fnOS startup, validating directory ownership/mode and supervisor identity. Cover incomplete snapshots, SIGKILL, unsafe links and stale PIDs.
+- [x] Final whole-suite and protocol reruns, review notes and cleanup.
