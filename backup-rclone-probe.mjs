@@ -11,7 +11,7 @@ export const RCLONE_TEST_TIMEOUT=30000;
 export function rcloneTestPath(path=''){return relativePath(path==='/'?'':path);}
 function diagnosticCode(message){
  if(/certificate|x509|host.?key|knownhosts|known_hosts|ssl/i.test(message))return 'cli_tls_failed';
- if(/authentication|invalid.*password|login failed|logon failure|InvalidAccessKeyId|SignatureDoesNotMatch/i.test(message))return 'cli_auth_failed';
+ if(/authentication|unable to authenticate|invalid.*password|login failed|logon.?failure|401.?Unauthorized|InvalidAccessKeyId|SignatureDoesNotMatch/i.test(message))return 'cli_auth_failed';
  if(/permission denied|access.?denied|forbidden|status(?: code)?[: ]+403/i.test(message))return 'cli_permission_denied';
  if(/directory not found|object not found|no such file|path not found|not a directory|status(?: code)?[: ]+404/i.test(message))return 'rclone_path_missing';
  if(/timed? out|timeout|deadline exceeded|max duration/i.test(message))return 'cli_timeout';
@@ -19,19 +19,20 @@ function diagnosticCode(message){
 }
 export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath(new URL('./bin/db-cli',import.meta.url)),caFile,timeoutMs=RCLONE_TEST_TIMEOUT}){
  const active=new Set(),pending=new Set();let stopped=false;
- async function privateDir(path){await fs.mkdir(path,{recursive:true,mode:0o700});const s=await fs.lstat(path);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o700)fail('storage_unavailable',503);return path;}
+ async function privateDir(path){const made=await fs.mkdir(path,{recursive:true,mode:0o700});if(made)await fs.chmod(path,0o700);const s=await fs.lstat(path);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o700)fail('storage_unavailable',503);return path;}
  async function perform({remote,path='',rcloneConfigPath,signal}){
   const deadline=Date.now()+timeoutMs;
   const check=()=>{if(stopped||signal?.aborted)fail('operation_interrupted',409);if(Date.now()>=deadline)fail('cli_timeout',502);};
   check();if(!validRemoteName(remote))fail('invalid_rclone_config');path=rcloneTestPath(path);
   if(typeof rcloneConfigPath!=='string'||!isAbsolute(rcloneConfigPath))fail('invalid_rclone_config');
-  let handle;try{handle=await fs.open(rcloneConfigPath,constants.O_RDONLY|constants.O_NOFOLLOW);const s=await handle.stat();if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o600||s.nlink!==1)fail('storage_unavailable',503);}catch{fail('storage_unavailable',503);}finally{await handle?.close();}
+  let handle,config;try{handle=await fs.open(rcloneConfigPath,constants.O_RDONLY|constants.O_NOFOLLOW);const s=await handle.stat();if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o600||s.nlink!==1||s.size>65536)fail('storage_unavailable',503);config=await handle.readFile('utf8');}catch{fail('storage_unavailable',503);}finally{await handle?.close();}
   const cli=await findRclone();if(!cli)fail('rclone_unavailable',503);check();
   await privateDir(workDir);const dir=await fs.mkdtemp(join(workDir,'probe-'));await fs.chmod(dir,0o700);
   try{
    const home=await privateDir(join(dir,'home')),tmp=await privateDir(join(dir,'tmp'));
    const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home};
-   const args=['lsf','--config',rcloneConfigPath,'--max-depth','1','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
+   const snapshot=join(dir,'rclone.conf');await fs.writeFile(snapshot,config,{mode:0o600,flag:'wx'});
+   const args=['lsf','--config',snapshot,'--max-depth','1','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
    if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
    args.push('--',remote+':'+path);check();
    await new Promise((resolve,reject)=>{

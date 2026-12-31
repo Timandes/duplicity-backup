@@ -32,6 +32,16 @@ try{
  const obscured=await connected.engine.obscure('test-password');const input='[archive]\ntype=sftp\nhost=127.0.0.1\nuser=synthetic\nport='+first.port+'\npass='+obscured+'\nknown_hosts_file=/not/imported/user/known_hosts\n';const userFile=join(root,'user.conf');await fs.writeFile(userFile,input);
  let list=await flow.rcloneRemotes();await flow.importRclone(uid,{config:input,names:['archive'],expectedRevision:list.revision});list=await flow.rcloneRemotes();assert.equal(list.remotes[0].ready,false);
  await flow.saveRclone(uid,'archive',{fields:{known_hosts:first.knownHosts},expectedRevision:list.revision});const persistent=join(root,'state','rclone.conf');assert.equal((await fs.stat(persistent)).mode&0o777,0o600);assert.equal(await fs.readFile(userFile,'utf8'),input);
+ const testRemote=async(path='')=>flow.testRclone(uid,'archive',{path,expectedRevision:(await flow.rcloneRemotes()).revision});
+ await fs.mkdir(join(root,'server-one','empty'));await fs.chmod(join(root,'server-one','empty'),0o700);await testRemote();await testRemote('/');await testRemote('empty');
+ await assert.rejects(testRemote('does-not-exist'),{code:'rclone_path_missing'});
+ await flow.saveRclone(uid,'archive',{fields:{pass:'wrong-password'},expectedRevision:(await flow.rcloneRemotes()).revision});
+ await assert.rejects(testRemote(),{code:'cli_auth_failed'});
+ await flow.saveRclone(uid,'archive',{fields:{pass:'test-password',known_hosts:first.knownHosts.split(' ')[0]+' '+second.knownHosts.split(' ').slice(1).join(' ')},expectedRevision:(await flow.rcloneRemotes()).revision});
+ await assert.rejects(testRemote(),{code:'cli_tls_failed'});
+ await flow.saveRclone(uid,'archive',{fields:{known_hosts:first.knownHosts},expectedRevision:(await flow.rcloneRemotes()).revision});
+ assert.equal((await flow.tasks()).length,0);assert.equal((await flow.targets()).length,0);
+ console.log('PASS standalone SFTP before targets, root and empty path, bad password and host key pinning');
  const target=await flow.createTarget(uid,{kind:'rclone',remote:'archive',path:'backup'});let task=await flow.createTask(uid,{shareId:grant.id,source:'source',targetId:target.id,options:{volumeSize:1,encryption:true,passphrase:'synthetic-gpg'}});
  try{await flow.backup(uid,task.id,{expectedRevision:task.revision});}catch(error){
   // Synthetic-only diagnostic; never enabled by the application or used with user credentials.

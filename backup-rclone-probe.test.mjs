@@ -19,7 +19,7 @@ test('root and nested paths use bounded read-only argv and isolated env',async t
  const read=fs.rm.bind(fs);t.mock.method(fs,'rm',async(path,opts)=>{if(String(path).includes('/work/probe-'))observed=JSON.parse(await fs.readFile(join(path,'capture'),'utf8'));return read(path,opts);});
  for(const path of ['', '/', 'bucket/照片 folder']){
   await f.probe.test({...f.args,path});assert.equal(observed.args[0],'lsf');assert.equal(observed.args.at(-1),'cloud:'+(path==='/'?'':path));
-  assert.equal(observed.args[observed.args.indexOf('--max-depth')+1],'1');assert.equal(observed.args[observed.args.indexOf('--config')+1],f.config);
+  assert.equal(observed.args[observed.args.indexOf('--max-depth')+1],'1');assert.match(observed.args[observed.args.indexOf('--config')+1],/\/work\/probe-[^/]+\/rclone.conf$/);
   for(const key of ['AWS_ACCESS_KEY_ID','HTTP_PROXY','RCLONE_CONFIG','LD_LIBRARY_PATH'])assert.equal(observed.env[key],undefined);
   assert.equal(JSON.stringify(observed.args).includes('PRIVATE'),false);
  }
@@ -49,4 +49,18 @@ test('missing rclone and unsafe config fail before spawn',async t=>{
  await fs.chmod(f.config,0o644);await assert.rejects(f.probe.test(f.args),{code:'storage_unavailable'});
  await fs.chmod(f.config,0o600);const link=join(f.root,'link.conf');await fs.symlink(f.config,link);await assert.rejects(f.probe.test({...f.args,rcloneConfigPath:link}),{code:'storage_unavailable'});
  const missing=createRcloneProbe({workDir:join(f.root,'other'),findRclone:async()=>null});t.after(()=>missing.stop());await assert.rejects(missing.test(f.args),{code:'rclone_unavailable'});
+});
+test('HTTP unauthorized and SMB logon errors are reported as authentication failures',async t=>{
+ for(const diagnostic of ['401 Unauthorized','STATUS_LOGON_FAILURE','ssh: unable to authenticate, attempted methods [none password], no supported methods remain']){const f=await fixture(t,`console.error(${JSON.stringify(diagnostic)});process.exitCode=1;`);await assert.rejects(f.probe.test(f.args),{code:'cli_auth_failed'});}
+});
+test('configuration bytes are pinned before asynchronous process setup',async t=>{
+ const f=await fixture(t,''),capture=join(f.root,'captured-config');
+ await fs.writeFile(join(f.root,'rclone'),'#!'+process.execPath+`\nimport fs from 'node:fs';const args=process.argv.slice(2);fs.writeFileSync(${JSON.stringify(capture)},fs.readFileSync(args[args.indexOf('--config')+1]));`,{mode:0o700});
+ const mkdtemp=fs.mkdtemp.bind(fs);t.mock.method(fs,'mkdtemp',async prefix=>{const dir=await mkdtemp(prefix);await fs.writeFile(f.config,'[cloud]\ntype=s3\nsecret_access_key=CHANGED\n');return dir;});
+ await f.probe.test(f.args);assert.match(await fs.readFile(capture,'utf8'),/PRIVATE/);assert.doesNotMatch(await fs.readFile(capture,'utf8'),/CHANGED/);
+});
+test('private probe directories remain usable under the application restrictive umask',async t=>{
+ const f=await fixture(t,"process.exit(0);"),{createEngine}=await import('./backup-engine.mjs');
+ const engine=createEngine({cliPath:join(f.root,'missing'),workDir:join(f.root,'engine'),rclonePaths:['/usr/bin/true']});t.after(()=>engine.stop());
+ const previous=process.umask(0o177);try{await f.probe.test(f.args);await engine.testRclone(f.args);}finally{process.umask(previous);}
 });

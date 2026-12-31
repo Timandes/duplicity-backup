@@ -51,6 +51,7 @@ docker compose --env-file .env -f docker/compose.yaml up -d
 - 本地仓库按 `tasks/<任务UUID>/generations/<代次UUID>` 隔离，不同任务不会混写备份链。
 - 原生目标接受 `s3://bucket/path`、`sftp://host/path`、`webdavs://host/path`。凭据独立填写；SFTP 必须核对 known_hosts，TLS/SSH 不能跳过身份验证。
 - rclone 目标引用应用的持久 `rclone.conf`。支持 S3、SFTP、WebDAV、SMB 的受控字段；可创建、编辑、删除 Remote，或上传/粘贴/从挂载目录复制导入已有明文配置。
+- Remote 的“配置检查通过”只表示本地字段检查通过。可在 Remote 详情单独点击“测试连接”，无需创建目标或任务；路径留空（或单独填写 `/`）测试该 Remote 默认根位置，也可填写 `bucket/prefix`、`share/folder` 等相对路径。测试只列举一层目录，最多 30 秒；成功仅证明本次可读取目录，不保证写入权限或 S3 前缀已有对象。修改路径或配置后清除旧结果，关闭测试面板会取消请求。
 - 导入先脱敏预览、选择条目，同名替换必须确认；源文件不改写、不持续同步。Docker 隐藏 fnOS 个人 HOME 自动发现入口，不扫描宿主 HOME。
 - 不支持的后端、外部命令、任意本地文件引用和 OAuth 向导不会被静默当作有效配置使用。SFTP 固定禁用远端 shell/哈希探测。
 - 高级备份默认：压缩开启、卷大小 200 MiB、全量周期 1W、加密关闭。可启用 GPG 口令加密和 D/W/M/Y 周期；立即备份可强制全量。

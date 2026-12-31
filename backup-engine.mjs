@@ -23,7 +23,7 @@ const version=(path,args)=>new Promise(resolve=>execFile(path,args,{env:{LC_ALL:
 export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS,workDir,timeout=6*60*60*1000,launcherPath=defaultLauncher,caFile}={}){
  const active=new Set();let stopped=false,statusPending,statusCache,statusUntil=0;
  const rclone=()=>findSystemRclone(rclonePaths);
- const probe=createRcloneProbe({workDir:join(workDir,'rclone-tests'),findRclone:rclone,launcherPath,caFile});
+ const probe=createRcloneProbe({workDir,findRclone:rclone,launcherPath,caFile});
  async function privateDir(path){const made=await fs.mkdir(path,{recursive:true,mode:0o700});if(made)await fs.chmod(path,0o700);const st=await fs.lstat(path);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);return path;}
  function kill(child){try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}}
  return {
