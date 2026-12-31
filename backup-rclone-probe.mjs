@@ -1,0 +1,65 @@
+import fs from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {spawn} from 'node:child_process';
+import {join,isAbsolute} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {fail,relativePath} from './backup-model.mjs';
+import {validRemoteName} from './backup-rclone-schema.mjs';
+import {recordProcess} from './backup-processes.mjs';
+
+export const RCLONE_TEST_TIMEOUT=30000;
+export function rcloneTestPath(path=''){return relativePath(path==='/'?'':path);}
+function diagnosticCode(message){
+ if(/certificate|x509|host.?key|knownhosts|known_hosts|ssl/i.test(message))return 'cli_tls_failed';
+ if(/authentication|invalid.*password|login failed|logon failure|InvalidAccessKeyId|SignatureDoesNotMatch/i.test(message))return 'cli_auth_failed';
+ if(/permission denied|access.?denied|forbidden|status(?: code)?[: ]+403/i.test(message))return 'cli_permission_denied';
+ if(/directory not found|object not found|no such file|path not found|not a directory|status(?: code)?[: ]+404/i.test(message))return 'rclone_path_missing';
+ if(/timed? out|timeout|deadline exceeded|max duration/i.test(message))return 'cli_timeout';
+ return 'cli_failed';
+}
+export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath(new URL('./bin/db-cli',import.meta.url)),caFile,timeoutMs=RCLONE_TEST_TIMEOUT}){
+ const active=new Set(),pending=new Set();let stopped=false;
+ async function privateDir(path){await fs.mkdir(path,{recursive:true,mode:0o700});const s=await fs.lstat(path);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o700)fail('storage_unavailable',503);return path;}
+ async function perform({remote,path='',rcloneConfigPath,signal}){
+  const deadline=Date.now()+timeoutMs;
+  const check=()=>{if(stopped||signal?.aborted)fail('operation_interrupted',409);if(Date.now()>=deadline)fail('cli_timeout',502);};
+  check();if(!validRemoteName(remote))fail('invalid_rclone_config');path=rcloneTestPath(path);
+  if(typeof rcloneConfigPath!=='string'||!isAbsolute(rcloneConfigPath))fail('invalid_rclone_config');
+  let handle;try{handle=await fs.open(rcloneConfigPath,constants.O_RDONLY|constants.O_NOFOLLOW);const s=await handle.stat();if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o600||s.nlink!==1)fail('storage_unavailable',503);}catch{fail('storage_unavailable',503);}finally{await handle?.close();}
+  const cli=await findRclone();if(!cli)fail('rclone_unavailable',503);check();
+  await privateDir(workDir);const dir=await fs.mkdtemp(join(workDir,'probe-'));await fs.chmod(dir,0o700);
+  try{
+   const home=await privateDir(join(dir,'home')),tmp=await privateDir(join(dir,'tmp'));
+   const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home};
+   const args=['lsf','--config',rcloneConfigPath,'--max-depth','1','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
+   if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
+   args.push('--',remote+':'+path);check();
+   await new Promise((resolve,reject)=>{
+    let failure,diagnostic='',starting=Promise.resolve();
+    const child=spawn(launcherPath,[cli,...args],{cwd:dir,env,detached:true,shell:false,stdio:['ignore','ignore','pipe','ignore','ignore','pipe']});
+    const done=new Promise(r=>child.once('close',r));
+    const stop=code=>{failure??=code;try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}};
+    const item={done,stop:()=>stop('operation_interrupted')};active.add(item);
+    const abort=()=>stop('operation_interrupted');signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted||stopped)abort();
+    const timer=setTimeout(()=>stop('cli_timeout'),Math.max(1,deadline-Date.now()));
+    child.once('error',()=>{failure??='cli_failed';});
+    child.stderr.on('data',data=>{diagnostic=(diagnostic+data.toString()).slice(-16384);});
+    child.stdio[5].on('error',()=>{});
+    child.stdio[5].once('data',data=>{starting=(async()=>{
+     if(data.toString()!=='ready\n')fail('cli_failed',502);
+     await recordProcess(child.pid,dir,launcherPath,cli);
+     if(failure||stopped||signal?.aborted){stop(failure??'operation_interrupted');return;}
+     child.stdio[5].end('G');
+    })().catch(()=>stop('cli_failed'));});
+    child.once('close',async code=>{
+     clearTimeout(timer);signal?.removeEventListener('abort',abort);await starting;active.delete(item);
+     if(failure||code!==0){const error=failure??diagnosticCode(diagnostic);reject(Object.assign(new Error(error),{code:error,status:error==='operation_interrupted'?409:502}));}else resolve();
+    });
+   });
+  }finally{await fs.rm(dir,{recursive:true,force:true});}
+ }
+ return {
+  test(args){if(stopped)return Promise.reject(Object.assign(new Error('operation_interrupted'),{code:'operation_interrupted',status:409}));const p=perform(args);pending.add(p);p.finally(()=>pending.delete(p)).catch(()=>{});return p;},
+  async stop(){stopped=true;for(const item of active)item.stop();await Promise.allSettled([...pending]);},
+ };
+}

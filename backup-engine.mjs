@@ -1,3 +1,4 @@
+import {createRcloneProbe} from './backup-rclone-probe.mjs';
 import {parseRetentionFrame} from './backup-retention.mjs';
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
@@ -22,11 +23,13 @@ const version=(path,args)=>new Promise(resolve=>execFile(path,args,{env:{LC_ALL:
 export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS,workDir,timeout=6*60*60*1000,launcherPath=defaultLauncher,caFile}={}){
  const active=new Set();let stopped=false,statusPending,statusCache,statusUntil=0;
  const rclone=()=>findSystemRclone(rclonePaths);
+ const probe=createRcloneProbe({workDir:join(workDir,'rclone-tests'),findRclone:rclone,launcherPath,caFile});
  async function privateDir(path){const made=await fs.mkdir(path,{recursive:true,mode:0o700});if(made)await fs.chmod(path,0o700);const st=await fs.lstat(path);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);return path;}
  function kill(child){try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}}
  return {
   async status(){if(statusCache&&Date.now()<statusUntil)return structuredClone(statusCache);return statusPending??=(async()=>{try{const path=await rclone(),cli=await version(cliPath,['--version']);if(cli.state==='ready'&&!/^duplicity 3\.2\.2(?:\s|$)/.test(cli.version))cli.state='unsupported';statusCache={duplicity:cli,rclone:path?{...await version(path,['version']),path}:{state:'missing'}};statusUntil=Date.now()+(cli.state==='ready'?60000:2000);return structuredClone(statusCache);}finally{statusPending=null;}})();},
   obscure:value=>obscurePassword(value,rclonePaths),
+  testRclone:args=>probe.test(args),
   async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,deadlineAt,signal,monitorPaths=[]}){
    if(deadlineAt!==undefined&&(!Number.isFinite(deadlineAt)||deadlineAt<=Date.now()))fail('cli_timeout',502);
    if(stopped||signal?.aborted)fail('operation_interrupted',409);
@@ -81,6 +84,6 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
     });
    }finally{await fs.rm(runDir,{recursive:true,force:true});}
   },
-  async stop(){stopped=true;for(const {child} of active)kill(child);await Promise.all([...active].map(x=>x.done));},
+  async stop(){stopped=true;const probes=probe.stop();for(const {child} of active)kill(child);await Promise.all([...active].map(x=>x.done));await probes;},
  };
 }
