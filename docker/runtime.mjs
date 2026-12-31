@@ -9,6 +9,7 @@ import {createShareProvider} from '../backup-shares.mjs';
 import {createMountAccess} from './mounts.mjs';
 import {startAuthorization} from './authorization.mjs';
 import {startProxy} from './proxy.mjs';
+import {parseCidr} from '../backup-lan-network.mjs';
 
 const canonical=p=>typeof p==='string'&&isAbsolute(p)&&normalize(p)===p&&p!=='/'&&!p.endsWith('/')&&!/[\x00-\x1f\x7f]/.test(p);
 const within=(a,b)=>a===b||a.startsWith(b+'/');
@@ -18,9 +19,10 @@ export async function isWorkflowReady(workflow){
   try{const status=await workflow.scheduling(),cli=await workflow.status();return status.available===true&&status.state==='running'&&cli.duplicity?.state==='ready';}catch{return false;}
 }
 
-export async function startRuntime({dataDir='/data',shareRoot='/shares',cliPath='/opt/duplicity/app/bin/duplicity-backup-worker',host='0.0.0.0',port=4173,signal}={}, {gatewayFactory=createGatewayApp}={}){
+export async function startRuntime({dataDir='/data',shareRoot='/shares',cliPath='/opt/duplicity/app/bin/duplicity-backup-worker',host='0.0.0.0',port=4173,signal,networkMode='bridge',lanCidr=''}={}, {gatewayFactory=createGatewayApp}={}){
   if(process.platform!=='linux'||process.getuid()===0||process.versions.node.split('.')[0]!=='22')throw new Error('Requires Linux, Node.js 22 and a non-root numeric UID');
   if(![dataDir,shareRoot,cliPath].every(canonical)||!Number.isInteger(port)||port<0||port>65535)throw new Error('Invalid container configuration');
+  if(!['bridge','host'].includes(networkMode))throw new Error('Invalid network mode');if(lanCidr)parseCidr(lanCidr);
   if(within(dataDir,shareRoot)||within(shareRoot,dataDir))throw new Error('Data and share directories must not overlap');
   const rootInfo=await lstat(dataDir);
   if(!rootInfo.isDirectory()||rootInfo.uid!==process.getuid()||await realpath(dataDir)!==dataDir)throw new Error('Data directory must exist and belong to the process UID');
@@ -60,7 +62,7 @@ export async function startRuntime({dataDir='/data',shareRoot='/shares',cliPath=
     const socketPath=join(runtimeDir,'authorization.sock'),appSocket=join(runtimeDir,'app.sock'),token=randomBytes(32).toString('hex'),uid=process.getuid();
     authorization=await startAuthorization({socketPath,token,uid,access:mountAccess});signal?.throwIfAborted();
     const shares=createShareProvider({socketPath,getToken:()=>token});
-    app=gatewayFactory({cliPath,stateDir:join(dataDir,'workflow'),tempDir:join(dataDir,'temporary'),shares,personalImport:false,rcloneSources:createRcloneSources({shares,minimumUid:1,maximumUid:0xfffffffe,personal:{discover:async()=>({sources:[],available:false})}})});
+    app=gatewayFactory({cliPath,stateDir:join(dataDir,'workflow'),tempDir:join(dataDir,'temporary'),shares,personalImport:false,lanNetwork:{mode:networkMode,cidr:lanCidr},rcloneSources:createRcloneSources({shares,minimumUid:1,maximumUid:0xfffffffe,personal:{discover:async()=>({sources:[],available:false})}})});
     await app.locals.workflow.init();
     signal?.throwIfAborted();
     if(!await isWorkflowReady(app.locals.workflow))throw new Error('Original scheduler did not become ready');

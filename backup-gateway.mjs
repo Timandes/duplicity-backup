@@ -8,7 +8,7 @@ import {createEngine} from './backup-engine.mjs';
 import {createWorkflow} from './backup-workflow.mjs';
 import {createShareProvider} from './backup-shares.mjs';
 export const PREFIX='/app/duplicity-backup';
-export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),engine,store,cliPath,personalImport=true,rcloneSources,dist=fileURLToPath(new URL('./dist-fnos',import.meta.url)),workflow}={}){
+export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),engine,store,cliPath,personalImport=true,rcloneSources,lanDiscovery,lanNetwork,dist=fileURLToPath(new URL('./dist-fnos',import.meta.url)),workflow}={}){
  const app=express();app.disable('x-powered-by');app.enable('case sensitive routing');app.enable('strict routing');
  const key=randomBytes(32),single=(req,name)=>req.headersDistinct?.[name]?.length===1?req.headersDistinct[name][0]:undefined;
  const csrf=req=>createHmac('sha256',key).update(single(req,'x-trim-userid')).digest();
@@ -17,7 +17,7 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
   if(!/^(0|[1-9]\d{0,9})$/.test(uid??'')||Number(uid)>0xfffffffe||!['true','false'].includes(admin))return res.status(401).json({error:'invalid_gateway_identity'});
   if(admin!=='true')return res.status(403).json({error:'administrator_required'});req.uid=Number(uid);next();
  });
- const api=workflow??createWorkflow({store:store??createStore({stateDir}),engine:engine??createEngine({cliPath,workDir:join(stateDir,'engine')}),shares,tempDir,personalImport,rcloneSources});app.locals.workflow=api;
+ const api=workflow??createWorkflow({store:store??createStore({stateDir}),engine:engine??createEngine({cliPath,workDir:join(stateDir,'engine')}),shares,tempDir,personalImport,rcloneSources,lanDiscovery,lanNetwork});app.locals.workflow=api;
  app.get(PREFIX,(_req,res)=>res.redirect(308,PREFIX+'/'));
  app.get(PREFIX+'/api/status',async(req,res,next)=>{try{res.set('X-DB-CSRF',csrf(req).toString('hex'));res.json(await api.status());}catch(e){next(e);}});
  app.use(PREFIX+'/api',(req,res,next)=>{
@@ -37,6 +37,10 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
  app.delete(PREFIX+'/api/targets/:id',action(r=>api.deleteTarget(r.uid,r.params.id,r.body)));
  app.post(PREFIX+'/api/targets/:id/test',action(r=>api.testTarget(r.uid,r.params.id,r.body,r.operationSignal)));
  app.get(PREFIX+'/api/rclone/remotes',action(()=>api.rcloneRemotes()));
+ app.get(PREFIX+'/api/rclone/discovery/defaults',action(()=>api.discoveryDefaults()));
+ app.get(PREFIX+'/api/rclone/discovery',action(()=>api.discoveryCurrent()));
+ app.post(PREFIX+'/api/rclone/discovery',action(r=>api.startDiscovery(r.uid,r.body)));
+ app.post(PREFIX+'/api/rclone/discovery/stop',action(r=>api.stopDiscovery(r.uid,r.body)));
  app.get(PREFIX+'/api/rclone/personal',action(r=>api.personalRclone(r.uid)));
  app.post(PREFIX+'/api/rclone/import/preview',action(r=>api.previewRclone(r.uid,r.body)));
  app.post(PREFIX+'/api/rclone/import',action(r=>api.importRclone(r.uid,r.body)));

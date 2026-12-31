@@ -2,10 +2,13 @@ import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {RclonePersonalSource} from './backup-rclone-sources.jsx';
 import {appendRcloneTemplate,rcloneTemplates} from './backup-rclone-templates.mjs';
 import {RequiredMark,ErrorBox} from './backup-ui.jsx';
+import {RcloneLanDiscovery} from './backup-lan-discovery.jsx';
+import {RcloneRemoteForm} from './backup-rclone-remote-form.jsx';
 
-const methods=[['paste','粘贴文本'],['upload','上传文件'],['personal','个人配置'],['nas','NAS 文件']];
+const methods=[['paste','粘贴文本'],['upload','上传文件'],['personal','个人配置'],['nas','NAS 文件'],['discovery','局域网发现']];
 
-export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel,onDirty,busy}){
+export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel,onDirty,busy,revision,existingNames=[],onCreateRemote,onIdentityError}){
+ const [candidate,setCandidate]=useState(null),[creating,setCreating]=useState(false);
  const [tab,setTab]=useState('personal'),[config,setConfig]=useState(''),[uploaded,setUploaded]=useState(null),[reading,setReading]=useState(false);
  const [personal,setPersonal]=useState(null),[shareId,setShareId]=useState(shares.find(s=>s.readable)?.id??''),[path,setPath]=useState('');
  const [preview,setPreview]=useState(null),[names,setNames]=useState([]),[replace,setReplace]=useState(false);
@@ -28,7 +31,7 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
   catch(e){if(version===uploadVersion.current)setUploadError(e.message);}finally{if(version===uploadVersion.current)setReading(false);}
  }
  function submit(e){
-  e.preventDefault();setSourceError('');let body,detail;
+  e.preventDefault();if(tab==='discovery')return;setSourceError('');let body,detail;
   if(tab==='personal'){if(!personal)return;body={source:{kind:'personal',id:personal.id}};detail=personal.path;}
   else if(tab==='nas'){body={source:{kind:'nas',shareId,path}};detail=(shares.find(s=>s.id===shareId)?.label??'')+' / '+path;}
   else{const content=tab==='upload'?uploaded?.config:config;if(!content||tab==='upload'&&reading)return;if(new TextEncoder().encode(content).length>65536){setPasteError('配置内容超过 64 KiB，请精简后再预览。');return;}body={config:content};detail=tab==='upload'?uploaded.name+' · '+uploaded.size+' 字节':'手动粘贴的配置文本';}
@@ -38,9 +41,9 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
  const disabledPreview=busy||(tab==='personal'?!personal:tab==='upload'?reading||!uploaded?.config:tab==='paste'?!config.trim():!shareId||!path.trim());
  const conflicts=preview?.remotes.filter(r=>names.includes(r.name)&&r.exists)??[];
  return <div className="rclone-import">
-  <ol className="steps" aria-label="导入步骤"><li className={!preview?'current':'done'}>1 · 选择配置来源</li><li className={preview?'current':''}>2 · 确认 Remote</li></ol>
-  <form aria-label="导入 rclone 配置" autoComplete="off" onSubmit={submit} hidden={!!preview}>
-   <fieldset disabled={busy||!!preview}>
+  <ol className="steps" aria-label="导入步骤"><li className={!preview&&!creating?'current':'done'}>1 · 选择配置来源</li><li className={preview||creating?'current':''}>2 · {tab==='discovery'?'补充连接信息':'确认 Remote'}</li></ol>
+  <form aria-label="导入 rclone 配置" autoComplete="off" onSubmit={submit} hidden={!!preview||creating}>
+   <fieldset disabled={busy||!!preview||creating}>
     <div className="tabs rclone-import-tabs" role="tablist" aria-label="配置导入方式">{methods.map(([id,label],index)=><button type="button" role="tab" key={id} id={prefix+'-tab-'+id} aria-controls={prefix+'-pane-'+id} aria-selected={tab===id} tabIndex={tab===id?0:-1} ref={el=>{tabs.current[index]=el;}} className={tab===id?'active':''} onClick={()=>changeTab(index)} onKeyDown={e=>tabKey(e,index)}>{label}</button>)}</div>
     <section role="tabpanel" id={prefix+'-pane-paste'} aria-labelledby={prefix+'-tab-paste'} hidden={tab!=='paste'}><fieldset disabled={busy||tab!=='paste'}>
      <h3>粘贴配置文本</h3><p className="caption">粘贴已有配置，或插入一份精简模板开始填写。</p>
@@ -63,9 +66,11 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
      <label>配置文件相对路径<RequiredMark/><input aria-label="NAS 配置相对路径" required value={path} onChange={e=>{setPath(e.target.value);setSourceError('');onDirty();}} placeholder="例如 configs/rclone.conf"/><span className="hint">相对于所选目录，无需填写完整 NAS 路径。</span></label>
      <p className="caption">仅读取当前用户可读且已授权给应用的文件。{!shares.some(s=>s.readable)&&'暂无可读取的授权目录，请先在应用设置中授权目录。'}</p>
     </fieldset></section>
-    <ErrorBox code={sourceError}/><ImportNote/><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary" disabled={disabledPreview}>预览导入</button></div>
+    <section role="tabpanel" id={prefix+'-pane-discovery'} aria-labelledby={prefix+'-tab-discovery'} hidden={tab!=='discovery'}><RcloneLanDiscovery active={tab==='discovery'&&!preview&&!creating} busy={busy} onDirty={onDirty} onIdentityError={onIdentityError} onSelect={row=>{setCandidate(previous=>previous?.host===row.host&&previous?.port===row.port?previous:row);setCreating(true);}}/></section>
+    {tab!=='discovery'&&<><ErrorBox code={sourceError}/><ImportNote/><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary" disabled={disabledPreview}>预览导入</button></div></>}
    </fieldset>
   </form>
+  {candidate&&<section hidden={!creating} aria-label="发现设备的连接配置"><h3>连接到 {candidate.name||candidate.host}</h3><p className="caption">服务器地址已填入，补充访问所需的信息。</p><RcloneRemoteForm key={candidate.host+':'+candidate.port} initialFields={{type:'smb',host:candidate.host,port:String(candidate.port)}} typeLocked existingNames={existingNames} revision={revision} onDirty={onDirty} busy={busy} inactive={!creating} cancelLabel="返回发现结果" onCancel={()=>setCreating(false)} onSave={onCreateRemote}/></section>}
   {preview&&<>
    <h3>确认导入 Remote</h3><p className="caption">仅复制勾选的配置，未勾选项和其他已有 Remote 保留。密码和 Token 不回显。</p>
    <div className="rclone-preview-source"><b>来源：{preview.origin.method}</b><span>{preview.origin.detail}</span></div>

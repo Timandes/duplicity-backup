@@ -5,6 +5,31 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import {join} from 'node:path';
 import {createGatewayApp} from './backup-gateway.mjs';
+import {createLanDiscovery} from './backup-lan-discovery.mjs';
+
+test('discovery API protects access and runs independently of HTTP requests and Remote saves',async t=>{
+ const root=await fs.mkdtemp(join(os.tmpdir(),'db-discovery-api-'));
+ const discovery=createLanDiscovery({defaults:async()=>({mode:'bridge',cidr:'',source:'unavailable',gateway:'',interface:''}),discover:async({signal})=>new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true})),probe:async()=>true});
+ const app=createGatewayApp({lanDiscovery:discovery,stateDir:join(root,'state'),tempDir:join(root,'tmp'),shares:{list:async()=>[]},engine:{status:async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}}),stop:async()=>{},obscure:async()=> 'obscured'}});
+ const server=http.createServer(app);await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(async()=>{await discovery.close();await app.locals.workflow.close();await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/app/duplicity-backup/api/',identity={'x-trim-userid':'1000','x-trim-isadmin':'true'};
+ assert.equal((await fetch(url+'rclone/discovery/defaults')).status,401);
+ assert.equal((await fetch(url+'rclone/discovery',{headers:{...identity,'x-trim-isadmin':'false'}})).status,403);
+ const status=await fetch(url+'status',{headers:identity}),csrf=status.headers.get('X-DB-CSRF');
+ const call=(path,body,extra={})=>fetch(url+path,{method:'POST',headers:{...identity,Origin:origin,'X-DB-CSRF':csrf,'Content-Type':'application/json',...extra},body:JSON.stringify(body)});
+ const defaults=await fetch(url+'rclone/discovery/defaults',{headers:identity});assert.equal(defaults.status,200);assert.equal((await defaults.json()).source,'unavailable');
+ assert.equal((await call('rclone/discovery',{cidr:'127.0.0.1/32',port:445},{'X-DB-CSRF':''})).status,403);
+ assert.equal((await call('rclone/discovery',{cidr:'127.0.0.1/32',port:445},{Origin:'http://foreign.test'})).status,403);
+ assert.equal((await call('rclone/discovery',{cidr:'127.0.0.1/32',port:445,password:'bad'})).status,400);
+ const accepted=await (await call('rclone/discovery',{cidr:'127.0.0.1/32',port:445})).json();assert.equal(accepted.job.status,'discovering');
+ const repeated=await (await call('rclone/discovery',{cidr:'127.0.0.2/32',port:445})).json();assert.equal(repeated.job.id,accepted.job.id);
+ const current=await (await fetch(url+'rclone/discovery',{headers:identity})).json();assert.equal(current.job.status,'discovering');
+ const config=await (await fetch(url+'rclone/remotes',{headers:identity})).json();
+ assert.equal((await call('rclone/remotes',{name:'while-scanning',fields:{type:'smb',host:'127.0.0.1'},expectedRevision:config.revision})).status,200);
+ assert.equal((await call('rclone/discovery/stop',{id:'stale'})).status,409);
+ assert.equal((await (await call('rclone/discovery/stop',{id:accepted.job.id})).json()).job.status,'cancelled');
+});
 test('gateway requires administrator identity, origin and session CSRF token',async t=>{
  const root=await fs.mkdtemp(join(os.tmpdir(),'db-api-'));const app=createGatewayApp({stateDir:join(root,'state'),tempDir:join(root,'tmp'),shares:{list:async()=>[],resolve:async()=>{throw Object.assign(new Error(),{code:'authorization_required',status:403});}},engine:{status:async()=>({duplicity:{state:'ready'},rclone:{state:'missing'}}),stop:async()=>{}}});
  const server=http.createServer(app);await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});t.after(async()=>{await app.locals.workflow.close();await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});});

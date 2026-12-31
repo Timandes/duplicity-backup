@@ -65,7 +65,7 @@ export async function checkRcloneUi({page,workflow,root}){
  await page.getByRole('button',{name:'备份目标',exact:true}).click();await page.getByRole('button',{name:'导入 rclone 配置',exact:true}).click();
  await page.getByText('已找到个人配置',{exact:true}).waitFor();assert.equal(await page.getByLabel('标准个人配置',{exact:true}).isChecked(),true);
  const tabs=page.getByRole('tablist',{name:'配置导入方式',exact:true});
- assert.deepEqual(await tabs.getByRole('tab').allTextContents(),['粘贴文本','上传文件','个人配置','NAS 文件']);
+ assert.deepEqual(await tabs.getByRole('tab').allTextContents(),['粘贴文本','上传文件','个人配置','NAS 文件','局域网发现']);
  assert.equal(await tabs.getByRole('tab',{name:'个人配置',exact:true}).getAttribute('aria-selected'),'true');
  await tabs.getByRole('tab',{name:'粘贴文本',exact:true}).click();
  for(const type of ['SMB','S3','SFTP','WebDAV','SMB'])await page.getByRole('button',{name:'插入 '+type+' 模板',exact:true}).click();

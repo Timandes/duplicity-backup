@@ -14,10 +14,12 @@
     "pretest": "node scripts/build-native-helper.mjs"
   },
   "dependencies": {
+    "dns-packet": "5.6.1",
     "express": "5.3.0",
     "node-cron": "4.6.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "vite": "6.4.6"
