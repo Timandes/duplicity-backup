@@ -27,7 +27,7 @@ export async function networkDefaults({mode='native',cidr='',readRoutes=()=>read
  if(cidr)return {...empty,cidr:parseCidr(cidr).cidr,source:'configured'};
  if(mode==='bridge')return empty;
  let table;try{table=await readRoutes();}catch{return empty;}
- const routes=table.split('\n').slice(1).map(line=>line.trim().split(/\s+/)).filter(c=>c.length>=8&&c[1]==='00000000'&&(parseInt(c[3],16)&3)===3&&/^[0-9A-Fa-f]{8}$/.test(c[2])&&/^\d+$/.test(c[6]));
+ const routes=table.split('\n').slice(1).map(line=>line.trim().split(/\s+/)).filter(c=>c.length>=8&&c[1]==='00000000'&&c[7]==='00000000'&&(parseInt(c[3],16)&3)===3&&/^[0-9A-Fa-f]{8}$/.test(c[2])&&/^\d+$/.test(c[6]));
  routes.sort((a,b)=>Number(a[6])-Number(b[6])||a[0].localeCompare(b[0]));
  const entries=interfaces();
  for(const route of routes){

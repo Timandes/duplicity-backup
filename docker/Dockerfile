@@ -47,5 +47,5 @@ RUN mkdir /data /shares && chown 1000:1000 /data && chmod 0700 /data \
 USER 1000:1000
 EXPOSE 4173
 STOPSIGNAL SIGTERM
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.DB_PORT||4173)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD ["node", "docker/healthcheck.mjs"]
 ENTRYPOINT ["/usr/bin/tini", "-s", "--", "node", "docker/entrypoint.mjs"]

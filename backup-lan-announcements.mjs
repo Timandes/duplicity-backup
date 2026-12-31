@@ -73,12 +73,26 @@ export async function discoverAnnouncements({port=445,signal,onCandidate,onWarni
  const messageId='urn:uuid:'+randomUUID();
  const probe=Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="${discoveryNs}" xmlns:pub="http://schemas.microsoft.com/windows/pub/2005/07"><s:Header><a:Action>${discoveryNs}/Probe</a:Action><a:MessageID>${messageId}</a:MessageID><a:ReplyTo><a:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address></a:ReplyTo><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To></s:Header><s:Body><d:Probe><d:Types>pub:Computer</d:Types></d:Probe></s:Body></s:Envelope>`);
  await new Promise(resolve=>{
-  const sockets=new Set(),closing=[];let finished=false,packets=0;
-  const closeSocket=socket=>{if(!sockets.delete(socket))return;closing.push(new Promise(done=>{socket.once('close',done);try{socket.close();}catch{done();}}));};
+  const sockets=new Set(),closing=[],sendQueues=new WeakMap();let finished=false,packets=0;
+  const closeSocket=socket=>{if(!sockets.delete(socket))return;const queue=sendQueues.get(socket);if(queue)queue.items.length=0;closing.push(new Promise(done=>{socket.once('close',done);try{socket.close();}catch{done();}}));};
   const finish=()=>{if(finished)return;finished=true;clearTimeout(timer);signal?.removeEventListener('abort',finish);for(const s of [...sockets])closeSocket(s);Promise.allSettled(closing).then(()=>resolve());};
   const timer=setTimeout(finish,durationMs);signal?.addEventListener('abort',finish,{once:true});
   function socket(type){const s=socketFactory({type:'udp4',reuseAddr:true});sockets.add(s);s.on('error',()=>{if(!finished)onWarning('discovery_multicast_unavailable');closeSocket(s);});return s;}
-  function send(s,data,group,destination){if(finished||!sockets.has(s))return;for(const entry of candidates){try{s.setMulticastInterface(entry.address);s.send(data,destination,group,error=>{if(error&&!finished)onWarning('discovery_multicast_unavailable');});}catch{onWarning('discovery_multicast_unavailable');}}}
+  function send(s,data,group,destination){
+   if(finished||!sockets.has(s))return;
+   let queue=sendQueues.get(s);if(!queue){queue={items:[],active:false};sendQueues.set(s,queue);}
+   if(queue.items.length+candidates.length>4096)return;
+   queue.items.push(...candidates.map(entry=>({address:entry.address,data,group,destination})));
+   function flush(){
+    if(finished||!sockets.has(s)){queue.items.length=0;queue.active=false;return;}
+    const item=queue.items.shift();if(!item){queue.active=false;return;}queue.active=true;
+    const sent=error=>{if(error&&!finished)onWarning('discovery_multicast_unavailable');flush();};
+    // Node may resolve even numeric destinations asynchronously. Keep the
+    // interface fixed until the actual send completes, including followups.
+    try{s.setMulticastInterface(item.address);s.send(item.data,item.destination,item.group,sent);}catch{queueMicrotask(()=>sent(true));}
+   }
+   if(!queue.active)flush();
+  }
   const mdns=socket('mdns'),wsd=socket('wsd');
   const query=(name,type)=>{try{send(mdns,dns.encode({type:'query',questions:[{name,type}]}),'224.0.0.251',5353);}catch{}};
   const decodeMdns=createMdnsCandidates(onCandidate,query);

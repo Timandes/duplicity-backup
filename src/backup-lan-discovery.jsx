@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {request,message} from './backup-api.mjs';
 import {ErrorBox,RequiredMark,Time} from './backup-ui.jsx';
+import {scanInputView} from './backup-lan-view.mjs';
 
 const activeJob=job=>job&&['discovering','scanning','stopping'].includes(job.status);
 const warningText={discovery_no_interface:'未找到可用的自动发现接口，已继续网段扫描。',discovery_multicast_unavailable:'服务公告不可达，已继续网段扫描。',discovery_probe_failed:'部分地址探测失败，请核对网络后重试。',discovery_failed:'扫描未完成，已保留已有结果。'};
@@ -26,6 +27,7 @@ export function RcloneLanDiscovery({active,busy,onDirty,onSelect,onIdentityError
   poll();return()=>{cancelled=true;clearTimeout(timer);};
  },[active]);
  const job=scan.job,running=activeJob(job),disabled=busy||mutating||loading;
+ const visibleInput=scanInputView(job,{cidr,port});
  const rows=new Map();for(const r of scan.previous?.results??[])rows.set(r.host+':'+r.port,{...r,old:true});for(const r of job?.results??[])rows.set(r.host+':'+r.port,{...r,old:false});
  const servers=[...rows.values()],chosen=rows.get(selected),complete=job?.status==='completed',percent=job?Math.floor(job.processed/job.total*100):0;
  async function mutate(){
@@ -37,7 +39,7 @@ export function RcloneLanDiscovery({active,busy,onDirty,onSelect,onIdentityError
  function chooseKey(index){const row=servers[index];if(row){setSelected(row.host+':'+row.port);buttons.current[index]?.focus();}}
  return <div className="lan-discovery">
   <h3>发现局域网中的 SMB 服务器</h3><p className="caption">先自动发现，再完整扫描选定网段。选择设备后补充账号信息。</p>
-  <div className="lan-network-fields"><label>扫描网段<RequiredMark/><input aria-label="扫描网段" value={cidr} disabled={disabled||running} placeholder="例如 192.168.1.0/24" spellCheck={false} onChange={e=>{inputDirty.current=true;setCidr(e.target.value);setOperationError('');onDirty();}}/></label><label>端口<input aria-label="扫描端口" value={port} disabled={disabled||running} inputMode="numeric" maxLength="5" onChange={e=>{inputDirty.current=true;setPort(e.target.value);setOperationError('');onDirty();}}/></label></div>
+  <div className="lan-network-fields"><label>扫描网段<RequiredMark/><input aria-label="扫描网段" value={visibleInput.cidr} disabled={disabled||running} placeholder="例如 192.168.1.0/24" spellCheck={false} onChange={e=>{inputDirty.current=true;setCidr(e.target.value);setOperationError('');onDirty();}}/></label><label>端口<input aria-label="扫描端口" value={visibleInput.port} disabled={disabled||running} inputMode="numeric" maxLength="5" onChange={e=>{inputDirty.current=true;setPort(e.target.value);setOperationError('');onDirty();}}/></label></div>
   <p className="caption lan-network-hint">{loading?'正在读取网络信息…':defaults?.source==='gateway'?<>默认网关 {defaults.gateway} · 接口 {defaults.interface}</>:defaults?.source==='configured'?'已使用部署配置提供的默认网段，可修改。':'未识别局域网网段，请填写。'}{defaults?.mode==='bridge'&&' Docker bridge 中自动发现可能不可达，仍可扫描所填网段。'}</p>
   <ErrorBox code={operationError||error}/><div className="lan-scan-controls"><button type="button" className={running?'':'primary'} disabled={disabled||job?.status==='stopping'||!running&&(!cidr.trim()||!port)} onClick={mutate}>{mutating?'正在提交…':job?.status==='stopping'?'正在停止…':running?'停止扫描':job?'重新扫描':'开始扫描'}</button><span className="caption">{running?'可随时停止，已有结果保留':job?'扫描结果已保留':'仅在点击后开始'}</span></div>
   {job&&<section className={'lan-scan-status '+(complete?'complete':'')} role="status" aria-label="扫描状态"><div className="lan-status-head"><strong>{({discovering:'正在自动发现…',scanning:'正在扫描整个网段…',stopping:'正在停止扫描…',completed:'扫描完成',cancelled:'扫描已停止',failed:'扫描未完成'})[job.status]}</strong><span>{job.status==='discovering'?'第 1 / 2 阶段':percent+'%'}</span></div><p>{job.status==='discovering'?'查找 SMB 服务公告，随后扫描整个网段。':`已处理 ${job.processed.toLocaleString()} / ${job.total.toLocaleString()} 个地址，发现 ${job.results.length} 台服务器`}</p><div className="lan-progress" role="progressbar" aria-label="网段扫描进度" aria-valuemin={0} aria-valuemax={job.total} aria-valuenow={job.processed}><span style={{width:(job.status==='discovering'?12:18+percent*.82)+'%'}}/></div><div className="lan-stages"><span>自动发现</span><span>扫描整个网段</span><span>保留结果</span></div></section>}

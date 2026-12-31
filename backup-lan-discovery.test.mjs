@@ -7,7 +7,7 @@ const done=service=>until(()=>['completed','failed','cancelled'].includes(servic
 test('reading defaults/current never probes and invalid scan input is refused',async t=>{
  let probes=0;const s=createLanDiscovery({defaults:async()=>({cidr:'10.0.0.0/24'}),discover:async()=>{},probe:async()=>{probes++;return true;}});t.after(()=>s.close());
  assert.equal((await s.defaults()).cidr,'10.0.0.0/24');assert.deepEqual(s.current(),{job:null,previous:null});assert.equal(probes,0);
- for(const body of [{cidr:'10.0.0.0/15',port:445},{cidr:'10.0.0.1/32',port:true},{cidr:'10.0.0.1/32',port:445,username:'secret'}])assert.throws(()=>s.start(body));assert.equal(probes,0);
+ for(const body of [{cidr:'10.0.0.0/15',port:445},{cidr:'10.0.0.1/32',port:true},{cidr:'10.0.0.1/32',port:null},{cidr:'10.0.0.1/32',port:445,username:'secret'}])assert.throws(()=>s.start(body));assert.equal(probes,0);
 });
 test('announcement candidates are constrained, deduplicated and merged with a complete scan',async t=>{
  const seen=[];let discoveryEnded=false;

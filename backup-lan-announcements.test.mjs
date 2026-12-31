@@ -52,3 +52,14 @@ test('real UDP discovery returns candidates and closes every socket on cancellat
  await discoverAnnouncements({port:445,signal:controller.signal,socketFactory,interfaces:()=>({fixture:[{family:'IPv4',address:'127.0.0.1',internal:false}]}),durationMs:1000,onCandidate:c=>{found.push(c);if(new Set(found.map(c=>c.source)).size===2)controller.abort();}});
  assert.deepEqual(found.map(c=>c.source).sort(),['mdns','wsd']);assert.ok(found.every(c=>c.host==='127.0.0.1'));assert.equal(closed,2);
 });
+test('asynchronous UDP sends keep the selected interface until each send has completed',async t=>{
+ const responder=createSocket('udp4');await new Promise(r=>responder.bind(0,'127.0.0.1',r));t.after(()=>new Promise(r=>responder.close(r)));const sent=[];
+ const socketFactory=options=>{
+  const socket=createSocket(options),bind=socket.bind.bind(socket),send=socket.send.bind(socket);let iface='';
+  socket.bind=(...args)=>bind(0,'127.0.0.1',args.at(-1));socket.addMembership=()=>{};socket.setMulticastInterface=value=>{iface=value;};
+  // Reproduce Node's deferred IP lookup before the OS reads multicast options.
+  socket.send=(data,_port,_group,callback)=>{queueMicrotask(()=>{sent.push({kind:data[0]===60?'wsd':'mdns',iface});send(data,responder.address().port,'127.0.0.1',callback);});};return socket;
+ };
+ await discoverAnnouncements({socketFactory,interfaces:()=>({lan:[{family:'IPv4',address:'192.168.1.2',internal:false}],bridge:[{family:'IPv4',address:'172.17.0.1',internal:false}]}),durationMs:25,onCandidate:()=>{}});
+ for(const kind of ['mdns','wsd'])assert.deepEqual(sent.filter(s=>s.kind===kind).map(s=>s.iface),['192.168.1.2','172.17.0.1']);
+});

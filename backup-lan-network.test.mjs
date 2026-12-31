@@ -30,3 +30,8 @@ test('invalid masks and routes without an eligible matching interface are ignore
  const result=await networkDefaults({mode:'host',readRoutes:async()=>routes,interfaces:()=>({eth0:[{family:'IPv4',address:'192.168.8.7',netmask:'255.0.255.0',internal:false}]})});
  assert.equal(result.cidr,'');
 });
+test('VPN half-default routes cannot override the actual default gateway subnet',async()=>{
+ const vpn=routes+'tun0 00000000 0100080A 0003 0 0 0 00000080 0 0 0\n';
+ const result=await networkDefaults({mode:'host',readRoutes:async()=>vpn,interfaces:()=>({...interfaces(),tun0:[{family:'IPv4',address:'10.8.0.5',netmask:'255.255.255.0',internal:false}]})});
+ assert.equal(result.cidr,'192.168.8.0/23');assert.equal(result.interface,'eth0');
+});

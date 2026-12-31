@@ -56,7 +56,7 @@ export function createLanDiscovery({defaults,discover=discoverAnnouncements,prob
   current:snapshot,
   start(body){
    if(closed)fail('operation_interrupted',409);keys(body,['cidr','port'],'invalid_scan_network');
-   const network=parseCidr(body.cidr),port=parsePort(body.port??445);if(running(job))return snapshot();
+   const network=parseCidr(body.cidr),port=parsePort(Object.hasOwn(body,'port')?body.port:445);if(running(job))return snapshot();
    previous=job;job={id:randomUUID(),cidr:network.cidr,port,status:'discovering',processed:0,total:network.total,results:[],warnings:[],startedAt:timestamp(),finishedAt:null};
    controller=new AbortController();execution=run(job,network,controller);return snapshot();
   },
