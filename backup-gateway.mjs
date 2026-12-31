@@ -37,6 +37,7 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
  app.delete(PREFIX+'/api/targets/:id',action(r=>api.deleteTarget(r.uid,r.params.id,r.body)));
  app.post(PREFIX+'/api/targets/:id/test',action(r=>api.testTarget(r.uid,r.params.id,r.body,r.operationSignal)));
  app.get(PREFIX+'/api/rclone/remotes',action(()=>api.rcloneRemotes()));
+ app.post(PREFIX+'/api/rclone/remotes/:name/test',action(r=>api.testRclone(r.uid,r.params.name,r.body,r.operationSignal)));
  app.get(PREFIX+'/api/rclone/personal',action(r=>api.personalRclone(r.uid)));
  app.post(PREFIX+'/api/rclone/import/preview',action(r=>api.previewRclone(r.uid,r.body)));
  app.post(PREFIX+'/api/rclone/import',action(r=>api.importRclone(r.uid,r.body)));

@@ -10,6 +10,8 @@ import {stageSource,publishRestore,openLocalRepository,openLocalTarget,preflight
 import {ensureSpace} from './backup-space.mjs';
 import {createRcloneConfig,serializeRclone} from './backup-rclone.mjs';
 import {createRcloneSources} from './backup-rclone-sources.mjs';
+import {rcloneTestPath} from './backup-rclone-probe.mjs';
+import {validRemoteName} from './backup-rclone-schema.mjs';
 const within=(root,p)=>{const r=relative(root,p);return r===''||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
 const safeDetails=new Set(['rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention']);
 export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createRcloneConfig({directory:store.stateDir,obscure:value=>engine.obscure(value)}),rcloneSources=createRcloneSources({shares}),fileOps={stageSource,publishRestore,openLocalRepository,openLocalTarget,preflightRestore},operationTimeout=6*60*60*1000,personalImport=true}){
@@ -94,6 +96,16 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
   status:async()=>{await automation.init();await syncRclone();return {...await engine.status(),busy:false,scheduling:automation.status(),capabilities:{personalImport}};},
   targets:async()=>{const remotes=await syncRclone();return (await store.listTargets()).map(t=>t.kind==='rclone'?{...t,credentialConfigured:remotes.remotes.some(r=>r.name===t.remote&&r.ready)}:t);},
   tasks:async()=>{await syncRclone();return (await store.listTasks()).map(t=>({...t,nextRunAt:t.schedule?.enabled?nextOccurrence(t.schedule,Date.now()):null}));},generations:id=>store.generations(id),runs:id=>store.listRuns(id),listShares:uid=>shares.list(uid),
+  testRclone:(_uid,name,body,requestSignal)=>exclusive(async()=>{
+   keys(body,['expectedRevision','path'],'invalid_rclone_config');if(!validRemoteName(name))fail('invalid_rclone_config');const path=rcloneTestPath(body.path);
+   const signal=AbortSignal.any([lifetime.signal,...(requestSignal?[requestSignal]:[])]);checkSignal(signal);
+   const current=await rcloneConfig.read();if(current.revision!==body.expectedRevision)fail('rclone_changed',409);
+   const remote=current.remotes.find(r=>r.name===name);if(!remote)fail('rclone_remote_missing',409);if(!remote.ready)fail('rclone_not_ready',409);
+   try{await engine.testRclone({remote:name,path,rcloneConfigPath:current.configPath,signal});}
+   catch(e){const allowed=new Set(['cli_failed','cli_auth_failed','cli_permission_denied','cli_tls_failed','cli_timeout','rclone_path_missing','rclone_unavailable','storage_unavailable','operation_interrupted']);const code=allowed.has(e.code)?e.code:'cli_failed';fail(code,code==='operation_interrupted'?409:502);}
+   checkSignal(signal);if((await rcloneConfig.read()).revision!==body.expectedRevision)fail('rclone_changed',409);
+   return {state:'readable',remote:name,path,testedAt:new Date().toISOString()};
+  }),
   rcloneRemotes:remoteList,
   personalRclone:uid=>personalImport?rcloneSources.discover(uid):Promise.resolve({sources:[],available:false}),
   previewRclone:(uid,body)=>exclusive(async()=>{keys(body,['config','source'],'invalid_rclone_config');await syncRclone();if(body.source!==undefined){if(body.config!==undefined)fail('invalid_rclone_source');const source=await rcloneSources.prepare(uid,body.source);try{return {...await rcloneConfig.preview(source.config),sourceToken:source.token,sourceLabel:source.label};}catch(e){rcloneSources.forget(source.token);throw e;}}return rcloneConfig.preview(body.config);}),

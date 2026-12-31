@@ -4,7 +4,9 @@ Object.assign(messages,{schedule_changed:'计划已更改，旧排队项已取�
 export const message=code=>messages[code]??'操作未完成，请刷新后重试。';
 export const stateName=state=>({idle:'尚未运行',running:'正在运行',queued:'等待执行',stopping:'正在停止',canceled:'已取消',skipped:'已跳过',succeeded:'成功',failed:'失败',interrupted:'已中断'}[state]??'状态未知');
 let csrf='';
-export async function request(path,{method='GET',body}={}){
- let response,result;try{response=await fetch('./api/'+path,{method,mode:'same-origin',redirect:'error',cache:'no-store',headers:method==='GET'?undefined:{'Content-Type':'application/json','X-DB-CSRF':csrf},body:method==='GET'?undefined:JSON.stringify(body)});result=await response.json();}catch{throw Object.assign(new Error(message('transport_failed')),{code:'transport_failed'});}
+export async function request(path,{method='GET',body,signal}={}){
+ let response,result;try{response=await fetch('./api/'+path,{method,signal,mode:'same-origin',redirect:'error',cache:'no-store',headers:method==='GET'?undefined:{'Content-Type':'application/json','X-DB-CSRF':csrf},body:method==='GET'?undefined:JSON.stringify(body)});result=await response.json();}catch{const code=signal?.aborted?'operation_interrupted':'transport_failed';throw Object.assign(new Error(message(code)),{code});}
  if(!response.ok)throw Object.assign(new Error(message(result.error)),{code:result.error});if(path==='status')csrf=response.headers.get('X-DB-CSRF')??'';return result;
 }
+
+export const rcloneConnectionMessage=code=>({invalid_path:'请输入有效的远端相对路径，留空测试根目录。',rclone_path_missing:'测试路径不存在或不是目录，请检查路径。',cli_failed:'连接测试失败，请检查配置、网络与权限。',cli_auth_failed:'远端认证失败，请检查已保存的凭据。',cli_permission_denied:'没有列举该路径的权限；可填写有权限的具体路径重试。',cli_tls_failed:'TLS 或 SSH 主机身份验证失败，请核对证书或主机密钥。',cli_timeout:'连接测试超时（最多 30 秒），请检查网络或缩小测试目录后重试。',operation_interrupted:'连接测试已取消。',rclone_unavailable:'rclone 程序不可用，无法测试连接。'}[code]??message(code));
