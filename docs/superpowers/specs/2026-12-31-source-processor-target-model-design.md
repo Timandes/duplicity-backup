@@ -4,9 +4,9 @@
 
 ## 目的与已确定的选择
 
-将当前任务的目录来源、Duplicity 处理和备份目标整理为方案 A：Task 绑定 `sources[]`、一个 Processor 和一个 Target，并继续复用当前调度、受理队列、并发、超时、停止、进程监管及运行记录。新增“导出配置”，产物为包含凭据、历史代次、加密口令的独立加密配置包，支持手动下载和定时保存到已有位置；新安装可直接导入配置包。
+将当前任务的目录来源、Duplicity 处理和备份目标整理为方案 A：Task 通过 `ext.sources[]` 绑定有序来源，并引用一个 Processor 和一个 Target，继续复用当前调度、受理队列、并发、超时、停止、进程监管及运行记录。新增“导出配置”，产物为包含凭据、历史代次、加密口令的独立加密配置包，支持手动下载和定时保存到已有位置；新安装可直接导入配置包。
 
-用户已明确：Processor 独立保存并供多个 Task 引用；类型专属字段统一命名为 `ext`；ProcessorChain 的节点与顺序存入 `Processor.ext.nodes[]`，删除先前提出的 ProcessorStep 实体。Source、Target 均保留自己的职责，Processor 不持久引用 Source 或 Target。
+用户已明确：Processor 独立保存并供多个 Task 引用；类型专属字段统一命名为 `ext`；ProcessorChain 的节点与顺序存入 `Processor.ext.nodes[]`，删除先前提出的 ProcessorStep 实体。Task 的有序来源与 mountPath 同样存入 `Task.ext.sources[]`，删除 TaskSource 实体。Source、Target 均保留自己的职责，Processor 不持久引用 Source 或 Target。
 
 本图的“新增”表示新增逻辑实体，不要求每个实体都创建一张数据库表；列出的类型是目标模型，类型列举不等于所有扩展后端均在本次实现。Source/Processor 配置实体化及现有目录任务兼容迁移属于该模型；rclone crypt/chunker 等组合后端的实际支持仍属于后续扩展。
 
@@ -15,6 +15,7 @@
 - 采用 A：Task 保存来源和目标引用，Processor 保存可复用处理配方。同一压缩/加密配方可用于下载和远端文件目标。
 - 未采用 B：Processor 同时保存输入、步骤和目标，Task 只触发整条流程。其完整流程复用成立，但更换输入或目标需要另一份 Processor，而且原子处理器还要与流程节点另作区分。
 - 链节点采用内嵌 `ext.nodes[]`，未采用独立 ProcessorStep。节点没有独立生命周期，数组可原子替换并直接表达顺序；代价是引用、删除依赖、无环和版本冲突由应用层维护。
+- 来源绑定采用内嵌 `Task.ext.sources[]`，未采用独立 TaskSource。绑定只属于单个任务，不需要独立身份；数组位置表示输入顺序，sourceId 和 mountPath 表达引用及产物路径。JSON 内引用的完整性由应用层保证。
 
 ## 完整逻辑 E&R 图
 
@@ -22,8 +23,7 @@
 
 ```mermaid
 erDiagram
-    TASK_EXT ||--|{ TASK_SOURCE_NEW : "sources 有序绑定"
-    SOURCE_NEW ||--o{ TASK_SOURCE_NEW : "被绑定"
+    SOURCE_NEW }|..o{ TASK_EXT : "ext.sources 有序引用"
     PROCESSOR_NEW ||--o{ TASK_EXT : "被任务引用"
     TARGET_EXT ||--o{ TASK_EXT : "被任务引用"
     PROCESSOR_NEW }o..o{ PROCESSOR_NEW : "ext.nodes 有序引用"
@@ -38,12 +38,6 @@ erDiagram
         string type
         int revision
         json ext
-    }
-    TASK_SOURCE_NEW {
-        string taskId FK
-        int position
-        string sourceId FK
-        string mountPath
     }
     PROCESSOR_NEW {
         string id PK
@@ -97,7 +91,7 @@ erDiagram
 
 ProcessorChain 是 `Processor.type = "chain"`，没有单独的链实体或节点实体。处理器自引用实际是一张可复用的有向无环图；每条链的直接子节点按数组顺序串行执行。
 
-TaskSource 是 Task 的值对象/关联，可内嵌存成 `Task.sources[]`，不强制创建关联表。其逻辑唯一键为 `(taskId, position)`；同一 Source 可以多次绑定，必须有明确、不冲突的产物路径。
+Task 的 `ext.sources[]` 内每项是来源绑定值对象，不是独立实体。数组位置是唯一输入顺序，不存 taskId、position 或独立绑定 ID。同一 Source 可以多次绑定，必须有明确、不冲突的产物路径；顺序用于确定性组装和日志，不等于要求所有 Source 串行读取。本图共有 7 个逻辑实体。
 
 RcloneRemote 已存在于应用管理的 `rclone.conf` 中，图示是逻辑配置记录，不是要求新建 Remote 表。`ext` 是应用的规范化视图；由适配器与 rclone 原生配置格式转换。其多层依赖若后续开放，仍归位置适配侧，由 Target 引用最外层 Remote。
 
@@ -174,15 +168,15 @@ type TargetDefinition =
   | Entity<"download", Ext<{ fileName: string }>>
   | Entity<"application-config", Ext<{ mode: "replace"; scheduling: "paused" }>>;
 
-interface TaskSource {
-  readonly taskId: Id;
+// Task.ext 的嵌套值对象，不是实体。
+interface SourceBinding {
   readonly sourceId: Id;
-  readonly position: number;
   readonly mountPath: string;
 }
 
-interface TaskDefinition extends Entity<TaskType, Ext> {
-  readonly sources: readonly TaskSource[];
+type TaskExt = Ext<{ sources: readonly SourceBinding[] }>;
+
+interface TaskDefinition extends Entity<TaskType, TaskExt> {
   readonly processorId: Id;
   readonly targetId: Id;
   readonly schedule: Schedule | null;
@@ -241,9 +235,33 @@ interface RcloneRemote {
 }
 ```
 
-数组顺序是唯一执行顺序，不再保存额外的 position。ext 不是无约束的任意属性袋：按 type 和 schemaVersion 校验结构，拒绝不支持的算法/参数，不根据配置或导入包加载任意代码。通用属性 id/name/type/revision 与类型专属 ext 分开；TaskSource.position 是多个输入的绑定顺序，与链节点排序无关。
+链数组顺序是唯一执行顺序，不再保存额外的 position。ext 不是无约束的任意属性袋：按 type 和 schemaVersion 校验结构，拒绝不支持的算法/参数，不根据配置或导入包加载任意代码。通用属性 id/name/type/revision 与类型专属 ext 分开。`Task.ext.sources[]` 表达输入绑定顺序，`Processor.ext.nodes[]` 表达处理步骤顺序，二者独立。
 
 保存链时校验节点引用存在、nodeId 唯一、无环、输入输出可衔接；删除 Processor 时检查所有 Task 和 chain 引用。上述检查与写入必须协调为一个一致操作，避免 JSON 引用缺少外键造成悬空引用。并发更新继续使用 revision 检查。组合的深度、节点数和资源限制由实施阶段制定。
+
+### Task.ext 来源绑定示例
+
+以下为 Task 的来源与流程引用片段，计划、执行和保留字段省略：
+
+```json
+{
+  "id": "nightly-files",
+  "name": "文件定时备份",
+  "type": "backup",
+  "revision": 1,
+  "processorId": "duplicity-full",
+  "targetId": "s3-repository",
+  "ext": {
+    "schemaVersion": 1,
+    "sources": [
+      { "sourceId": "file-a", "mountPath": "documents/a.pdf" },
+      { "sourceId": "file-b", "mountPath": "settings/b.json" }
+    ]
+  }
+}
+```
+
+保存任务时校验 sources 非空、sourceId 存在、相对路径合法及可判定的路径冲突；目录展开后才能发现的冲突由当次组装继续检查，禁止静默覆盖。删除 Source 前检查所有 Task.ext.sources 引用，不能仅依赖数据库外键。来源绑定变更以 Task.revision 原子更新，按既有内容身份规则影响下一代次；Generation.sourcesSnapshot 保留有序绑定和每个来源的完整定义，而非仅保存 ID。Run 使用受理时冻结的绑定，后续 Task.ext 修改不改变已受理执行。
 
 ## 运行接口的抽象定义
 
@@ -318,7 +336,7 @@ interface TaskRunner {
 
 - Source.validate/read：校验当次访问权限并取得输入。DirectorySource/FileSource 输出带逻辑路径的文件集合；单个上传包可输出 blob。SelfConfigSource 在受控一致性边界内生成完整配置快照，而不是直接复制正在变化的数据库及附属文件；不把 /data 开放为普通来源。
 - Processor.validate/process：校验类型专属定义并执行处理。NOP 原样返回输入；Archive 负责 files/blob 转换；压缩和加密对 blob 执行正向或反向处理；配置校验处理器输出 validated-config。ProcessorChain 顺序传递输出，节点事件带 nodeId；失败后不再启动后续节点。
-- TaskRunner 的输入组装：按 TaskSource.mountPath 把多个来源组合为 files，默认路径冲突失败；一个未装入文件树的 blob 可以原样交给 blob 处理器。多个源不自动获得跨源同一时刻快照一致性。
+- TaskRunner 的输入组装：按 Task.ext.sources 的顺序及各项 mountPath 把多个来源组合为 files，默认路径冲突失败；一个未装入文件树的 blob 可以原样交给 blob 处理器。多个源不自动获得跨源同一时刻快照一致性。
 - DuplicityProcessor.process：产出绑定输入快照和 Duplicity 选项的 repository-plan，配套 DuplicityTarget.write 用一次真实引擎操作执行该计划。处理器本身不持久引用目标；计划不混同于已成功写入的回执，不能被 NOP 或普通 FileTarget 当作可下载文件。能力检查包含语义匹配，不仅比较 DataKind。
 - Target.validate/write：核验写入目的及能力；文件目标发布完整文件；DirectoryTarget 接受 files 并按现有权限/安全规则发布到授权共享内尚不存在的新目录，拒绝覆盖；下载目标发布后端生成的可下载产物而非依赖长 HTTP 连接；配置目标仅接受已验证配置；Duplicity 目标写入仓库。write 返回已确认结果；它不承诺所有存储后端都有可回滚事务，结果不确定必须单独报告。
 - Source/Processor/Target 向 ctx.defer 注册本次资源，TaskRunner 在成功、失败、停止、超时后清理；共享传入句柄由运行上下文管理，链节点不能提前释放后续还需要的输入。DataHandle 指向运行内的流、私有文件树或计划，不进入配置快照，不要求将全部数据读入内存。
