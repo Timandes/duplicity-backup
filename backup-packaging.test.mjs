@@ -7,6 +7,8 @@ test('CI installs hash-locked rclone before every real source integration',async
  assert.ok(install>=0,'locked rclone installer is required');
  for(const command of ['sh scripts/smoke-runtime.sh','node scripts/check-real-engine.mjs','node scripts/check-real-rclone.mjs','node scripts/check-real-directory-browser.mjs'])assert.ok(workflow.indexOf(command)>install,`${command} must use the locked rclone`);
  assert.doesNotMatch(workflow,/apt-get install[^\n]*\brclone\b/);
+ const extracted=workflow.indexOf('tar -xf dist/unpacked/app.tgz'),payload=workflow.indexOf('node scripts/check-payload.mjs dist/payload/server');
+ assert.ok(payload>extracted&&payload<workflow.indexOf('DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker"'),'extracted payload permissions, UI and fixture isolation must be checked before execution');
 });
 test('package has independent identity, one node dependency and nonconflicting CLI link',async()=>{
  const manifest=await fs.readFile('packages/duplicity-backup/manifest','utf8');assert.match(manifest,/^appname=duplicity-backup$/m);assert.match(manifest,/^install_dep_apps=nodejs_v22$/m);assert.doesNotMatch(manifest,/pbs|cn\.timandes\.fnos\.duplicity|rclone/i);

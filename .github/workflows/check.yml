@@ -77,6 +77,7 @@ jobs:
           tar -xf dist/fpk/duplicity-backup.fpk -C dist/unpacked
           mkdir dist/payload
           tar -xf dist/unpacked/app.tgz -C dist/payload
+          node scripts/check-payload.mjs dist/payload/server
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-engine.mjs
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-config.mjs
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-rclone.mjs
