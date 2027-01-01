@@ -63,3 +63,13 @@ test('S3 file-only leaves remain selectable and empty buckets do not require roo
 for(const type of ['sftp','s3','webdav'])test(type+' file paths must not be selectable empty directories',async t=>{
  const f=await executable(t,'const file={Path:"file.txt",Name:"file.txt",IsDir:false};console.log(process.argv.includes("--stat")?JSON.stringify(file):process.argv.includes("--dirs-only")?"[]":JSON.stringify([file]));');await assert.rejects(f.browser.list({remote:'cloud',type,path:'bucket/file.txt',configPath:f.configPath}),{code:'remote_directory_missing'});
 });
+for(const type of ['alias','crypt','union','combine'])test(type+' logical paths preserve wrapper names and require S3 empty-prefix evidence',async t=>{
+ const f=await executable(t,'import fs from "node:fs";const config=process.argv[process.argv.indexOf("--config")+1];fs.appendFileSync(config+".calls",JSON.stringify(process.argv.slice(2))+"\\n");console.log(process.argv.includes("--stat")?JSON.stringify({Path:"empty",Name:"empty",IsDir:true}):"[]");');
+ await assert.rejects(f.browser.list({remote:'wrapper',type,path:'logical/path',configPath:f.configPath,browsePolicy:{requireNonemptyEvidence:true}}),{code:'remote_directory_unverifiable'});
+ const calls=(await fs.readFile(f.configPath+'.calls','utf8')).trim().split('\n').map(JSON.parse);assert.ok(calls.length>=2);assert.ok(calls.every(args=>args[1]==='wrapper:/logical/path'&&!args.includes('--recursive')));
+});
+test('wrapped S3 file-only directories remain usable while non-S3 empty directories use stat',async t=>{
+ const f=await executable(t,'console.log(process.argv.includes("--stat")?JSON.stringify({Path:"data",Name:"data",IsDir:true}):process.argv.includes("--dirs-only")?"[]":JSON.stringify([{Path:"file.txt",Name:"file.txt",IsDir:false}]));');
+ assert.deepEqual(await f.browser.list({remote:'wrapper',type:'crypt',path:'data',configPath:f.configPath,browsePolicy:{requireNonemptyEvidence:true}}),[]);
+ assert.deepEqual(await f.browser.list({remote:'wrapper',type:'alias',path:'data',configPath:f.configPath,browsePolicy:{requireNonemptyEvidence:false}}),[]);
+});

@@ -131,3 +131,8 @@ test('reports indirect target impact and synchronizes transitive changes on star
  await f.flow.init();assert.equal((await f.store.generations(a.id)).length,2);await f.flow.init();assert.equal((await f.store.generations(a.id)).length,2);
  assert.match((await f.store.resolveGeneration(a.id,a.generationId)).target.config,/host = nas/);assert.match((await f.store.resolveTarget(target.id)).config,/host = moved/);assert.ok(second.id);
 });
+test('passes composite browse policy and complete snapshot through the engine boundary',async t=>{
+ const f=await browseFixture(t);await f.flow.importRclone(1000,{config:'[wrapper]\ntype=alias\nremote=cloud:bucket',names:['wrapper'],expectedRevision:f.revision});
+ f.engine.browseRclone=async({remote,path,browsePolicy,configPath})=>{assert.equal(remote,'wrapper');assert.equal(path,'logical');assert.equal(browsePolicy.requireNonemptyEvidence,true);const content=await fs.readFile(configPath,'utf8');assert.match(content,/\[wrapper\]/);assert.match(content,/\[cloud\]/);return [];};
+ await f.flow.browseRclone(1000,'wrapper',{path:'logical',expectedRevision:(await f.flow.rcloneRemotes()).revision});
+});
