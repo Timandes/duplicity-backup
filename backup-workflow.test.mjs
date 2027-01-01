@@ -117,3 +117,17 @@ for(const warning of [false,true])test(`background backup publishes one terminal
  task=await f.flow.saveTaskSettings(1000,task.id,{expectedRevision:task.revision,retention:{mode:'chains',count:2}});const terminal=[],save=f.store.saveRun;f.store.saveRun=async r=>{if(!['queued','running','stopping'].includes(r.state))terminal.push(structuredClone(r));return save(r);};
  await f.flow.submit(1000,task.id,{expectedRevision:task.revision});for(let i=0;i<300&&!terminal.length;i++)await new Promise(r=>setTimeout(r,10));await f.flow.close();assert.equal(terminal.length,1,'only automation may publish a terminal state');assert.equal(terminal[0].state,'succeeded');assert.ok(terminal[0].backupSucceededAt);assert.equal(terminal[0].retention.state,warning?'warning':'succeeded');
 });
+
+test('reports indirect target impact and synchronizes transitive changes on startup exactly once',async t=>{
+ const f=await fixture(t);const config='[leaf]\ntype=smb\nhost=nas\npass=PRIVATE\n[vault]\ntype=crypt\nremote=leaf:data\npassword=CRYPT-PRIVATE\n[entry]\ntype=alias\nremote=vault:\n[other]\ntype=alias\nremote=leaf:other';
+ let list=await f.flow.rcloneRemotes();await f.flow.importRclone(1000,{config,names:['leaf','vault','entry','other'],expectedRevision:list.revision});
+ const target=await f.flow.createTarget(1000,{kind:'rclone',remote:'entry',path:'backup'}),second=await f.flow.createTarget(1000,{kind:'rclone',remote:'other',path:'backup'});
+ const a=await f.flow.createTask(1000,{shareId:'share-a',source:'source',targetId:target.id});
+ list=await f.flow.rcloneRemotes();const leaf=list.remotes.find(r=>r.name==='leaf');assert.deepEqual(leaf.targets.map(t=>[t.via,t.direct,t.taskCount]),[['entry',false,1],['other',false,0]]);
+ assert.equal(list.remotes.find(r=>r.name==='entry').targets[0].direct,true);assert.equal(JSON.stringify(list).includes('PRIVATE'),false);
+ await assert.rejects(f.flow.deleteRclone(1000,'leaf',{expectedRevision:list.revision}),{code:'rclone_in_use'});await assert.rejects(f.flow.deleteRclone(1000,'entry',{expectedRevision:list.revision}),{code:'rclone_in_use'});
+ // Simulate a crash after config atomic write but before workflow/store sync.
+ const file=join(f.root,'state','rclone.conf');await fs.writeFile(file,(await fs.readFile(file,'utf8')).replace('host = nas','host = moved'),{mode:0o600});
+ await f.flow.init();assert.equal((await f.store.generations(a.id)).length,2);await f.flow.init();assert.equal((await f.store.generations(a.id)).length,2);
+ assert.match((await f.store.resolveGeneration(a.id,a.generationId)).target.config,/host = nas/);assert.match((await f.store.resolveTarget(target.id)).config,/host = moved/);assert.ok(second.id);
+});

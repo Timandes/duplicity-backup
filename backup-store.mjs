@@ -4,7 +4,9 @@ import {join,isAbsolute,normalize} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {parseSchedule} from './backup-schedule.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {fail,parseTarget,parseTask,publicTarget,publicOptions,targetIdentity,sameRcloneConnection,renameRcloneRemote,rotateRcloneSecrets,parseRetention,parseExecution} from './backup-model.mjs';
+import {fail,parseTarget,parseTask,publicTarget,publicOptions,targetIdentity,renameRcloneRemote,rotateRcloneSecrets,parseRetention,parseExecution} from './backup-model.mjs';
+
+import {parseRcloneFile} from './backup-rclone-format.mjs';
 
 export function createStore({stateDir,clock=Date.now}){
  let db,opening,handle,identity,fileIdentity,closed=false;
@@ -63,7 +65,7 @@ export function createStore({stateDir,clock=Date.now}){
   if(targetIdentity(old)!==targetIdentity(next)){
    for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore')){const g=generation(t,next);put('tasks',{...t,generationId:g.id,revision:t.revision+1,executionRevision:(t.executionRevision??1)+1});}
   }else for(const g of rows('generations').filter(g=>g.targetId===old.id&&targetIdentity(g.target)===targetIdentity(old)))saveGeneration({...g,target:next});
-  if(next.kind==='rclone')for(const g of rows('generations').filter(g=>g.targetId===old.id&&sameRcloneConnection(g.target,next)))saveGeneration({...g,target:rotateRcloneSecrets(g.target,next)});
+  if(next.kind==='rclone')for(const g of rows('generations').filter(g=>g.targetId===old.id&&g.target.kind==='rclone'))saveGeneration({...g,target:rotateRcloneSecrets(g.target,next)});
   return targetPublic(next);
  }
  return {
@@ -82,14 +84,14 @@ export function createStore({stateDir,clock=Date.now}){
     for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore'))put('tasks',{...t,revision:t.revision+1});
    }
   })),
-  syncRcloneTargets:configs=>access(()=>tx(()=>{
+  syncRcloneTargets:(configs,{sections}={})=>access(()=>tx(()=>{
+   const registry=sections??new Map([...configs.values()].flatMap(config=>[...parseRcloneFile(config)]));
    for(const old of rows('targets').filter(t=>t.kind==='rclone'&&t.rcloneManaged)){
     const config=configs.get(old.remote);if(!config||old.config===config)continue;
     const parsed=parseTarget({name:old.name,kind:'rclone',remote:old.remote,path:old.path,config});updateTargetData(old,{...old,...parsed,revision:old.revision+1});
    }
    for(const g of rows('generations').filter(g=>g.target.kind==='rclone'&&g.target.rcloneManaged)){
-    const config=configs.get(g.target.remote);if(!config)continue;const current={...g.target,config};
-    if(sameRcloneConnection(g.target,current)){const updated=rotateRcloneSecrets(g.target,current);if(updated.config!==g.target.config)saveGeneration({...g,target:updated});}
+    const updated=rotateRcloneSecrets(g.target,undefined,{sections:registry});if(updated.config!==g.target.config)saveGeneration({...g,target:updated});
    }
   })),
   deleteTarget:(id,expected)=>access(()=>tx(()=>{version(get('targets',id),expected,'target_changed');if(rows('generations').some(g=>g.targetId===id)||rows('tasks').some(t=>t.targetId===id))fail('target_in_use',409);db.prepare('DELETE FROM targets WHERE id=?').run(id);return {deleted:true};})),

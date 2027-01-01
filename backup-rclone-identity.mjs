@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {parseRcloneFile} from './backup-rclone-format.mjs';
 import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
-import {manualRemoteTypes,rcloneSftpFixed,rcloneCryptFixed} from './backup-rclone-schema.mjs';
+import {manualRemoteTypes,rcloneSftpFixed,rcloneCryptFixed,inspectRcloneSection} from './backup-rclone-schema.mjs';
 const credentials=['access_key_id','secret_access_key','session_token','pass','bearer_token','known_hosts'];
 const runtime=['env_auth',...Object.keys(rcloneSftpFixed)];
 const ordered=fields=>Object.fromEntries(Object.entries(fields).sort(([a],[b])=>a.localeCompare(b)));
@@ -22,7 +22,7 @@ export function refreshRcloneCredentials(historicalSections,currentSections){
  const result=new Map();
  for(const [name,original] of historicalSections){
   const fields={...original},fresh=currentSections.get(name);
-  if(manualRemoteTypes.includes(fields.type)&&fresh?.type===fields.type&&JSON.stringify(location(fields))===JSON.stringify(location(fresh))){
+  if(manualRemoteTypes.includes(fields.type)&&fresh?.type===fields.type&&inspectRcloneSection(name,fresh).ready&&JSON.stringify(location(fields))===JSON.stringify(location(fresh))){
    for(const key of credentials){if(Object.hasOwn(fresh,key))fields[key]=fresh[key];else delete fields[key];}
   }
   result.set(name,fields);

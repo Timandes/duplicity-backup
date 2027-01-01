@@ -64,3 +64,9 @@ test('refreshes historical leaves from the full registry without replacing crypt
  sections.delete('leaf');assert.match(rotateRcloneSecrets(historical,undefined,{sections}).config,/OLD-LOGIN/);
  const renamed=renameRcloneRemote(historical,'renamed');assert.equal(renamed.remote,'renamed');assert.equal(parseRcloneFile(renamed.config).size,3);assert.match(renamed.config,/\[renamed\]/);assert.match(renamed.config,/OLD-CRYPT/);
 });
+test('incomplete current SFTP configuration cannot erase historical host verification',async()=>{
+ const {rotateRcloneSecrets}=await import('./backup-model.mjs');const {parseRcloneFile}=await import('./backup-rclone-format.mjs');
+ const historical={kind:'rclone',remote:'s',config:'[s]\ntype=sftp\nhost=nas\nknown_hosts=TRUSTED\npass=SAVED'};
+ const updated=rotateRcloneSecrets(historical,undefined,{sections:parseRcloneFile('[s]\ntype=sftp\nhost=nas')});
+ assert.match(updated.config,/TRUSTED/);assert.match(updated.config,/SAVED/);
+});

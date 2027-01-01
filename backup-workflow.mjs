@@ -14,6 +14,8 @@ import {createRcloneSources} from './backup-rclone-sources.mjs';
 import {createLanDiscovery} from './backup-lan-discovery.mjs';
 const within=(root,p)=>{const r=relative(root,p);return r===''||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
 const safeDetails=new Set(['rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention']);
+import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
+
 export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createRcloneConfig({directory:store.stateDir,obscure:value=>engine.obscure(value)}),rcloneSources=createRcloneSources({shares}),fileOps={stageSource,publishRestore,openLocalRepository,openLocalTarget,preflightRestore},operationTimeout=6*60*60*1000,personalImport=true,lanDiscovery,lanNetwork}){
  let discovery=lanDiscovery;const discoveryService=()=>{if(closed)fail('operation_interrupted',409);return discovery??=createLanDiscovery(lanNetwork);};
  const deadlines=new WeakMap(),previews=new Map();const leases=new Set(),operations=new Set(),browses=new Set();let busy=false,closed=false;const lifetime=new AbortController();let active;
@@ -28,15 +30,23 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
  function syncRclone(){if(syncing)return syncing;syncing=(async()=>{
   const legacy=await store.legacyRcloneTargets();if(legacy.length)await store.migrateRcloneTargets(await rcloneConfig.migrate(legacy));
   const current=await rcloneConfig.read(),configs=new Map();
-  const ready={revision:current.revision,configPath:current.configPath,remotes:current.remotes};for(const remote of ready.remotes.filter(r=>r.ready))configs.set(remote.name,serializeRclone(new Map([[remote.name,current.sections.get(remote.name)]])));
-  await store.syncRcloneTargets(configs);return ready;
+  const ready={revision:current.revision,configPath:current.configPath,remotes:current.remotes};for(const remote of ready.remotes.filter(r=>r.ready))configs.set(remote.name,serializeRclone(selectRcloneClosure(current.sections,remote.name)));
+  await store.syncRcloneTargets(configs,{sections:current.sections});return ready;
  })().finally(()=>{syncing=null;});return syncing;}
  async function namedTarget(uid,body,old){
   if(body.kind==='rclone'){if(body.config!==undefined)fail('invalid_target');body={...body,config:(await rcloneConfig.selected(body.remote)).config};}
   const parsed=parseTarget(body,old),grant=await checkTarget(uid,parsed);return {...body,name:optionalName(body.name)||defaultTargetName(parsed,grant?.label)};
  }
  async function namedTask(uid,body){if(body.type==='restore'){await shares.resolve(uid,body.config?.shareId,'write');return {...body,name:optionalName(body.name)||'恢复到'+body.config.destination};}const grant=await shares.resolve(uid,body.shareId,'read');return {...body,name:optionalName(body.name,{code:'invalid_task'})||('备份'+grant.label).slice(0,260)};}
- async function remoteList(){const current=await syncRclone(),targets=await store.listTargets();return {...current,remotes:current.remotes.map(r=>({...r,targets:targets.filter(t=>t.kind==='rclone'&&t.remote===r.name).map(t=>({id:t.id,name:t.name,taskCount:t.taskCount}))}))};}
+ async function remoteList(){
+  const current=await syncRclone(),targets=await store.listTargets(),nodes=new Map(current.remotes.map(remote=>[remote.name,remote])),reachable=new Map();
+  for(const t of targets.filter(t=>t.kind==='rclone')){
+   const visited=new Set(),todo=[t.remote];while(todo.length){const name=todo.pop();if(visited.has(name))continue;visited.add(name);for(const ref of nodes.get(name)?.dependencies??[])todo.push(ref.name);}
+   reachable.set(t.id,visited);
+  }
+  return {...current,remotes:current.remotes.map(r=>({...r,targets:targets.filter(t=>reachable.get(t.id)?.has(r.name)).map(t=>({id:t.id,name:t.name,taskCount:t.taskCount,via:t.remote,direct:t.remote===r.name}))}))};
+ }
+
  async function run(g,args){return engine.run({...args,deadlineAt:deadlines.get(args.signal),generation:g,...(g.target.kind==='rclone'?{rcloneConfigPath:await rcloneConfig.runtimePath(g.target)}:{})});}
  async function privateTemp(){const made=await fs.mkdir(tempDir,{recursive:true,mode:0o700});if(made)await fs.chmod(tempDir,0o700);const st=await fs.lstat(tempDir);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);const p=await fs.mkdtemp(join(tempDir,'operation-'));await fs.chmod(p,0o700);return p;}
  function remoteRepository(g){

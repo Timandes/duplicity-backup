@@ -51,3 +51,20 @@ test('new private directories remain usable under the gateway 0177 creation mask
  const result=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);
 });
 test('query history does not hide the last backup cleanup warning',async t=>{const {store}=await fixture(t);const a=await store.createTarget(target),b=await store.createTask(task(a));await store.saveRun({id:'backup-warning',taskId:b.id,generationId:b.generationId,kind:'backup',state:'succeeded',retention:{state:'warning',detail:'retention_uncertain'}});await store.saveRun({id:'query',taskId:b.id,generationId:b.generationId,kind:'points',state:'succeeded'});assert.equal((await store.listTasks())[0].lastRun.id,'backup-warning');});
+
+test('syncs transitive changes without duplicate generations and refreshes retired root leaves',async t=>{
+ const {store,root}=await fixture(t);const {parseRcloneFile}=await import('./backup-rclone-format.mjs');
+ const config='[entry]\ntype=alias\nremote=vault:old\n[vault]\ntype=crypt\nremote=leaf:data\npassword=OLD-CRYPT\npassword2=OLD-SALT\n[leaf]\ntype=smb\nhost=nas\npass=OLD-LOGIN';
+ const a=await store.createTarget({kind:'rclone',remote:'entry',path:'backup',config},{rcloneManaged:true}),b=await store.createTask(task(a));
+ const changed=config.replace('host=nas','host=other');
+ await store.syncRcloneTargets(new Map([['entry',changed]]),{sections:parseRcloneFile(changed)});
+ assert.equal((await store.generations(b.id)).length,2);assert.match((await store.resolveGeneration(b.id,b.generationId)).target.config,/host\s*=\s*nas/);
+ await store.syncRcloneTargets(new Map([['entry',changed]]),{sections:parseRcloneFile(changed)});assert.equal((await store.generations(b.id)).length,2);
+ // The current root no longer references the historical same-named leaf.
+ const remapped='[entry]\ntype=alias\nremote=second:\n[second]\ntype=s3';
+ const registry=parseRcloneFile(remapped+'\n[leaf]\ntype=smb\nhost=nas\npass=NEW-LOGIN');
+ await store.syncRcloneTargets(new Map([['entry',remapped]]),{sections:registry});
+ let old=(await store.resolveGeneration(b.id,b.generationId)).target.config;assert.match(old,/pass = NEW-LOGIN/);assert.match(old,/password = OLD-CRYPT/);assert.match(old,/password2 = OLD-SALT/);assert.match(old,/vault:old/);
+ registry.get('leaf').pass='AFTER-ROOT-REMOVAL';registry.delete('entry');await store.syncRcloneTargets(new Map(),{sections:registry});assert.match((await store.resolveGeneration(b.id,b.generationId)).target.config,/AFTER-ROOT-REMOVAL/);
+ const count=(await store.generations(b.id)).length;await store.close();const reopened=createStore({stateDir:join(root,'state')});t.after(()=>reopened.close());await reopened.init();await reopened.syncRcloneTargets(new Map([['entry',remapped]]),{sections:registry});assert.equal((await reopened.generations(b.id)).length,count);
+});
