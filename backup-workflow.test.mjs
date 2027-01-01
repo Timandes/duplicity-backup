@@ -289,3 +289,30 @@ test('a remapped directory grant after the last preflight cannot redirect public
  assert.equal(done.detail,'authorization_required');
  assert.deepEqual(await fs.readdir(replacement),[]);
 });
+
+for(const scenario of ['no points','unchanged point IDs','post-write query failure'])test('retained backup cannot checkpoint before confirmation: '+scenario,async t=>{
+ const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});
+ const original=await useRemote(f);
+ const task=await f.flow.saveTaskSettings(1000,original.id,{expectedRevision:original.revision,retention:{mode:'chains',count:1}});
+ const operations=[],checkpoints=[];
+ const points=scenario==='unchanged point IDs'?[{id:'20261212T010000Z',type:'full',time:'2026-12-12T01:00:00.000Z'}]:[];
+ f.engine.run=async({operation})=>{
+  operations.push(operation);
+  if(operation==='backup')return {completed:true};
+  if(operation==='points'){
+   if(operations.includes('backup')){
+    checkpoints.push((await f.store.listRuns(task.id))[0].backupSucceededAt);
+    if(scenario==='post-write query failure')throw Object.assign(Error(),{code:'cli_auth_failed'});
+   }
+   return points;
+  }
+  if(operation==='retention-preview')return {version:1,points:points.map(p=>p.id),chains:[]};
+  throw Error('unexpected operation');
+ };
+ const result=await execute(f.flow,task);
+ assert.equal(result.state,'failed');
+ assert.equal(result.detail,scenario==='post-write query failure'?'cli_auth_failed':'invalid_collections');
+ assert.equal(result.backupSucceededAt,undefined);assert.equal(result.result,undefined);assert.equal(result.retention,undefined);
+ assert.deepEqual(checkpoints,[undefined]);
+ assert.deepEqual(operations,['points','backup','points']);
+});
