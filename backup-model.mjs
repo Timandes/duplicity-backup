@@ -51,8 +51,13 @@ export function renameRcloneRemote(target,remote){
  return {...target,remote,config:serializeRclone(renamed),remotes:[...renamed.keys()].sort(),rcloneManaged:true};
 }
 export function rotateRcloneSecrets(historical,current,{sections}={}){
- const saved=parseRclone(historical.config,historical.remote).sections,fresh=sections??parseRclone(current.config,current.remote).sections;
- return {...historical,config:serializeRclone(refreshRcloneCredentials(saved,fresh))};
+ // Private persisted snapshots may come from an older oversized rotation. Parse
+ // those for repair, but never return or persist an oversized replacement.
+ const saved=parseRcloneFile(historical.config,{maxBytes:Infinity}),fresh=sections??parseRclone(current.config,current.remote).sections;
+ selectRcloneClosure(saved,historical.remote,{maxBytes:Infinity});
+ const config=serializeRclone(refreshRcloneCredentials(saved,fresh));
+ if(Buffer.byteLength(config)>65536)fail('rclone_snapshot_too_large');
+ parseRclone(config,historical.remote);return {...historical,config};
 }
 export function targetIdentity(target){
  if(target.kind==='local')return JSON.stringify([target.kind,target.shareId,target.path]);

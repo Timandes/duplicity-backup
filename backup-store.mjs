@@ -60,12 +60,16 @@ export function createStore({stateDir,clock=Date.now}){
  function saveGeneration(g){db.prepare('UPDATE generations SET body=? WHERE id=?').run(JSON.stringify(g),g.id);}
  function taskPublic(t){const g=get('generations',t.generationId??t.config?.generationId),last=rows('runs').filter(r=>r.taskId===t.id&&r.generationId===g.id&&r.kind===(t.type??'backup')).at(-1);return {...t,...(t.type==='restore'?{}:{options:publicOptions(t.options)}),state:last?.state??'idle',lastRun:last,activeRuns:rows('runs').filter(r=>r.taskId===t.id&&['queued','running','stopping'].includes(r.state))};}
  const targetPublic=t=>({...publicTarget(t),taskCount:rows('tasks').filter(a=>a.targetId===t.id).length});
+ function refreshHistorical(target,current,sections){
+  try{return rotateRcloneSecrets(target,current,sections?{sections}:undefined);}
+  catch(error){if(error.code==='rclone_snapshot_too_large')return target;throw error;}
+ }
  function updateTargetData(old,next){
   put('targets',next);
   if(targetIdentity(old)!==targetIdentity(next)){
    for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore')){const g=generation(t,next);put('tasks',{...t,generationId:g.id,revision:t.revision+1,executionRevision:(t.executionRevision??1)+1});}
   }else for(const g of rows('generations').filter(g=>g.targetId===old.id&&targetIdentity(g.target)===targetIdentity(old)))saveGeneration({...g,target:next});
-  if(next.kind==='rclone')for(const g of rows('generations').filter(g=>g.targetId===old.id&&g.target.kind==='rclone'))saveGeneration({...g,target:rotateRcloneSecrets(g.target,next)});
+  if(next.kind==='rclone')for(const g of rows('generations').filter(g=>g.targetId===old.id&&g.target.kind==='rclone'))saveGeneration({...g,target:refreshHistorical(g.target,next)});
   return targetPublic(next);
  }
  return {
@@ -84,6 +88,7 @@ export function createStore({stateDir,clock=Date.now}){
     for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore'))put('tasks',{...t,revision:t.revision+1});
    }
   })),
+  validateRcloneSnapshots:sections=>access(()=>{for(const g of rows('generations').filter(g=>g.target.kind==='rclone'&&g.target.rcloneManaged))rotateRcloneSecrets(g.target,undefined,{sections});}),
   syncRcloneTargets:(configs,{sections}={})=>access(()=>tx(()=>{
    const registry=sections??new Map([...configs.values()].flatMap(config=>[...parseRcloneFile(config)]));
    for(const old of rows('targets').filter(t=>t.kind==='rclone'&&t.rcloneManaged)){
@@ -91,7 +96,7 @@ export function createStore({stateDir,clock=Date.now}){
     const parsed=parseTarget({name:old.name,kind:'rclone',remote:old.remote,path:old.path,config});updateTargetData(old,{...old,...parsed,revision:old.revision+1});
    }
    for(const g of rows('generations').filter(g=>g.target.kind==='rclone'&&g.target.rcloneManaged)){
-    const updated=rotateRcloneSecrets(g.target,undefined,{sections:registry});if(updated.config!==g.target.config)saveGeneration({...g,target:updated});
+    const updated=refreshHistorical(g.target,undefined,registry);if(updated.config!==g.target.config)saveGeneration({...g,target:updated});
    }
   })),
   deleteTarget:(id,expected)=>access(()=>tx(()=>{version(get('targets',id),expected,'target_changed');if(rows('generations').some(g=>g.targetId===id)||rows('tasks').some(t=>t.targetId===id))fail('target_in_use',409);db.prepare('DELETE FROM targets WHERE id=?').run(id);return {deleted:true};})),

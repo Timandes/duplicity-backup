@@ -12,7 +12,7 @@ import {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
 export {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
 const inspect=inspectRcloneSection;
 
-export function createRcloneConfig({directory,obscure}={}){
+export function createRcloneConfig({directory,obscure,beforeWrite}={}){
  const file=join(directory,'rclone.conf'),key=randomBytes(32);let opening,handle,pinned,closed=false;
  const good=(s,dir)=>s.uid===process.getuid()&&(s.mode&0o7777)===(dir?0o700:0o600)&&(dir?s.isDirectory():s.isFile()&&s.nlink===1);
  const root=()=>process.platform==='linux'?'/proc/self/fd/'+handle.fd:directory;
@@ -56,11 +56,11 @@ export function createRcloneConfig({directory,obscure}={}){
    await checkRoot();return {sections,revision:createHmac('sha256',key).update(raw).digest('hex'),configPath:file,remotes:publicRemotes(sections)};
   }catch(e){if(['invalid_rclone_config','storage_unavailable','rclone_encrypted_config'].includes(e.code))throw e;storage();}
  }
- async function write(sections){try{await checkRoot();const content=await materialize(sections);if(Buffer.byteLength(content)>65536)fail('invalid_rclone_config');await atomic(join(root(),'rclone.conf'),content);await checkRoot();}catch(e){if(e.code==='invalid_rclone_config'||e.code==='storage_unavailable')throw e;storage();}}
+ async function write(sections){try{await checkRoot();const graph=analyzeRcloneDependencies(sections);for(const name of sections.keys())selectRcloneClosure(sections,name,{requireReady:false,graph});await beforeWrite?.(sections);const content=await materialize(sections);if(Buffer.byteLength(content)>65536)fail('invalid_rclone_config');await atomic(join(root(),'rclone.conf'),content);await checkRoot();}catch(e){if(['invalid_rclone_config','storage_unavailable','rclone_snapshot_too_large','invalid_rclone_reference','rclone_dependency_missing','rclone_dependency_cycle'].includes(e.code))throw e;storage();}}
  function publicRemote(name,fields,metadata=inspect(name,fields)){const schema=rcloneFields[fields.type]??{};
   return {name,type:fields.type??'',...metadata,fields:Object.fromEntries(Object.entries(fields).filter(([k])=>schema[k]&&!schema[k].secret)),secretFields:Object.keys(fields).filter(k=>schema[k]?.secret&&!!fields[k])};
  }
- const publicRemotes=sections=>{const graph=analyzeRcloneDependencies(sections);return [...sections].map(([name,fields])=>publicRemote(name,fields,graph.get(name)));};
+ const publicRemotes=sections=>{const graph=analyzeRcloneDependencies(sections);return [...sections].map(([name,fields])=>{let metadata=graph.get(name);if(metadata.ready)try{selectRcloneClosure(sections,name,{graph});}catch(error){metadata={...metadata,ready:false,reason:error.code};}return publicRemote(name,fields,metadata);});};
  const validate=(sections,names)=>{for(const name of names)selectRcloneClosure(sections,name,{requireReady:false});};
  const publicList=current=>({revision:current.revision,configPath:file,remotes:publicRemotes(current.sections)});
  function importedSections(config){const sections=parseRcloneFile(config);if(!sections.size)fail('invalid_rclone_config');for(const [name,fields] of sections){if(fields.type==='sftp')delete fields.known_hosts_file;sections.set(name,normalizeFields(fields,true));}return sections;}

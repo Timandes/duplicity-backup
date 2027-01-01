@@ -1,9 +1,9 @@
 // Pure rclone INI format; shared by validation and UI helpers.
 const fail=code=>{throw Object.assign(new Error(code),{code,status:400});};
 export const serializeRclone=sections=>[...sections].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([name,fields])=>'['+name+']\n'+Object.entries(fields).sort(([a],[b])=>a==='type'?-1:b==='type'?1:a<b?-1:a>b?1:0).map(([key,value])=>key+' = '+value+'\n').join('')).join('\n');
-export function parseRcloneFile(input){
+export function parseRcloneFile(input,{maxBytes=65536}={}){
  if(typeof input==='string'&&input.replace(/^\ufeff/,'').startsWith('RCLONE_ENCRYPT_V'))fail('rclone_encrypted_config');
- if(typeof input!=='string'||new TextEncoder().encode(input).length>65536||/[\x00]/.test(input))fail('invalid_rclone_config');
+ if(typeof input!=='string'||new TextEncoder().encode(input).length>maxBytes||/[\x00]/.test(input))fail('invalid_rclone_config');
  const sections=new Map();let fields;
  for(const raw of input.replace(/^\ufeff/,'').replace(/\r\n/g,'\n').split('\n')){
   const line=raw.trim();if(!line||line.startsWith('#')||line.startsWith(';'))continue;

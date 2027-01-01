@@ -70,3 +70,17 @@ test('incomplete current SFTP configuration cannot erase historical host verific
  const updated=rotateRcloneSecrets(historical,undefined,{sections:parseRcloneFile('[s]\ntype=sftp\nhost=nas')});
  assert.match(updated.config,/TRUSTED/);assert.match(updated.config,/SAVED/);
 });
+test('legacy primitive reads preserve empty env_auth and long credentials within config limit',async()=>{
+ const {parseRclone,rotateRcloneSecrets}=await import('./backup-model.mjs');
+ for(const fields of ['env_auth=','session_token='+ 'x'.repeat(4097)]){
+  const config='[a]\ntype=s3\n'+fields,target={kind:'rclone',remote:'a',config};
+  assert.equal(parseRclone(config,'a').sections.get('a').type,'s3');assert.match(rotateRcloneSecrets(target,target).config,/\[a\]/);
+ }
+});
+test('union cache timing and equivalent reference quoting do not change data identity',async()=>{
+ const {targetIdentity}=await import('./backup-model.mjs');
+ const config='[a]\ntype=s3\n[b]\ntype=s3\n[root]\ntype=union\nupstreams=a:foo b:\ncache_time=60',target={kind:'rclone',remote:'root',path:'data',config};
+ assert.equal(targetIdentity({...target,config:config.replace('cache_time=60','cache_time=120')}),targetIdentity(target));
+ assert.equal(targetIdentity({...target,config:config.replace('a:foo b:','"a:foo"   "b:"')}),targetIdentity(target));
+ assert.notEqual(targetIdentity({...target,config:config.replace('a:foo b:','b: a:foo')}),targetIdentity(target));
+});

@@ -25,16 +25,7 @@ jobs:
         run: |
           python3 -m scripts.build_runtime fetch --inputs inputs
           python3 -m scripts.build_runtime stage --inputs inputs --destination dist/runtime-stage
-      - name: Optional external rclone CLI integration (test infrastructure only)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends rclone
-          sh scripts/smoke-runtime.sh "$PWD/dist/runtime-stage/app/bin/duplicity"
-      - name: Real application backup and restore (non-root)
-        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-engine.mjs
-      - name: Real managed rclone configuration and historical restore
-        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-rclone.mjs
-      - name: Real remote directory browsing
+      - name: Install hash-locked rclone for all source and FPK checks
         run: |
           python3 - <<'PY'
           import hashlib,json,pathlib,urllib.request
@@ -44,7 +35,16 @@ jobs:
           (pathlib.Path('inputs')/lock['filename']).write_bytes(data)
           PY
           sudo python3 docker/install-rclone.py
-          node scripts/check-real-directory-browser.mjs
+          /usr/bin/rclone version
+      - name: Optional external rclone CLI integration (test infrastructure only)
+        run: |
+          sh scripts/smoke-runtime.sh "$PWD/dist/runtime-stage/app/bin/duplicity"
+      - name: Real application backup and restore (non-root)
+        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-engine.mjs
+      - name: Real managed rclone configuration and historical restore
+        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-rclone.mjs
+      - name: Real remote directory browsing
+        run: node scripts/check-real-directory-browser.mjs
       - name: Browser configuration and HTTP integration
         run: |
           npm ci --prefix scripts/browser-tools

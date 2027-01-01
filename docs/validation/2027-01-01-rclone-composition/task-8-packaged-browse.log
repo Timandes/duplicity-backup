@@ -1,4 +1,4 @@
-(node:7917) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(node:14855) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
 PASS real SFTP root/known subpath/empty/missing checks
 PASS real S3 bucket/prefix/file-only leaf/missing prefix with verified TLS

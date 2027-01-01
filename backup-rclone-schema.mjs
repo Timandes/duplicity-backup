@@ -22,8 +22,8 @@ export function inspectRcloneSection(name,fields){
  const schema=Object.hasOwn(rcloneFields,fields?.type)?rcloneFields[fields.type]:null;
  if(!validRemoteName(name)||!schema||Object.keys(fields).some(k=>k!=='type'&&!Object.hasOwn(schema,k)))return invalid;
  for(const [key,value] of Object.entries(fields)){
-  if(typeof value!=='string'||/[\x00-\x1f\x7f]/.test(value)||value.length>(schema[key]?.max??4096))return invalid;
-  if(schema[key]?.fixed&&value!==schema[key].fixed)return invalid;
+  if(typeof value!=='string'||/[\x00-\x1f\x7f]/.test(value)||!manualRemoteTypes.includes(fields.type)&&value.length>(schema[key]?.max??4096))return invalid;
+  if(schema[key]?.fixed&&value!==schema[key].fixed&&!(fields.type==='s3'&&key==='env_auth'&&value===''))return invalid;
  }
  for(const key of ['url','endpoint'])if(fields[key]){
   try{const u=new URL(fields[key]);if(u.protocol!=='https:'||u.username||u.password)return invalid;}catch{return invalid;}

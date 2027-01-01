@@ -148,3 +148,30 @@ test('incomplete current dependencies block new backups while historical restore
  await assert.rejects(f.flow.backup(1000,task.id,{expectedRevision:task.revision}),{code:'rclone_not_ready'});assert.equal(f.calls.length,0);
  assert.equal((await f.flow.points(1000,task.id,{expectedRevision:task.revision,generationId:task.generationId})).points.length,1);
 });
+test('retired historical closure is size-preflighted before leaf credentials are saved',async t=>{
+ const f=await fixture(t);const names=['s0','s1','s2','s3','root'],input=names.slice(0,4).map(name=>'['+name+']\ntype=sftp\nhost='+name+'\nknown_hosts=TRUSTED\n').join('')+'[root]\ntype=union\nupstreams=s0: s1: s2: s3:\n';
+ await f.flow.importRclone(1000,{config:input,names,expectedRevision:(await f.flow.rcloneRemotes()).revision});const target=await f.flow.createTarget(1000,{kind:'rclone',remote:'root',path:'data'}),task=await f.flow.createTask(1000,{shareId:'share-a',source:'source',targetId:target.id});
+ await f.flow.importRclone(1000,{config:'[root]\ntype=alias\nremote=s0:data',names:['root'],replace:true,expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ for(let i=0;i<3;i++)await f.flow.saveRclone(1000,'s'+i,{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ const file=join(f.root,'state','rclone.conf'),before=await fs.readFile(file,'utf8');
+ await assert.rejects(f.flow.saveRclone(1000,'s3',{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:(await f.flow.rcloneRemotes()).revision}),{code:'rclone_snapshot_too_large'});
+ assert.equal(await fs.readFile(file,'utf8'),before);await f.flow.init();assert.ok(Buffer.byteLength((await f.store.resolveGeneration(task.id,task.generationId)).target.config)<=65536);
+});
+test('preexisting oversized private snapshots remain repairable through normal Remote edits',async t=>{
+ const f=await fixture(t),{DatabaseSync}=await import('node:sqlite'),{createHash}=await import('node:crypto'),{parseRcloneFile,serializeRclone}=await import('./backup-rclone-format.mjs');
+ const names=['s0','s1','s2','s3','root'],input=names.slice(0,4).map(name=>'['+name+']\ntype=sftp\nhost='+name+'\nknown_hosts=TRUSTED\n').join('')+'[root]\ntype=union\nupstreams=s0: s1: s2: s3:\n';
+ await f.flow.importRclone(1000,{config:input,names,expectedRevision:(await f.flow.rcloneRemotes()).revision});const target=await f.flow.createTarget(1000,{kind:'rclone',remote:'root',path:'data'}),task=await f.flow.createTask(1000,{shareId:'share-a',source:'source',targetId:target.id});
+ const historical=await f.store.resolveGeneration(task.id,task.generationId);await f.flow.close();
+ const text='K'.repeat(16384),state=join(f.root,'state'),hostFile=join(state,'rclone-hosts',createHash('sha256').update(text).digest('hex')+'.known_hosts');await fs.writeFile(hostFile,text+'\n',{mode:0o600});
+ const physical=parseRcloneFile(await fs.readFile(join(state,'rclone.conf'),'utf8')),logical=parseRcloneFile(historical.target.config);for(const name of names.slice(0,4)){physical.get(name).known_hosts_file=hostFile;logical.get(name).known_hosts=text;}
+ await fs.writeFile(join(state,'rclone.conf'),serializeRclone(physical),{mode:0o600});historical.target.config=serializeRclone(logical);assert.ok(Buffer.byteLength(historical.target.config)>65536);
+ const db=new DatabaseSync(join(state,'backup.sqlite'));db.prepare('UPDATE generations SET body=? WHERE id=?').run(JSON.stringify(historical),historical.id);db.close();
+ const store=createStore({stateDir:state}),flow=createWorkflow({store,engine:f.engine,shares:f.shares,tempDir:join(f.root,'tmp2')});t.after(()=>flow.close());await flow.init();assert.equal((await flow.rcloneRemotes()).remotes.find(r=>r.name==='root').ready,false);
+ await flow.saveRclone(1000,'s0',{fields:{known_hosts:'TRUSTED'},expectedRevision:(await flow.rcloneRemotes()).revision});await flow.init();assert.equal((await flow.rcloneRemotes()).remotes.find(r=>r.name==='root').ready,true);assert.ok(Buffer.byteLength((await store.resolveGeneration(task.id,task.generationId)).target.config)<=65536);
+});
+test('legacy primitive values survive migration initialization restart and unmatched history reads',async t=>{
+ const f=await fixture(t);f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});
+ const target=await f.store.createTarget({kind:'rclone',remote:'legacy',path:'bucket',config:'[legacy]\ntype=s3\nenv_auth=\nsession_token='+ 'x'.repeat(4097)}),task=await f.store.createTask({name:'旧配置',shareId:'share-a',source:'source',targetId:target.id,options:{}});
+ await f.flow.init();const current=await f.store.resolveTarget(target.id);assert.equal(current.rcloneManaged,true);assert.match(current.config,/session_token = x{4097}/);
+ await f.flow.close();await fs.writeFile(join(f.root,'state','rclone.conf'),'',{mode:0o600});const store=createStore({stateDir:join(f.root,'state')}),flow=createWorkflow({store,engine:f.engine,shares:f.shares,tempDir:join(f.root,'legacy-tmp')});t.after(()=>flow.close());await flow.init();assert.equal((await flow.points(1000,task.id,{expectedRevision:(await store.resolveTask(task.id)).revision,generationId:task.generationId})).points.length,1);
+});

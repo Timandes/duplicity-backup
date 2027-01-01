@@ -1,0 +1,274 @@
+TAP version 13
+# Subtest: local targets reject traversal, commands and unexpected keys
+ok 1 - local targets reject traversal, commands and unexpected keys
+  ---
+  duration_ms: 0.944
+  type: 'test'
+  ...
+# Subtest: native targets exclude passwords from URL and require supported verified protocols
+ok 2 - native targets exclude passwords from URL and require supported verified protocols
+  ---
+  duration_ms: 1.394792
+  type: 'test'
+  ...
+# Subtest: rclone configuration uses an explicit network backend and field allowlist
+ok 3 - rclone configuration uses an explicit network backend and field allowlist
+  ---
+  duration_ms: 1.285833
+  type: 'test'
+  ...
+# Subtest: composite references reject local paths with a dedicated error
+ok 4 - composite references reject local paths with a dedicated error
+  ---
+  duration_ms: 0.226709
+  type: 'test'
+  ...
+# Subtest: options validate encryption and volume and full backup interval
+ok 5 - options validate encryption and volume and full backup interval
+  ---
+  duration_ms: 0.128084
+  type: 'test'
+  ...
+# Subtest: rclone paths cannot inject flags into upstream rclone shlex invocations
+ok 6 - rclone paths cannot inject flags into upstream rclone shlex invocations
+  ---
+  duration_ms: 0.073458
+  type: 'test'
+  ...
+# Subtest: remote URL syntax cannot absorb the per-task repository suffix
+ok 7 - remote URL syntax cannot absorb the per-task repository suffix
+  ---
+  duration_ms: 0.479417
+  type: 'test'
+  ...
+# Subtest: target names are optional, default to the location, and trim explicit names
+ok 8 - target names are optional, default to the location, and trim explicit names
+  ---
+  duration_ms: 0.150583
+  type: 'test'
+  ...
+# Subtest: composite identity tracks transitive locations mappings and crypt keys but not login credentials
+ok 9 - composite identity tracks transitive locations mappings and crypt keys but not login credentials
+  ---
+  duration_ms: 22.743084
+  type: 'test'
+  ...
+# Subtest: primitive identities remain byte compatible with existing generation keys
+ok 10 - primitive identities remain byte compatible with existing generation keys
+  ---
+  duration_ms: 0.304708
+  type: 'test'
+  ...
+# Subtest: refreshes historical leaves from the full registry without replacing crypt keys or topology
+ok 11 - refreshes historical leaves from the full registry without replacing crypt keys or topology
+  ---
+  duration_ms: 0.49675
+  type: 'test'
+  ...
+# Subtest: incomplete current SFTP configuration cannot erase historical host verification
+ok 12 - incomplete current SFTP configuration cannot erase historical host verification
+  ---
+  duration_ms: 0.109083
+  type: 'test'
+  ...
+# Subtest: legacy primitive reads preserve empty env_auth and long credentials within config limit
+ok 13 - legacy primitive reads preserve empty env_auth and long credentials within config limit
+  ---
+  duration_ms: 0.130917
+  type: 'test'
+  ...
+# Subtest: union cache timing and equivalent reference quoting do not change data identity
+ok 14 - union cache timing and equivalent reference quoting do not change data identity
+  ---
+  duration_ms: 0.18825
+  type: 'test'
+  ...
+# Subtest: parses ordered composite references with quoted unicode paths and flags
+ok 15 - parses ordered composite references with quoted unicode paths and flags
+  ---
+  duration_ms: 1.321042
+  type: 'test'
+  ...
+# Subtest: rejects unsafe references and invalid mappings without exposing input
+ok 16 - rejects unsafe references and invalid mappings without exposing input
+  ---
+  duration_ms: 0.40675
+  type: 'test'
+  ...
+# Subtest: propagates readiness through shared and cyclic chains
+ok 17 - propagates readiness through shared and cyclic chains
+  ---
+  duration_ms: 3.139125
+  type: 'test'
+  ...
+# Subtest: traverses long bounded chains without recursive stack growth
+ok 18 - traverses long bounded chains without recursive stack growth
+  ---
+  duration_ms: 3.265333
+  type: 'test'
+  ...
+# Subtest: keeps primitive compatibility and validates composite fields
+ok 19 - keeps primitive compatibility and validates composite fields
+  ---
+  duration_ms: 0.52775
+  type: 'test'
+  ...
+# Subtest: rejects inherited object names as backend types
+ok 20 - rejects inherited object names as backend types
+  ---
+  duration_ms: 0.037166
+  type: 'test'
+  ...
+# Subtest: union enforces two upstreams and only one writeback destination
+ok 21 - union enforces two upstreams and only one writeback destination
+  ---
+  duration_ms: 0.090042
+  type: 'test'
+  ...
+# Subtest: required composite references cannot be absent blank or whitespace
+ok 22 - required composite references cannot be absent blank or whitespace
+  ---
+  duration_ms: 0.1015
+  type: 'test'
+  ...
+# Subtest: cycles with repeated references and missing nodes stay bounded and report a cycle
+ok 23 - cycles with repeated references and missing nodes stay bounded and report a cycle
+  ---
+  duration_ms: 0.214667
+  type: 'test'
+  ...
+# Subtest: selecting a composite visibly selects its missing transitive shared dependencies
+ok 24 - selecting a composite visibly selects its missing transitive shared dependencies
+  ---
+  duration_ms: 1.46025
+  type: 'test'
+  ...
+# Subtest: unselected same-name incoming nodes cannot replace existing dependency topology
+ok 25 - unselected same-name incoming nodes cannot replace existing dependency topology
+  ---
+  duration_ms: 0.120958
+  type: 'test'
+  ...
+# Subtest: required selection becomes cancellable when its parent is deselected
+ok 26 - required selection becomes cancellable when its parent is deselected
+  ---
+  duration_ms: 0.515
+  type: 'test'
+  ...
+# Subtest: missing unsupported and cyclic dependencies prevent confirmation without hanging
+ok 27 - missing unsupported and cyclic dependencies prevent confirmation without hanging
+  ---
+  duration_ms: 0.090667
+  type: 'test'
+  ...
+# Subtest: prototype-named remotes do not acquire inherited dependency requirements
+ok 28 - prototype-named remotes do not acquire inherited dependency requirements
+  ---
+  duration_ms: 1.320167
+  type: 'test'
+  ...
+# Subtest: browse uses a private selected config snapshot and cleans up after success and failure
+ok 29 - browse uses a private selected config snapshot and cleans up after success and failure
+  ---
+  duration_ms: 79.982833
+  type: 'test'
+  ...
+# Subtest: browse snapshots reject stale configuration and discard results when Remote changes during listing
+ok 30 - browse snapshots reject stale configuration and discard results when Remote changes during listing
+  ---
+  duration_ms: 34.947833
+  type: 'test'
+  ...
+# Subtest: imports standard config into one persistent private file and never returns secrets
+ok 31 - imports standard config into one persistent private file and never returns secrets
+  ---
+  duration_ms: 31.088417
+  type: 'test'
+  ...
+# Subtest: merge retains other remotes, rejects stale revisions and requires explicit conflict replacement
+ok 32 - merge retains other remotes, rejects stale revisions and requires explicit conflict replacement
+  ---
+  duration_ms: 32.523167
+  type: 'test'
+  ...
+# Subtest: UI saves preserve hidden secrets, replace passwords through stdin adapter and can clear secrets
+ok 33 - UI saves preserve hidden secrets, replace passwords through stdin adapter and can clear secrets
+  ---
+  duration_ms: 35.229834
+  type: 'test'
+  ...
+# Subtest: import previews unsupported backends and never reads user SSH paths
+ok 34 - import previews unsupported backends and never reads user SSH paths
+  ---
+  duration_ms: 28.262042
+  type: 'test'
+  ...
+# Subtest: failed atomic replacement leaves original bytes and rejects unsafe file permissions or links
+ok 35 - failed atomic replacement leaves original bytes and rejects unsafe file permissions or links
+  ---
+  duration_ms: 23.616583
+  type: 'test'
+  ...
+# Subtest: old location keeps a persistent history config and old same-name targets migrate idempotently
+ok 36 - old location keeps a persistent history config and old same-name targets migrate idempotently
+  ---
+  duration_ms: 42.912167
+  type: 'test'
+  ...
+# Subtest: encrypted, duplicate, injected and selected unsupported configurations fail without modifying file
+ok 37 - encrypted, duplicate, injected and selected unsupported configurations fail without modifying file
+  ---
+  duration_ms: 10.327334
+  type: 'test'
+  ...
+# Subtest: SFTP migration can resume after file creation even when known_hosts preceded other fields
+ok 38 - SFTP migration can resume after file creation even when known_hosts preceded other fields
+  ---
+  duration_ms: 47.082084
+  type: 'test'
+  ...
+# Subtest: managed SFTP disables shell/hash probes and safely replaces imported cached commands
+ok 39 - managed SFTP disables shell/hash probes and safely replaces imported cached commands
+  ---
+  duration_ms: 32.022916
+  type: 'test'
+  ...
+# Subtest: imports only explicitly selected dependencies against the current registry atomically
+ok 40 - imports only explicitly selected dependencies against the current registry atomically
+  ---
+  duration_ms: 35.996666
+  type: 'test'
+  ...
+# Subtest: freezes complete shared closures and all SFTP host keys without unrelated secrets
+ok 41 - freezes complete shared closures and all SFTP host keys without unrelated secrets
+  ---
+  duration_ms: 68.937333
+  type: 'test'
+  ...
+# Subtest: preserves crypt secrets on blank edits and never obscures imported values twice
+ok 42 - preserves crypt secrets on blank edits and never obscures imported values twice
+  ---
+  duration_ms: 47.926
+  type: 'test'
+  ...
+# Subtest: flags wrapped S3 browse snapshots for nonempty existence evidence
+ok 43 - flags wrapped S3 browse snapshots for nonempty existence evidence
+  ---
+  duration_ms: 34.463834
+  type: 'test'
+  ...
+# Subtest: missing composite reference is unsupported and cannot be atomically imported
+ok 44 - missing composite reference is unsupported and cannot be atomically imported
+  ---
+  duration_ms: 25.485583
+  type: 'test'
+  ...
+1..44
+# tests 44
+# suites 0
+# pass 44
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 670.872875

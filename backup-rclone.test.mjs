@@ -120,3 +120,20 @@ test('flags wrapped S3 browse snapshots for nonempty existence evidence',async t
  await manager.importConfig({config:'[entry]\ntype=alias\nremote=cloud:bucket',names:['entry'],expectedRevision:list.revision});list=await manager.list();
  await manager.withBrowseSnapshot('entry',list.revision,async({browsePolicy})=>assert.equal(browsePolicy.requireNonemptyEvidence,true));
 });
+test('missing composite reference is unsupported and cannot be atomically imported',async t=>{
+ const {manager,directory}=await fixture(t);await imported(manager);const list=await manager.list(),before=await fs.readFile(join(directory,'rclone.conf'),'utf8');
+ for(const type of ['alias','crypt','union','combine']){
+  const input='[empty]\ntype='+type;const preview=await manager.preview(input);assert.equal(preview.remotes[0].importable,false);
+  await assert.rejects(manager.importConfig({config:input,names:['empty'],expectedRevision:list.revision}),{code:'invalid_rclone_reference'});
+  assert.equal(await fs.readFile(join(directory,'rclone.conf'),'utf8'),before);
+ }
+ await assert.rejects(manager.saveRemote('blank',{create:true,fields:{type:'combine',upstreams:' '},expectedRevision:list.revision}),{code:'invalid_rclone_reference'});
+});
+test('logical closure size is checked before compact host-key files are committed',async t=>{
+ const {manager,directory}=await fixture(t);const names=['s0','s1','s2','s3','root'];const input=names.slice(0,4).map(name=>'['+name+']\ntype=sftp\nhost='+name+'\nknown_hosts=TRUSTED\n').join('')+'[root]\ntype=union\nupstreams=s0: s1: s2: s3:\n';
+ await manager.importConfig({config:input,names,expectedRevision:(await manager.list()).revision});
+ for(let i=0;i<3;i++)await manager.saveRemote('s'+i,{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:(await manager.list()).revision});
+ const before=await fs.readFile(join(directory,'rclone.conf'),'utf8'),revision=(await manager.list()).revision;
+ await assert.rejects(manager.saveRemote('s3',{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:revision}),{code:'rclone_snapshot_too_large'});
+ assert.equal(await fs.readFile(join(directory,'rclone.conf'),'utf8'),before);assert.equal((await manager.list()).revision,revision);assert.ok(Buffer.byteLength((await manager.selected('root')).config)<=65536);
+});

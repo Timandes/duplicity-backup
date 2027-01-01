@@ -1,0 +1,300 @@
+TAP version 13
+# Subtest: local targets reject traversal, commands and unexpected keys
+ok 1 - local targets reject traversal, commands and unexpected keys
+  ---
+  duration_ms: 0.519042
+  type: 'test'
+  ...
+# Subtest: native targets exclude passwords from URL and require supported verified protocols
+ok 2 - native targets exclude passwords from URL and require supported verified protocols
+  ---
+  duration_ms: 0.168417
+  type: 'test'
+  ...
+# Subtest: rclone configuration uses an explicit network backend and field allowlist
+ok 3 - rclone configuration uses an explicit network backend and field allowlist
+  ---
+  duration_ms: 1.058375
+  type: 'test'
+  ...
+# Subtest: composite references reject local paths with a dedicated error
+ok 4 - composite references reject local paths with a dedicated error
+  ---
+  duration_ms: 0.218375
+  type: 'test'
+  ...
+# Subtest: options validate encryption and volume and full backup interval
+ok 5 - options validate encryption and volume and full backup interval
+  ---
+  duration_ms: 0.335583
+  type: 'test'
+  ...
+# Subtest: rclone paths cannot inject flags into upstream rclone shlex invocations
+ok 6 - rclone paths cannot inject flags into upstream rclone shlex invocations
+  ---
+  duration_ms: 0.0855
+  type: 'test'
+  ...
+# Subtest: remote URL syntax cannot absorb the per-task repository suffix
+ok 7 - remote URL syntax cannot absorb the per-task repository suffix
+  ---
+  duration_ms: 0.339625
+  type: 'test'
+  ...
+# Subtest: target names are optional, default to the location, and trim explicit names
+ok 8 - target names are optional, default to the location, and trim explicit names
+  ---
+  duration_ms: 0.177625
+  type: 'test'
+  ...
+# Subtest: composite identity tracks transitive locations mappings and crypt keys but not login credentials
+ok 9 - composite identity tracks transitive locations mappings and crypt keys but not login credentials
+  ---
+  duration_ms: 5.30475
+  type: 'test'
+  ...
+# Subtest: primitive identities remain byte compatible with existing generation keys
+ok 10 - primitive identities remain byte compatible with existing generation keys
+  ---
+  duration_ms: 0.354125
+  type: 'test'
+  ...
+# Subtest: refreshes historical leaves from the full registry without replacing crypt keys or topology
+ok 11 - refreshes historical leaves from the full registry without replacing crypt keys or topology
+  ---
+  duration_ms: 0.622916
+  type: 'test'
+  ...
+# Subtest: incomplete current SFTP configuration cannot erase historical host verification
+ok 12 - incomplete current SFTP configuration cannot erase historical host verification
+  ---
+  duration_ms: 0.126583
+  type: 'test'
+  ...
+# Subtest: legacy primitive reads preserve empty env_auth and long credentials within config limit
+ok 13 - legacy primitive reads preserve empty env_auth and long credentials within config limit
+  ---
+  duration_ms: 0.229042
+  type: 'test'
+  ...
+# Subtest: union cache timing and equivalent reference quoting do not change data identity
+ok 14 - union cache timing and equivalent reference quoting do not change data identity
+  ---
+  duration_ms: 0.311542
+  type: 'test'
+  ...
+# Subtest: selecting a composite visibly selects its missing transitive shared dependencies
+ok 15 - selecting a composite visibly selects its missing transitive shared dependencies
+  ---
+  duration_ms: 0.710291
+  type: 'test'
+  ...
+# Subtest: unselected same-name incoming nodes cannot replace existing dependency topology
+ok 16 - unselected same-name incoming nodes cannot replace existing dependency topology
+  ---
+  duration_ms: 0.096458
+  type: 'test'
+  ...
+# Subtest: required selection becomes cancellable when its parent is deselected
+ok 17 - required selection becomes cancellable when its parent is deselected
+  ---
+  duration_ms: 0.343042
+  type: 'test'
+  ...
+# Subtest: missing unsupported and cyclic dependencies prevent confirmation without hanging
+ok 18 - missing unsupported and cyclic dependencies prevent confirmation without hanging
+  ---
+  duration_ms: 0.093541
+  type: 'test'
+  ...
+# Subtest: prototype-named remotes do not acquire inherited dependency requirements
+ok 19 - prototype-named remotes do not acquire inherited dependency requirements
+  ---
+  duration_ms: 0.112292
+  type: 'test'
+  ...
+# (node:40541) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: browsing works before target creation and validates revision and paths without creating records
+ok 20 - browsing works before target creation and validates revision and paths without creating records
+  ---
+  duration_ms: 42.119916
+  type: 'test'
+  ...
+# Subtest: browsing limits concurrency, cancels cleanly and does not lock Remote edits
+ok 21 - browsing limits concurrency, cancels cleanly and does not lock Remote edits
+  ---
+  duration_ms: 53.315667
+  type: 'test'
+  ...
+# Subtest: Remote changes discard pending browsing results and shutdown waits for snapshot cleanup
+ok 22 - Remote changes discard pending browsing results and shutdown waits for snapshot cleanup
+  ---
+  duration_ms: 51.088125
+  type: 'test'
+  ...
+# Subtest: server-side personal preview is redacted and import revalidates UID and source bytes
+ok 23 - server-side personal preview is redacted and import revalidates UID and source bytes
+  ---
+  duration_ms: 22.885625
+  type: 'test'
+  ...
+# Subtest: stale revisions are rejected before executing CLI
+ok 24 - stale revisions are rejected before executing CLI
+  ---
+  duration_ms: 11.597459
+  type: 'test'
+  ...
+# Subtest: source nesting into local repository is rejected before any backup
+ok 25 - source nesting into local repository is rejected before any backup
+  ---
+  duration_ms: 11.1835
+  type: 'test'
+  ...
+# Subtest: restoring unknown recovery point is rejected and failure is recorded
+ok 26 - restoring unknown recovery point is rejected and failure is recorded
+  ---
+  duration_ms: 14.065875
+  type: 'test'
+  ...
+# Subtest: no authorization prevents task creation
+ok 27 - no authorization prevents task creation
+  ---
+  duration_ms: 10.290667
+  type: 'test'
+  ...
+# Subtest: unnamed targets and tasks use the authorized share label on create and edit
+ok 28 - unnamed targets and tasks use the authorized share label on create and edit
+  ---
+  duration_ms: 15.219958
+  type: 'test'
+  ...
+# Subtest: target connection test reads metadata without creating a task or writing backups
+ok 29 - target connection test reads metadata without creating a task or writing backups
+  ---
+  duration_ms: 11.738458
+  type: 'test'
+  ...
+# Subtest: dot-prefixed child names do not bypass source and repository nesting protection
+ok 30 - dot-prefixed child names do not bypass source and repository nesting protection
+  ---
+  duration_ms: 10.941209
+  type: 'test'
+  ...
+# Subtest: request cancellation covers source staging before any CLI write
+ok 31 - request cancellation covers source staging before any CLI write
+  ---
+  duration_ms: 97.166667
+  type: 'test'
+  ...
+# Subtest: restore target is checked before repository extraction
+ok 32 - restore target is checked before repository extraction
+  ---
+  duration_ms: 12.869333
+  type: 'test'
+  ...
+# Subtest: source authorization is rechecked after staging before remote writes
+ok 33 - source authorization is rechecked after staging before remote writes
+  ---
+  duration_ms: 13.399
+  type: 'test'
+  ...
+# Subtest: managed rclone file edits synchronize targets and retain historical endpoints
+ok 34 - managed rclone file edits synchronize targets and retain historical endpoints
+  ---
+  duration_ms: 52.968958
+  type: 'test'
+  ...
+# Subtest: legacy same-name rclone targets migrate on startup without changing tasks or generations
+ok 35 - legacy same-name rclone targets migrate on startup without changing tasks or generations
+  ---
+  duration_ms: 22.900375
+  type: 'test'
+  ...
+# Subtest: password rotation follows the same managed Remote across historical paths but not independent remotes
+ok 36 - password rotation follows the same managed Remote across historical paths but not independent remotes
+  ---
+  duration_ms: 44.356167
+  type: 'test'
+  ...
+# Subtest: legacy alias migration keeps historical paths connected for future credential rotation
+ok 37 - legacy alias migration keeps historical paths connected for future credential rotation
+  ---
+  duration_ms: 26.723209
+  type: 'test'
+  ...
+# Subtest: accepted executions use their frozen deadline instead of the legacy query budget
+ok 38 - accepted executions use their frozen deadline instead of the legacy query budget
+  ---
+  duration_ms: 47.01475
+  type: 'test'
+  ...
+# Subtest: background restore executes its pinned backup generation and publishes to the requested new path
+ok 39 - background restore executes its pinned backup generation and publishes to the requested new path
+  ---
+  duration_ms: 27.320125
+  type: 'test'
+  ...
+# Subtest: background backup publishes one terminal state together with its retention result
+ok 40 - background backup publishes one terminal state together with its retention result
+  ---
+  duration_ms: 26.030583
+  type: 'test'
+  ...
+# Subtest: background backup publishes one terminal state together with its cleanup warning
+ok 41 - background backup publishes one terminal state together with its cleanup warning
+  ---
+  duration_ms: 27.573125
+  type: 'test'
+  ...
+# Subtest: reports indirect target impact and synchronizes transitive changes on startup exactly once
+ok 42 - reports indirect target impact and synchronizes transitive changes on startup exactly once
+  ---
+  duration_ms: 31.299084
+  type: 'test'
+  ...
+# Subtest: passes composite browse policy and complete snapshot through the engine boundary
+ok 43 - passes composite browse policy and complete snapshot through the engine boundary
+  ---
+  duration_ms: 38.13525
+  type: 'test'
+  ...
+# Subtest: composite execution URLs retain Target paths beneath combine mappings
+ok 44 - composite execution URLs retain Target paths beneath combine mappings
+  ---
+  duration_ms: 29.404417
+  type: 'test'
+  ...
+# Subtest: incomplete current dependencies block new backups while historical restore metadata remains usable
+ok 45 - incomplete current dependencies block new backups while historical restore metadata remains usable
+  ---
+  duration_ms: 51.085
+  type: 'test'
+  ...
+# Subtest: retired historical closure is size-preflighted before leaf credentials are saved
+ok 46 - retired historical closure is size-preflighted before leaf credentials are saved
+  ---
+  duration_ms: 108.130458
+  type: 'test'
+  ...
+# Subtest: preexisting oversized private snapshots remain repairable through normal Remote edits
+ok 47 - preexisting oversized private snapshots remain repairable through normal Remote edits
+  ---
+  duration_ms: 49.671209
+  type: 'test'
+  ...
+# Subtest: legacy primitive values survive migration initialization restart and unmatched history reads
+ok 48 - legacy primitive values survive migration initialization restart and unmatched history reads
+  ---
+  duration_ms: 26.535542
+  type: 'test'
+  ...
+1..48
+# tests 48
+# suites 0
+# pass 48
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1032.683917

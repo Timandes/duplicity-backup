@@ -15,8 +15,14 @@ test('unselected same-name incoming nodes cannot replace existing dependency top
 test('required selection becomes cancellable when its parent is deselected',()=>{
  const preview={existingRemotes:[],remotes:[row('root',['leaf']),row('leaf')]};
  assert.deepEqual(resolveImportSelection(preview,['root','leaf']).requiredBy.leaf,['root']);
- assert.deepEqual(resolveImportSelection(preview,['leaf']).requiredBy,{});
+ assert.deepEqual(Object.keys(resolveImportSelection(preview,['leaf']).requiredBy),[]);
 });
 test('missing unsupported and cyclic dependencies prevent confirmation without hanging',()=>{
  for(const preview of [{remotes:[row('root',['absent'])]},{remotes:[row('root',['bad']),{...row('bad'),importable:false}]},{remotes:[row('root',['loop']),row('loop',['root'])]}])assert.ok(resolveImportSelection(preview,['root']).missing.length>0);
+});
+test('prototype-named remotes do not acquire inherited dependency requirements',()=>{
+ for(const name of ['constructor','hasOwnProperty','toString']){
+  const result=resolveImportSelection({remotes:[row(name)],existingRemotes:[]},[name]);
+  assert.equal(result.requiredBy[name],undefined);assert.deepEqual(result.names,[name]);
+ }
 });

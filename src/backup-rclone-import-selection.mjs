@@ -19,5 +19,5 @@ export function resolveImportSelection(preview,requestedNames){
    }
   }
  }
- return {names:(preview.remotes??[]).filter(r=>selected.has(r.name)).map(r=>r.name),requiredBy:Object.fromEntries([...required].map(([name,roots])=>[name,[...roots].sort()])),missing:[...missing].sort()};
+ return {names:(preview.remotes??[]).filter(r=>selected.has(r.name)).map(r=>r.name),requiredBy:Object.assign(Object.create(null),Object.fromEntries([...required].map(([name,roots])=>[name,[...roots].sort()]))),missing:[...missing].sort()};
 }

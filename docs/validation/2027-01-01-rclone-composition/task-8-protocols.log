@@ -1,4 +1,4 @@
-(node:5398) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(node:11512) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
 PASS actual s3fixture full/points/restore with verified transport
 PASS actual webdavfixture full/points/restore with verified transport

@@ -1,3 +1,4 @@
+import {serializeRclone} from './backup-rclone-format.mjs';
 import {inspectRcloneSection,validRemoteName} from './backup-rclone-schema.mjs';
 const reject=(code='invalid_rclone_reference')=>{throw Object.assign(new Error(code),{code,status:code==='rclone_dependency_missing'||code==='rclone_not_ready'?409:400});};
 // SpaceSepList uses CSV quoting (doubled double quotes), with a space delimiter.
@@ -19,7 +20,7 @@ export function parseRemoteReferences(type,fields){
  if(!['alias','crypt','union','combine'].includes(type))return [];
  const field=['alias','crypt'].includes(type)?'remote':'upstreams',value=fields[field]??'';
  if(typeof value!=='string'||/[\x00-\x1f\x7f]/.test(value))reject();
- if(!value)return [];
+ if(!value.trim())reject();
  const items=field==='remote'?[value]:splitUpstreams(value),mounts=new Set();
  const refs=items.map(item=>{
   let mount;
@@ -57,11 +58,12 @@ export function analyzeRcloneDependencies(sections){
      for(const name of cycle){const n=graph.get(name);n.cycle=cycle;n.ready=false;n.reason='rclone_dependency_cycle';}
     }else if(!done.has(child)){active.set(child,stack.length);stack.push({name:child,index:0});}
    }else{
-    for(const ref of node.dependencies){const child=graph.get(ref.name);if(!child)continue;
-     node.missing.push(...child.missing);if(child.cycle.length&&!node.cycle.length)node.cycle=child.cycle;
+    const missing=new Set(node.missing);
+    for(const name of new Set(node.dependencies.map(ref=>ref.name))){const child=graph.get(name);if(!child||!done.has(name))continue;
+     for(const absent of child.missing)missing.add(absent);if(child.cycle.length&&!node.cycle.length)node.cycle=child.cycle;
      if(!child.ready){node.ready=false;if(!node.reason)node.reason=child.reason;}
     }
-    node.missing=[...new Set(node.missing)].sort();node.dependents.sort();
+    node.missing=[...missing].sort();node.dependents.sort();
     if(node.cycle.length){node.ready=false;node.reason='rclone_dependency_cycle';}
     else if(node.missing.length){node.ready=false;node.reason='rclone_dependency_missing';}
     active.delete(frame.name);done.add(frame.name);stack.pop();
@@ -70,13 +72,15 @@ export function analyzeRcloneDependencies(sections){
  }
  return graph;
 }
-export function selectRcloneClosure(sections,root,{requireReady=true}={}){
+export function selectRcloneClosure(sections,root,{requireReady=true,maxBytes=65536,graph}={}){
  if(!sections.has(root))reject('rclone_remote_missing');
- const graph=analyzeRcloneDependencies(sections),selected=new Set(),todo=[root];
- while(todo.length){const name=todo.pop();if(selected.has(name))continue;selected.add(name);const node=graph.get(name);
+ const analysis=graph??analyzeRcloneDependencies(sections),selected=new Set(),todo=[root];
+ while(todo.length){const name=todo.pop();if(selected.has(name))continue;selected.add(name);const node=analysis.get(name);
   if(node.cycle.length)reject('rclone_dependency_cycle');if(node.missing.length)reject('rclone_dependency_missing');
   if(!node.importable)reject(node.reason);if(requireReady&&!node.ready)reject(node.reason||'rclone_not_ready');
   for(const ref of node.dependencies)todo.push(ref.name);
  }
- return new Map([...selected].sort().map(name=>[name,sections.get(name)]));
+ const closure=new Map([...selected].sort().map(name=>[name,sections.get(name)]));
+ if(new TextEncoder().encode(serializeRclone(closure)).length>maxBytes)reject('rclone_snapshot_too_large');
+ return closure;
 }

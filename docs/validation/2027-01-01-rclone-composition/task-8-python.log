@@ -22,7 +22,7 @@ test_removed_debian_artifact_uses_fixed_official_snapshot_and_same_hash (test_bu
 ok
 
 ----------------------------------------------------------------------
-Ran 20 tests in 1.213s
+Ran 20 tests in 1.824s
 
 OK
-Verified FPK payload, metadata and checksum: /var/folders/9c/z8vfdqz93kqcy81x6fj1dgnh0000gn/T/tmp6svyhksj/package.fpk
+Verified FPK payload, metadata and checksum: /var/folders/9c/z8vfdqz93kqcy81x6fj1dgnh0000gn/T/tmpk3l480k1/package.fpk

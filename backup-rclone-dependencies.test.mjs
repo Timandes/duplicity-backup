@@ -68,3 +68,11 @@ test('union enforces two upstreams and only one writeback destination',()=>{
  for(const upstreams of ['a:', 'a::writeback b::writeback'])assert.throws(()=>parseRemoteReferences('union',{upstreams}),{code:'invalid_rclone_reference'});
  assert.deepEqual(parseRemoteReferences('union',{upstreams:'"a:quote""dir:nc" b:'})[0],{name:'a',path:'quote"dir',field:'upstreams',flags:['nc']});
 });
+test('required composite references cannot be absent blank or whitespace',()=>{
+ for(const type of ['alias','crypt','union','combine'])for(const value of [undefined,'','   '])assert.throws(()=>parseRemoteReferences(type,{[type==='alias'||type==='crypt'?'remote':'upstreams']:value}),{code:'invalid_rclone_reference'});
+});
+test('cycles with repeated references and missing nodes stay bounded and report a cycle',()=>{
+ const sections=new Map([['a',{type:'union',upstreams:'missing: '+'a: '.repeat(19)}]]);
+ assert.throws(()=>selectRcloneClosure(sections,'a'),{code:'rclone_dependency_cycle'});
+ assert.deepEqual(analyzeRcloneDependencies(sections).get('a').missing,['missing']);
+});

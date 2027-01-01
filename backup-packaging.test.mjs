@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+test('CI installs hash-locked rclone before every real source integration',async()=>{
+ const workflow=await fs.readFile('.github/workflows/check.yml','utf8');
+ const install=workflow.indexOf('sudo python3 docker/install-rclone.py');
+ assert.ok(install>=0,'locked rclone installer is required');
+ for(const command of ['sh scripts/smoke-runtime.sh','node scripts/check-real-engine.mjs','node scripts/check-real-rclone.mjs','node scripts/check-real-directory-browser.mjs'])assert.ok(workflow.indexOf(command)>install,`${command} must use the locked rclone`);
+ assert.doesNotMatch(workflow,/apt-get install[^\n]*\brclone\b/);
+});
 test('package has independent identity, one node dependency and nonconflicting CLI link',async()=>{
  const manifest=await fs.readFile('packages/duplicity-backup/manifest','utf8');assert.match(manifest,/^appname=duplicity-backup$/m);assert.match(manifest,/^install_dep_apps=nodejs_v22$/m);assert.doesNotMatch(manifest,/pbs|cn\.timandes\.fnos\.duplicity|rclone/i);
  const resource=JSON.parse(await fs.readFile('packages/duplicity-backup/config/resource','utf8'));assert.deepEqual(resource['usr-local-linker'].bin,['bin/duplicity-backup-cli']);assert.deepEqual(resource['api-scope'],['trim.file.sharedAccess','trim.file.userAcl']);
