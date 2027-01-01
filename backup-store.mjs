@@ -44,6 +44,43 @@ function content(snapshot){
  };
 }
 
+// Admission and historical reads of the current generation must agree even
+// on credentials, which are deliberately excluded from repository identity.
+function checkCurrentAccess(g,current){
+ const loc=current.targetSnapshot.ext.location;
+ if(loc?.kind==='native'&&!equal(g.targetSnapshot.ext.location.credentials,loc.credentials))invalid();
+ if(loc?.kind==='rclone'&&!equal(remoteFields(loc.remote,g.remoteConfig),remoteFields(loc.remote,current.remoteConfig)))invalid();
+}
+
+// Run history is public. Accept only known, flat receipt and retention fields.
+const unsigned=value=>Number.isSafeInteger(value)&&value>=0;
+const timestamp=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)&&Number.isFinite(Date.parse(value));
+const plain=value=>typeof value==='string'&&value.length<=1024&&!/[\x00-\x1f\x7f]/.test(value);
+const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(value);
+const boolean=value=>typeof value==='boolean';
+const oneOf=(...values)=>value=>values.includes(value);
+const receiptFields={
+ kind:oneOf('file','directory','download','restore-point','configuration'),
+ artifactId:identifier,completedAt:timestamp,expiresAt:timestamp,downloadToken:identifier,
+ fileName:value=>plain(value)&&!!value.trim()&&!/[\\/:]/.test(value)&&value!=='.'&&value!=='..',
+ size:unsigned,completed:boolean
+};
+const retentionFields={state:oneOf('succeeded','warning','failed','skipped'),deleted:unsigned,detail:identifier};
+function checkFields(value,fields){
+ keys(value,Object.keys(fields),'invalid_run');
+ for(const [key,item] of Object.entries(value))if(item!==undefined&&!fields[key](item))fail('invalid_run');
+ return true;
+}
+const runFields={
+ id:identifier,taskId:identifier,generationId:identifier,
+ state:oneOf('queued','running','stopping','succeeded','failed','interrupted','canceled','skipped'),
+ kind:oneOf('backup','points','restore','test','clean','export-config','import-config'),
+ trigger:oneOf('manual','schedule'),executionUid:unsigned,executionRevision:unsigned,scheduleRevision:unsigned,
+ requestedAt:timestamp,startedAt:timestamp,finishedAt:timestamp,backupSucceededAt:timestamp,deadlineAt:timestamp,
+ scheduledAt:timestamp,triggeredAt:timestamp,triggerKey:plain,targetName:plain,detail:identifier,forceFull:boolean,
+ result:value=>checkFields(value,receiptFields),retention:value=>checkFields(value,retentionFields)
+};
+
 function expand(processor,child){
  const stack=new Set();let count=0;
  function visit(p){
@@ -371,26 +408,17 @@ export function createStore({stateDir,clock=Date.now}){
   return {task,generation:frozen,...(backup?{sourceGeneration:backup}:{})};
  }
  function saveRun(run){
-  // Results and progress are public. Never let an internal runner accidentally
-  // persist the private operation inputs or an unredacted generation here.
-  function checkResult(value){
-   if(!value||typeof value!=='object')return;
-   for(const [key,item] of Object.entries(value)){
-    if(/^(?:credentials?|config|remoteConfig|password|passphrase|secretKey|sessionToken|knownHosts|processorSnapshot|targetSnapshot|sourcesSnapshot)$/i.test(key))fail('invalid_run');
-    checkResult(item);
-   }
-  }
-  checkResult(run);
-  parseId(run.id,'invalid_run');
+  const {executionSnapshot:supplied,...fields}=run;
+  checkFields(fields,runFields);
+  for(const key of ['id','taskId','generationId','kind','state'])if(run[key]===undefined)fail('invalid_run');
   const task=get('tasks',run.taskId),g=generation(task,run.generationId);
-  if(!['queued','running','stopping','succeeded','failed','interrupted','canceled','skipped'].includes(run.state)
-    ||!['backup','points','restore','test','clean','export-config','import-config'].includes(run.kind)
-    ||run.generationId!==g.id||!['manual','schedule'].includes(run.trigger??'manual'))fail('invalid_run');
   const old=find('runs',run.id);
+  if(supplied!==undefined&&!equal(supplied,old?.executionSnapshot))fail('invalid_run');
   if(old&&(old.taskId!==run.taskId||old.generationId!==g.id||old.kind!==run.kind))fail('invalid_run');
   const executionSnapshot=old?.executionSnapshot??{
    generationId:g.id,revision:task.revision,scheduleRevision:task.scheduleRevision,executionRevision:task.executionRevision,
-   execution:task.execution,schedule:task.schedule,retention:task.retention,executionUid:run.executionUid,forceFull:run.forceFull===true
+   execution:task.execution,schedule:task.schedule,retention:task.retention,forceFull:run.forceFull===true,
+   ...(run.executionUid===undefined?{}:{executionUid:run.executionUid})
   };
   return put('runs',{...run,trigger:run.trigger??'manual',executionSnapshot});
  }
@@ -485,6 +513,7 @@ export function validatePrivateSnapshot(data){
    if(loc?.kind==='rclone')current.remoteConfig=get('remoteConfigs',loc.remote).config;
    capabilities(task,current);
    if(!equal(content(g),content(current)))invalid();
+   checkCurrentAccess(g,current);
   }
   return data;
  }catch{invalid();}

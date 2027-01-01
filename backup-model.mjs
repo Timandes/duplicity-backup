@@ -167,7 +167,7 @@ function location(input,previous){
  }
  if(kind!=='native')fail('invalid_target');
  keys(input,['kind','url','credentials']);
- const raw=text(input.url).replace(/\/$/,'');
+ const raw=text(input.url).replace(/\/+$/,'');
  if(/[?#]/.test(raw)||raw.includes('..')||raw.includes('\\')||/%(?:2e|2f|5c)/i.test(raw))fail('invalid_target');
  let url;try{url=new URL(raw);}catch{fail('invalid_target');}
  if(!['s3:','sftp:','webdavs:'].includes(url.protocol)||!url.hostname||url.username||url.password||url.hash||url.search)fail('invalid_target');
@@ -184,9 +184,9 @@ function location(input,previous){
 }
 export function defaultTargetName(target,shareLabel){
  const {ext}=target,loc=ext.location;
- if(!loc)return (ext.fileName??ext.path??'应用配置').slice(0,260);
+ if(!loc)return (ext.fileName??ext.path??'应用配置').trim().slice(0,260).trimEnd();
  const name=loc.kind==='local'?[shareLabel??loc.shareId,loc.path].filter(Boolean).join('/'):loc.kind==='rclone'?loc.remote+':/'+loc.path:loc.url;
- return name.slice(0,260);
+ return name.trim().slice(0,260).trimEnd();
 }
 export function parseTarget(body,old){
  const code='invalid_target',target=structuredClone(definition(body,code)),{ext,type}=target;

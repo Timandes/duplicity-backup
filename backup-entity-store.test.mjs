@@ -232,3 +232,69 @@ test('expired remote cache entries are not exported once removed from the availa
  await store.setRemoteConfigs(new Map());
  assert.deepEqual((await store.exportPrivate()).remoteConfigs,[]);
 });
+
+test('run history accepts public receipts and refuses private native and rclone data at every level',async t=>{
+ const store=await fixture(t),{task}=await backupEntities(store);
+ const run={id:'receipt',taskId:task.id,generationId:task.generationId,kind:'backup',state:'succeeded'};
+ const receipt={kind:'file',artifactId:'artifact-a',completedAt:'2027-01-01T01:00:00Z',size:123};
+ await store.saveRun({...run,result:receipt});
+ for(const key of ['accessKey','secret_access_key','pass','bearer_token','access_key_id','session_token','known_hosts','future_secret']){
+  const secret={[key]:'PRIVATE'};
+  for(const patch of [{result:secret},{result:{artifactId:secret}},{retention:secret},secret,{targetName:secret}]){
+   await assert.rejects(store.saveRun({...run,...patch}),{code:'invalid_run'});
+  }
+ }
+ assert.deepEqual((await store.listRuns(task.id))[0].result,receipt);
+ assert.doesNotMatch(JSON.stringify([await store.listRuns(task.id),await store.listTasks()]),/PRIVATE/);
+});
+
+test('offline validation and import require current native access credentials to match, independent of old endpoints',async t=>{
+ const {validatePrivateSnapshot}=await import('./backup-store.mjs');
+ const store=await fixture(t),copy=await fixture(t);
+ const target=(host,password)=>entity('duplicity',{location:{kind:'native',url:'webdavs://'+host+'/path',credentials:{username:'user',password}}});
+ const {task,target:initial}=await backupEntities(store,{target:target('old','OLD')});
+ await store.updateTarget(initial.id,{...target('new','ACTIVE'),expectedRevision:1});
+ const data=await store.exportPrivate();
+ await copy.importPrivate(data);
+ assert.equal((await copy.resolveGeneration(task.id,task.generationId)).targetSnapshot.ext.location.credentials.password,'OLD');
+ data.generations[1].targetSnapshot.ext.location.credentials.password='STALE';
+ assert.throws(()=>validatePrivateSnapshot(data),{code:'invalid_snapshot'});
+ await assert.rejects(copy.importPrivate(data),{code:'invalid_snapshot'});
+ assert.equal((await copy.resolveGeneration(task.id)).targetSnapshot.ext.location.credentials.password,'ACTIVE');
+});
+
+test('current rclone access secrets must agree with the remote catalog while historical endpoints keep their own credentials',async t=>{
+ const {validatePrivateSnapshot}=await import('./backup-store.mjs');
+ const store=await fixture(t),copy=await fixture(t);
+ const sync=(host,secret)=>store.setRemoteConfigs(new Map([['cloud','[cloud]\ntype=s3\nendpoint=https://'+host+'\nsecret_access_key='+secret]]));
+ await sync('old','OLD');
+ const {task}=await backupEntities(store,{target:entity('duplicity',{location:{kind:'rclone',remote:'cloud',path:'backup'}})});
+ await sync('new','ACTIVE');
+ const data=await store.exportPrivate();
+ data.remoteConfigs[0].config='[cloud]\ntype = s3\nsecret_access_key = ACTIVE\nendpoint = https://new\n';
+ await copy.importPrivate(data);
+ assert.match((await copy.resolveGeneration(task.id,task.generationId)).remoteConfig,/OLD/);
+ data.remoteConfigs[0].config=data.remoteConfigs[0].config.replace('ACTIVE','STALE');
+ assert.throws(()=>validatePrivateSnapshot(data),{code:'invalid_snapshot'});
+ await assert.rejects(copy.importPrivate(data),{code:'invalid_snapshot'});
+ assert.match((await copy.resolveExecution(task.id)).generation.remoteConfig,/ACTIVE/);
+});
+
+test('public run receipt validation rejects paths, wrong scalar types and unregistered kinds',async t=>{
+ const store=await fixture(t),{task}=await backupEntities(store);
+ const run={id:'download',taskId:task.id,generationId:task.generationId,kind:'export-config',state:'succeeded'};
+ for(const result of [{kind:'shell'},{artifactId:'/data/work'},{fileName:'../temp'},{downloadToken:'/tmp/file'},{size:-1},{size:'123'},{completed:'yes'},{completedAt:'bad'},{expiresAt:123},{location:'private'}]){
+  await assert.rejects(store.saveRun({...run,result}),{code:'invalid_run'});
+ }
+ const receipt={kind:'download',artifactId:'d-123',completed:true,downloadToken:'abcdef_0123456789-123456789',fileName:'backup.bin',expiresAt:'2027-01-02T12:34:56.789Z'};
+ await store.saveRun({...run,result:receipt,retention:{state:'succeeded',deleted:0}});
+ assert.deepEqual((await store.listRuns(task.id))[0].result,receipt);
+});
+
+test('resaving an admitted public run preserves its own execution snapshot without allowing edits',async t=>{
+ const store=await fixture(t),{task}=await backupEntities(store);
+ const admitted=await store.saveRun({id:'resave',taskId:task.id,generationId:task.generationId,kind:'backup',state:'queued'});
+ await store.saveRun({...admitted,state:'running'});
+ await assert.rejects(store.saveRun({...admitted,executionSnapshot:{...admitted.executionSnapshot,accessKey:'PRIVATE'}}),{code:'invalid_run'});
+ assert.equal((await store.listRuns(task.id))[0].state,'running');
+});

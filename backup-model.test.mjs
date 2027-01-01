@@ -52,3 +52,11 @@ test('target names are optional, default to the location, and trim explicit name
  assert.equal(parseTarget({...local(),name:'  archive  '}).name,'archive');
  for(const name of [null,42,'a'.repeat(261),'\n'])assert.throws(()=>parseTarget({...local(),name}),{code:'invalid_target'});
 });
+test('target defaults normalize trailing space and native slash suffixes in one pass',()=>{
+ const target=parseTarget({...native('s3://bucket/path///'),name:''});
+ assert.equal(target.ext.location.url,'s3://bucket/path');
+ assert.equal(target.name,'s3://bucket/path');
+ assert.equal(parseTarget({...local('folder '),name:''}).name,'share-a/folder');
+ assert.equal(parseTarget({...entity('download',{fileName:'report.bin '}),name:''}).name,'report.bin');
+ assert.equal(parseTarget({...entity('directory',{mode:'create-new',shareId:'out',path:' folder '}),name:''}).name,'folder');
+});

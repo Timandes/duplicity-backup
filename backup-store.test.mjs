@@ -78,3 +78,20 @@ test('new private directories remain usable under the gateway 0177 creation mask
  const result=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);
 });
 test('query history does not hide the last backup cleanup warning',async t=>{const {store}=await fixture(t);const {task:b}=await backupEntities(store);await store.saveRun({id:'backup-warning',taskId:b.id,generationId:b.generationId,kind:'backup',state:'succeeded',retention:{state:'warning',detail:'retention_uncertain'}});await store.saveRun({id:'query',taskId:b.id,generationId:b.generationId,kind:'points',state:'succeeded'});assert.equal((await store.listTasks())[0].lastRun.id,'backup-warning');});
+
+test('generated names and native URL suffixes survive repeated database reopening',async t=>{
+ const {store}=await fixture(t);
+ const native=entity('duplicity',{location:{kind:'native',url:'s3://bucket/path//'}},'');
+ const {task}=await backupEntities(store,{target:native});
+ await store.createTarget({...local('folder '),name:''});
+ await store.createTarget(entity('download',{fileName:' report.bin '},''));
+ await store.close();
+ for(let i=0;i<2;i++){
+  const reopened=createStore({stateDir:store.stateDir});
+  try{
+   await reopened.init();
+   assert.deepEqual((await reopened.listTargets()).map(t=>t.name),['s3://bucket/path','share-a/folder','report.bin']);
+   assert.equal((await reopened.resolveGeneration(task.id)).targetSnapshot.ext.location.url,'s3://bucket/path');
+  }finally{await reopened.close();}
+ }
+});
