@@ -42,6 +42,7 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
  app.post(PREFIX+'/api/rclone/discovery',action(r=>api.startDiscovery(r.uid,r.body)));
  app.post(PREFIX+'/api/rclone/discovery/stop',action(r=>api.stopDiscovery(r.uid,r.body)));
  app.post(PREFIX+'/api/rclone/remotes/:name/directories',action(r=>api.browseRclone(r.uid,r.params.name,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/rclone/remotes/:name/test',action(r=>api.testRclone(r.uid,r.params.name,r.body,r.operationSignal)));
  app.get(PREFIX+'/api/rclone/personal',action(r=>api.personalRclone(r.uid)));
  app.post(PREFIX+'/api/rclone/import/preview',action(r=>api.previewRclone(r.uid,r.body)));
  app.post(PREFIX+'/api/rclone/import',action(r=>api.importRclone(r.uid,r.body)));
