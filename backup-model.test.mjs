@@ -14,7 +14,10 @@ test('rclone configuration uses an explicit network backend and field allowlist'
  const target=parseTarget({name:'云端',kind:'rclone',remote:'cloud',path:'backup',config:'[cloud]\ntype = s3\nprovider = Minio\naccess_key_id = key\nsecret_access_key = SECRET\nendpoint = https://s3.example.com\n'});
  assert.equal(publicTarget(target).config,undefined);
  assert.equal(JSON.stringify(publicTarget(target)).includes('SECRET'),false);
- for(const config of ['[cloud]\ntype=local','[cloud]\ntype=alias\nremote=/etc','[cloud]\ntype=s3\ncredential_process=id','[cloud]\ntype=sftp\nkey_file=/etc/key','[cloud]\ntype=s3\nendpoint=http://insecure','[cloud]\ntype=sftp\nhost=x\npass=x'])assert.throws(()=>parseTarget({name:target.name,kind:target.kind,remote:target.remote,path:target.path,config}),{code:'invalid_rclone_config'});
+ for(const config of ['[cloud]\ntype=local','[cloud]\ntype=s3\ncredential_process=id','[cloud]\ntype=sftp\nkey_file=/etc/key','[cloud]\ntype=s3\nendpoint=http://insecure','[cloud]\ntype=sftp\nhost=x\npass=x'])assert.throws(()=>parseTarget({name:target.name,kind:target.kind,remote:target.remote,path:target.path,config}),{code:'invalid_rclone_config'});
+});
+test('composite references reject local paths with a dedicated error',()=>{
+ assert.throws(()=>parseTarget({kind:'rclone',remote:'cloud',config:'[cloud]\ntype=alias\nremote=/etc'}),{code:'invalid_rclone_reference'});
 });
 test('options validate encryption and volume and full backup interval',()=>{
  assert.equal(parseOptions({}).fullIfOlderThan,'1W');
