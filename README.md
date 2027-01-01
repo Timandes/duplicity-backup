@@ -133,7 +133,7 @@ bash docker/check.sh
 
 [Docker / GHCR 工作流](.github/workflows/docker.yml) 对 feature/release/PR 验收；main 成功后发布 latest，版本标签发布对应不可变版本，预发布不更新 latest。发布使用 `GITHUB_TOKEN`，推送刚验收的同一个镜像。fnOS FPK 检查保留为手动流程，独立发布不需要 fnpack 或 NAS。
 
-[本次验证记录](docs/validation/2027-01-01-source-processor-target.md) 区分本地已运行项和 Linux 实机待验项。`docker/check.sh` 包含真实 Duplicity 全量、增量与恢复，S3 多文件全量、独立加密配置包的远端发布与保留、SMB 目录备份、容器重建和独立配置接管。单独执行配置接管可在完成上述构建后运行：
+[首轮本地验证记录](docs/validation/2027-01-01-source-processor-target.md) 和 [最终 Linux / FPK 验收](docs/validation/2027-01-01-config-takeover-linux.md) 分别记录源码及制品结果。`docker/check.sh` 包含真实 Duplicity 全量、增量与恢复，S3 多文件全量、独立加密配置包的远端发布与保留、SMB 目录备份、容器重建和独立配置接管；配置接管覆盖不同口令的两代仓库，导入无缓存新安装后继续增量并恢复五个点。单独执行配置接管可在完成上述构建后运行：
 
 ```sh
 docker run --rm --init -e DB_CLI=/opt/duplicity/app/bin/duplicity-backup-worker duplicity-backup:test node scripts/check-real-config.mjs
