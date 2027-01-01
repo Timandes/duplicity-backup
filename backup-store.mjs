@@ -114,6 +114,10 @@ function pipeline(processor){
  }
  return {input,output,steps};
 }
+export function validateConfigRecipe(steps){
+  const format=steps.filter(p=>p.type!=='nop').map(p=>p.type+'-'+p.ext.direction).join('/');
+  if(!['archive-pack/encryption-encrypt','archive-pack/compression-compress/encryption-encrypt'].includes(format))fail('incompatible_processor');
+}
 function capabilities(task,{sourcesSnapshot,processorSnapshot,targetSnapshot}){
  const target=targetSnapshot.type,{input,output,steps}=pipeline(processorSnapshot);
  const single=sourcesSnapshot.length===1?sourcesSnapshot[0].source.type:null;
@@ -121,8 +125,7 @@ function capabilities(task,{sourcesSnapshot,processorSnapshot,targetSnapshot}){
  if(mode!=='all'&&!(target==='duplicity'&&['chains','age'].includes(mode)||target==='file'&&['files','age'].includes(mode)))fail('invalid_retention');
  if(task.type==='export-config'){
   if(single!=='self-config'||!['file','download'].includes(target))fail('invalid_task');
-  const format=steps.filter(p=>p.type!=='nop').map(p=>p.type+'-'+p.ext.direction).join('/');
-  if(!['archive-pack/encryption-encrypt','archive-pack/compression-compress/encryption-encrypt'].includes(format))fail('incompatible_processor');
+  validateConfigRecipe(steps);
  }else if(task.type==='restore'){
   if(single!=='duplicity-point'||target!=='directory'||processorSnapshot.type!=='nop')fail('invalid_task');
  }else if(task.type==='backup'){
@@ -140,17 +143,23 @@ function validateEntity(table,value){
  if(table==='sources'&&value.ext.input?.kind==='upload')fail('invalid_source');
  return value;
 }
-function validateTree(root){
+export function validateProcessorSnapshot(root){
  function node(value){
   if(value.type!=='chain')return validateEntity('processors',value);
   const nodes=value.ext.nodes.map(({processor,...n})=>n);
   validateEntity('processors',{...value,ext:{...value.ext,nodes}});
   return value;
  }
- expand(node(root),n=>{
-  if(n.processor.id!==n.processorId)invalid();
-  return node(n.processor);
- });
+ try{
+  const tree=expand(node(root),n=>{
+   if(n.processor.id!==n.processorId)invalid();
+   return node(n.processor);
+  });
+  return pipeline(tree);
+ }catch(error){
+  if(['processor_cycle','processor_limit','invalid_processor','incompatible_processor','credential_missing'].includes(error.code))fail(error.code,error.status);
+  invalid();
+ }
 }
 function validateGeneration(g,task){
  keys(g,['id','taskId','createdAt','sourcesSnapshot','processorSnapshot','targetSnapshot','remoteConfig'],'invalid_snapshot');
@@ -160,7 +169,7 @@ function validateGeneration(g,task){
   if(validateEntity('sources',source).id!==binding.sourceId)invalid();
   return binding;
  }));
- validateTree(g.processorSnapshot);
+ validateProcessorSnapshot(g.processorSnapshot);
  const loc=validateEntity('targets',g.targetSnapshot).ext.location;
  if(loc?.kind==='rclone')remoteFields(loc.remote,g.remoteConfig);
  else if(g.remoteConfig!==undefined)invalid();

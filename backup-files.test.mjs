@@ -557,3 +557,37 @@ test('NAS config import pins paths, checks live ACLs and rejects unsafe or overs
  await fs.writeFile(file,Buffer.alloc(65537));await assert.rejects(readImportFile(root,'rclone.conf',async()=>{}),{code:'size_limit'});
  await assert.rejects(readImportFile(root,'../outside',async()=>{}),{code:'invalid_path'});
 });
+
+test('single-file staging uses the same fail-closed platform boundary as directory staging', {skip:linux}, async () => {
+  assert.equal(typeof subject.stageFile, 'function');
+  await assert.rejects(subject.stageFile('/tmp/share','file','/tmp/stage',permit),errorCode('platform_unsupported',503));
+});
+
+test('single-file staging pins a regular file, checks its ACL twice and copies no siblings', {skip:!linux}, async t => {
+  const {share,stage}=await fixture(t);
+  await twoFiles(share);
+  const calls=[];
+  const result=await subject.stageFile(share,'nested/two.bin',stage,async(name,access)=>calls.push([name,access]));
+  assert.deepEqual(result,{sourcePath:path.join(stage,'data'),files:1,bytes:6});
+  assert.deepEqual(await fs.readdir(stage),['data']);
+  assert.deepEqual(await fs.readFile(result.sourcePath),Buffer.from([0,1,2,127,128,255]));
+  assert.equal((await fs.stat(result.sourcePath)).mode&0o777,0o600);
+  assert.ok(calls.filter(([name,access])=>name===path.join(share,'nested/two.bin')&&access==='read').length>=2);
+});
+
+test('single-file staging rejects ACL revocation, traversal, links and special files', {skip:!linux,timeout:5000}, async t=>{
+  const {share,stage}=await fixture(t);
+  await twoFiles(share);
+  await fs.symlink(path.join(share,'nested'),path.join(share,'alias'));
+  await fs.symlink(path.join(share,'one.txt'),path.join(share,'link'));
+  await fs.link(path.join(share,'one.txt'),path.join(share,'hard'));
+  execFileSync('mkfifo',[path.join(share,'pipe')]);
+  for(const name of ['alias/two.bin','link','hard','pipe','nested']){
+    await assert.rejects(subject.stageFile(share,name,stage,permit),errorCode('unsafe_path',400));
+  }
+  await assert.rejects(subject.stageFile(share,'../outside',stage,permit),errorCode('invalid_path',400));
+  let reads=0;
+  await assert.rejects(subject.stageFile(share,'nested/two.bin',stage,async name=>{
+    if(name.endsWith('/two.bin')&&++reads>1)throw Error('revoked');
+  }),errorCode('authorization_required',403));
+});

@@ -135,7 +135,7 @@ function checkFile(stat) {
   if (!stat.isFile() || stat.nlink !== 1) throw failure('unsafe_path');
 }
 
-async function copyFile(sourceParent, destinationParent, name, authorize, count, signal) {
+async function copyFile(sourceParent, destinationParent, name, authorize, count, signal, outputName = name) {
   const source = await fs.open(anchored(sourceParent, name), FILE_FLAGS);
   let destination;
   try {
@@ -143,7 +143,7 @@ async function copyFile(sourceParent, destinationParent, name, authorize, count,
     checkFile(initial);
     await authorizeHandle(source, 'read', authorize);
     await ensureSpace(anchored(destinationParent));
-    destination = await fs.open(anchored(destinationParent, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    destination = await fs.open(anchored(destinationParent, outputName), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     await destination.chmod(0o600);
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let remaining=0;
@@ -162,6 +162,7 @@ async function copyFile(sourceParent, destinationParent, name, authorize, count,
       }
     }
     checkFile(await source.stat());
+    await authorizeHandle(source, 'read', authorize);
     count.files++;
   } finally {
     if (destination) await destination.close();
@@ -196,6 +197,27 @@ async function copyDirectory(source, destination, authorize, count, signal) {
     } else {
       throw failure('unsafe_path');
     }
+  }
+}
+
+export async function stageFile(rootPath, relative, stagePath, authorize, {signal}={}) {
+  let root, parent, stage;
+  try {
+    requirePlatformAndAuthorization(authorize);
+    const parts = assertRelative(relative).split('/');
+    const name = parts.pop();
+    root = await openAbsoluteDirectory(rootPath);
+    parent = await walkDirectory(root, parts.join('/'));
+    await authorizeHandle(parent, 'read', authorize);
+    checkFile(await fs.lstat(anchored(parent, name)));
+    stage = await openAbsoluteDirectory(stagePath);
+    const count = { files: 0, bytes: 0 };
+    await copyFile(parent, stage, name, authorize, count, signal, 'data');
+    return { sourcePath: path.join(stagePath, 'data'), ...count };
+  } catch (error) {
+    throw sanitize(error);
+  } finally {
+    for (const handle of [stage, parent, root]) if (handle) await handle.close();
   }
 }
 
