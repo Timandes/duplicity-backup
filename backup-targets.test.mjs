@@ -160,10 +160,21 @@ test('file target defaults to the anchored Linux boundary and fails closed on ot
 test('download rejects post-publication same-size mutation and revokes all tokens on close',async t=>{
   const f=await setup(t),targets=subject.createTargets(f);
   t.after(()=>targets.close());
+  // Model a filesystem whose consecutive writes share the same ctime tick.
+  // All file contents, ownership, inode and streaming operations remain real.
+  const open=fs.open.bind(fs);
+  t.mock.method(fs,'open',async(path,...args)=>{
+    const handle=await open(path,...args);
+    if(String(path).startsWith(f.downloadDir+'/')){
+      const stat=handle.stat.bind(handle);
+      t.mock.method(handle,'stat',async(...options)=>{const value=await stat(...options);value.ctimeMs=123;return value;});
+    }
+    return handle;
+  });
   const a=await targets.write(download,f.blob,f.ctx);
   const [name]=await fs.readdir(f.downloadDir);
   await fs.writeFile(join(f.downloadDir,name),'WRONG');
-  await assert.rejects(targets.readDownload(5,a.downloadToken),{code:'download_not_found'});
+  await assert.rejects(targets.readDownload(5,a.downloadToken).then(async opened=>{await opened.file.close();return opened;}),{code:'download_not_found'});
   const b=await targets.write(download,f.blob,f.ctx);
   await targets.close();
   await assert.rejects(targets.readDownload(5,b.downloadToken),{code:'download_not_found'});

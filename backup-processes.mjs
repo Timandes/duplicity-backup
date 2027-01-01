@@ -45,7 +45,14 @@ export async function recoverRcloneProbes(root,helper){
   if(process.platform!=='linux')return false;
   for(const pid of await fs.readdir('/proc')){
    if(!/^[1-9][0-9]*$/.test(pid))continue;
-   try{if((await fs.stat('/proc/'+pid)).uid!==process.getuid())continue;const current=await identity(pid);if(current.cwd===directory&&current.args[0]===helper)return true;}catch(e){if(!['ENOENT','ESRCH'].includes(e.code))throw e;}
+   try{
+    if((await fs.stat('/proc/'+pid)).uid!==process.getuid())continue;
+    // Unrelated same-UID processes may disable ptrace access to exe/cwd.
+    // Only inspect a candidate supervisor; its full identity remains mandatory.
+    const args=(await fs.readFile('/proc/'+pid+'/cmdline','utf8')).split('\0');
+    if(args[0]!==helper)continue;
+    const current=await identity(pid);if(current.cwd===directory&&current.args[0]===helper)return true;
+   }catch(e){if(!['ENOENT','ESRCH'].includes(e.code))throw e;}
   }return false;
  }
  for(const name of await fs.readdir(root)){
