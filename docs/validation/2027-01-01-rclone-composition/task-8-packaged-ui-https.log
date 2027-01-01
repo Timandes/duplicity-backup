@@ -1,0 +1,8 @@
+(node:35400) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS: composite templates, explicit dependency selection and crypt secret editing through original sidebar
+PASS: dependency graph direction, shared nodes, search, zoom, focus, narrow layout and deletion protection
+PASS: oversized paste without truncation, source-local errors and empty/BOM upload feedback
+PASS: grouped Remote forms, SMB default, generated/manual/cleared names, duplicates, retries, advanced secrets and narrow layouts
+PASS: five import tabs, templates, independent drafts, source preview/back, upload limits/races, late discovery, persistence, conflicts, redaction, remote editing, references and removal
+HTTPS PASS: real rclone import endpoints with synthetic personal/NAS/upload/paste configuration and approved tab/template UI

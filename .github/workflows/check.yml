@@ -53,6 +53,8 @@ jobs:
           node scripts/check-browser.mjs --https
           node scripts/check-ui-parity.mjs
           node scripts/check-ui-parity.mjs --https
+          node scripts/check-rclone-imports.mjs
+          node scripts/check-rclone-imports.mjs --https
           node scripts/check-remote-directory-picker.mjs
           node scripts/check-remote-directory-picker.mjs --https
       - name: Obtain official fnpack with locked SHA-256
@@ -74,10 +76,14 @@ jobs:
           tar -xf dist/unpacked/app.tgz -C dist/payload
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-engine.mjs
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-rclone.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-directory-browser.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node --test backup-packaging.test.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs --https
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs --https
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-rclone-imports.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-rclone-imports.mjs --https
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-remote-directory-picker.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-remote-directory-picker.mjs --https
       # Unsigned FPKs remain local test artifacts and are never published.

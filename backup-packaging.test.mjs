@@ -10,3 +10,11 @@ test('upgrade preserves state, uninstall requires application-specific confirmat
  const uninstall=await fs.readFile('packages/duplicity-backup/cmd/uninstall_init','utf8');assert.match(uninstall,/UPGRADE/);assert.doesNotMatch(uninstall,/rm -rf/);
  const lifecycle=await fs.readFile('backup-lifecycle.mjs','utf8');assert.match(lifecycle,/DB_UNINSTALL_CONFIRM/);assert.doesNotMatch(lifecycle,/proxmox|PBS/);
 });
+test('packaged server can import composite modules and create a full private runtime closure',async t=>{
+ const {existsSync}=await import('node:fs'),{join}=await import('node:path'),{pathToFileURL}=await import('node:url'),os=await import('node:os');
+ const moduleRoot=process.env.DB_MODULE_ROOT??'/opt/application';if(!existsSync(join(moduleRoot,'backup-rclone.mjs'))){t.skip('packaged server is verified in Linux/FPK acceptance');return;}
+ const {createRcloneConfig}=await import(pathToFileURL(join(moduleRoot,'backup-rclone.mjs')));const {targetIdentity}=await import(pathToFileURL(join(moduleRoot,'backup-model.mjs')));
+ const directory=await fs.mkdtemp(join(os.tmpdir(),'db-packaged-composite-'));await fs.chmod(directory,0o700);const manager=createRcloneConfig({directory});t.after(async()=>{await manager.close();await fs.rm(directory,{recursive:true,force:true});});
+ await manager.importConfig({config:'[s]\ntype=s3\n[crypted]\ntype=crypt\nremote=s:bucket\npassword=PACKAGED-SECRET\n[alias]\ntype=alias\nremote=crypted:',names:['s','crypted','alias'],expectedRevision:(await manager.list()).revision});
+ const selected=await manager.selected('alias'),target={kind:'rclone',remote:'alias',path:'backups',config:selected.config};assert.deepEqual(selected.remotes,['alias','crypted','s']);assert.equal(targetIdentity(target).includes('PACKAGED-SECRET'),false);assert.match(await fs.readFile(await manager.runtimePath(target),'utf8'),/\[crypted\]/);assert.equal(JSON.stringify(await manager.list()).includes('PACKAGED-SECRET'),false);
+});

@@ -1,0 +1,21 @@
+(node:1215) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Persisted configuration keys after full backup: [
+  'type',
+  'disable_hashcheck',
+  'host',
+  'known_hosts_file',
+  'md5sum_command',
+  'pass',
+  'port',
+  'sha1sum_command',
+  'shell_type',
+  'user'
+]
+PASS native SFTP with pinned host key and exact restored contents
+PASS real alias_case full/points/restore SHA-256 0c1b9f9919b72aa1f29b0bada0667920f2413e1a0ba649212c3859903802ac96
+PASS real union_case full/points/restore SHA-256 0c1b9f9919b72aa1f29b0bada0667920f2413e1a0ba649212c3859903802ac96
+PASS real crypt_case full/points/restore SHA-256 0c1b9f9919b72aa1f29b0bada0667920f2413e1a0ba649212c3859903802ac96
+PASS real combine_case full/points/restore SHA-256 0c1b9f9919b72aa1f29b0bada0667920f2413e1a0ba649212c3859903802ac96
+PASS real composite old endpoint and old crypt password/salt restore after restart
+PASS: real system rclone + persistent config, import, SSH pinning, full/incremental, GPG, password rotation, endpoint history restoration and restart
