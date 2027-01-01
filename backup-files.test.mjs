@@ -591,3 +591,60 @@ test('single-file staging rejects ACL revocation, traversal, links and special f
     if(name.endsWith('/two.bin')&&++reads>1)throw Error('revoked');
   }),errorCode('authorization_required',403));
 });
+
+test('artifact directory requires Linux pinned descriptors', {skip:linux}, async()=>{
+  await assert.rejects(subject.openArtifactDirectory('/share','','t','g',permit),errorCode('platform_unsupported',503));
+});
+
+test('private artifact directory publishes without overwrite and guards inode, ACL and deletion', {skip:!linux}, async t=>{
+  const {share,stage}=await fixture(t);
+  const source=path.join(stage,'blob');
+  await fs.writeFile(source,'contents',{mode:0o600});
+  let allowed=true;
+  const dir=await subject.openArtifactDirectory(share,'archive','task_1','generation',async()=>{
+    if(!allowed)throw Error('revoked');
+  },{create:true,write:true});
+  t.after(()=>dir.close());
+  const name='record.bin',output=path.join(share,'archive/artifacts/task_1/generation',name);
+  await dir.publish(name,source);
+  assert.equal(await fs.readFile(output,'utf8'),'contents');
+  assert.equal((await fs.stat(output)).mode&0o777,0o600);
+  await fs.writeFile(source,'replacement');
+  await assert.rejects(dir.publish(name,source),errorCode('target_exists',409));
+  await assert.rejects(dir.publish('../outside',source),errorCode('invalid_path',400));
+  const [info]=await dir.list();
+  assert.equal(info.name,name);
+  assert.equal(info.size,8);
+  allowed=false;
+  await assert.rejects(dir.publish('other.bin',source),errorCode('authorization_required',403));
+  await assert.rejects(dir.remove(info),errorCode('authorization_required',403));
+  allowed=true;
+  await fs.rename(output,output+'.other');
+  await fs.symlink(source,output);
+  await assert.rejects(dir.remove(info));
+  assert.equal(await fs.readFile(source,'utf8'),'replacement');
+  assert.equal(await fs.readFile(output+'.other','utf8'),'contents');
+  await fs.chmod(path.dirname(output),0o755);
+  await assert.rejects(subject.openArtifactDirectory(share,'archive','task_1','generation',permit),errorCode('unsafe_path',400));
+});
+
+test('artifact removal checks current file ACL even with a writable parent', {skip:!linux}, async t=>{
+  const {share,stage}=await fixture(t);
+  const source=path.join(stage,'blob');
+  await fs.writeFile(source,'contents',{mode:0o600});
+  const dir=await subject.openArtifactDirectory(share,'','task','generation',async(actual,access)=>{
+    if(actual.endsWith('/file.bin')&&access==='write')throw Error('revoked');
+  },{create:true});
+  t.after(()=>dir.close());
+  await dir.publish('file.bin',source);
+  const [info]=await dir.list();
+  await assert.rejects(dir.remove(info),errorCode('authorization_required',403));
+  assert.equal((await dir.list()).length,1);
+});
+
+test('local repository accepts canonical task and generation identifiers with underscores',{skip:!linux},async t=>{
+  const {share}=await fixture(t);
+  const repo=await subject.openLocalRepository(share,'','a_task','a_generation',permit,{create:true});
+  try{assert.equal(repo.path,path.join(share,'tasks/a_task/generations/a_generation'));}
+  finally{await repo.close();}
+});

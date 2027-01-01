@@ -33,6 +33,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
   obscure:value=>obscurePassword(value,rclonePaths),
   browseRclone:args=>browser.list(args),
   testRclone:args=>probe.test(args),
+  runFile:args=>probe.runFile(args),
   async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,deadlineAt,signal,monitorPaths=[]}){
    if(deadlineAt!==undefined&&(!Number.isFinite(deadlineAt)||deadlineAt<=Date.now()))fail('cli_timeout',502);
    if(stopped||signal?.aborted)fail('operation_interrupted',409);
