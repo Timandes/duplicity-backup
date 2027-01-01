@@ -102,3 +102,28 @@ test('decompression is authenticated first and capped at 64 MiB even for a highl
 test('package passwords must have a unique well-formed UTF-8 representation',async()=>{
   await assert.rejects(encodeConfigPackage(empty,'bad\ud800'),{code:'credential_missing'});
 });
+
+test('authenticated snapshots refuse malformed Unicode in current and historical paths and credentials',async t=>{
+  const stateDir=await fs.mkdtemp(join(tmpdir(),'unicode-package-'));
+  const store=createStore({stateDir});
+  t.after(async()=>{await store.close();await fs.rm(stateDir,{recursive:true,force:true});});
+  const {task,processor}=await backupEntities(store,{processor:duplicity({encryption:{enabled:true,credential:'old'}})});
+  await store.updateProcessor(processor.id,{...duplicity({encryption:{enabled:true,credential:'new'}}),expectedRevision:1});
+  const original=await store.exportPrivate(),make=fixture();
+  for(const age of ['current','historical'])for(const field of ['path','credential']){
+    await t.test(age+' '+field,async()=>{
+      const snapshot=structuredClone(original);
+      const generation=snapshot.generations.find(g=>(g.id===task.generationId)===(age==='historical'));
+      const source=generation.sourcesSnapshot[0].source,processor=generation.processorSnapshot;
+      if(field==='path')source.ext.path='photos/\ud800';
+      else processor.ext.encryption.credential='bad\ud800';
+      if(age==='current'){
+        snapshot.sources[0].ext.path=source.ext.path;
+        snapshot.processors[0].ext.encryption.credential=processor.ext.encryption.credential;
+      }
+      const bytes=make(JSON.stringify({version:1,configuration:snapshot}));
+      await assert.rejects(decodeConfigPackage(bytes,password),{code:'invalid_package'});
+      await assert.rejects(encodeConfigPackage(snapshot,password),{code:'invalid_snapshot'});
+    });
+  }
+});

@@ -46,7 +46,7 @@ async function hashes(root) {
 
 test('relative paths reject traversal, CLI hazards, malformed segments and control characters', () => {
   assert.equal(typeof subject.assertRelative, 'function', 'relative path validation is missing');
-  for (const value of ['', '/', '/absolute', '.', '..', '../escape', 'a/../b', 'a/./b', 'a//b', 'a/', 'a\\b', 'a:b', '-argument', 'a/--flag', 'a\0b', 'a\nb', 'a\x7fb', 'a\x85b', null, 42]) {
+  for (const value of ['', '/', '/absolute', '.', '..', '../escape', 'a/../b', 'a/./b', 'a//b', 'a/', 'a\\b', 'a:b', '-argument', 'a/--flag', 'a\0b', 'a\nb', 'a\x7fb', 'a\x85b', 'photos/\ud800', null, 42]) {
     assert.throws(() => subject.assertRelative(value), errorCode('invalid_path', 400), JSON.stringify(value));
   }
   assert.equal(subject.assertRelative('', { allowEmpty: true }), '');

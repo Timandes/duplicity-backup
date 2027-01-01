@@ -30,7 +30,7 @@ function sanitize(error) {
 }
 
 export function assertRelative(value, { allowEmpty = false } = {}) {
-  if (typeof value !== 'string' || /[\\:\p{Cc}]/u.test(value)) throw failure('invalid_path');
+  if (typeof value !== 'string' || !value.isWellFormed() || /[\\:\p{Cc}]/u.test(value)) throw failure('invalid_path');
   if (value === '' && allowEmpty) return value;
   if (value === '' || value.split('/').some((part) => part === '' || part === '.' || part === '..' || part.startsWith('-'))) {
     throw failure('invalid_path');

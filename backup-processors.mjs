@@ -4,7 +4,7 @@ import {dirname,join} from 'node:path';
 import {assertRelative} from './backup-files.mjs';
 import {fail,keys} from './backup-model.mjs';
 import {validateConfigRecipe,validateProcessorSnapshot} from './backup-store.mjs';
-import {checkContext,mountDestination,privateData,privateDirectory,writePrivate} from './backup-sources.mjs';
+import {checkContext,mountDestination,privateData,privateDirectory,rethrowStagingError,writePrivate} from './backup-sources.mjs';
 import {
   archiveLimit,packageLimit,checkSize,configArchive,unpackConfigArchive,parseArchiveJson,
   compressBlob,decompressBlob,sealEnvelope,openEnvelope
@@ -36,7 +36,7 @@ async function readPrivate(path,ctx,limit=archiveLimit){
 function archivePath(value){
   assertRelative(value);
   const parts=value.split('/');
-  if(!value.isWellFormed()||parts.some(name=>Buffer.byteLength(name)>255))fail('invalid_path');
+  if(parts.some(name=>Buffer.byteLength(name)>255))fail('invalid_path');
   checkSize(parts.length,128);
   return value;
 }
@@ -148,13 +148,7 @@ export function createProcessors(){
     const recipe=validateProcessorSnapshot(definition);
     if(!['files','blob','validated-config'].includes(input.kind)||recipe.input&&recipe.input!==input.kind)fail('incompatible_processor');
     if(input.handle.configuration)validateConfigRecipe(recipe.steps);
-    const result=await run(definition,input,ctx).catch(error=>{
-      if(error.code==='ELOOP'||error.code==='ENOTDIR')fail('unsafe_path');
-      if(error.code==='ENAMETOOLONG')fail('invalid_path');
-      if(error.code==='EDQUOT'||error.code==='ENOSPC')fail('insufficient_space',507);
-      if(error.syscall)fail('filesystem_denied',403);
-      throw error;
-    });
+    const result=await run(definition,input,ctx).catch(rethrowStagingError);
     checkContext(ctx);
     return result;
   }

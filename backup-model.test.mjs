@@ -60,3 +60,23 @@ test('target defaults normalize trailing space and native slash suffixes in one 
  assert.equal(parseTarget({...entity('download',{fileName:'report.bin '}),name:''}).name,'report.bin');
  assert.equal(parseTarget({...entity('directory',{mode:'create-new',shareId:'out',path:' folder '}),name:''}).name,'folder');
 });
+
+test('paths and credentials reject isolated surrogates before any UTF-8 conversion',()=>{
+ for(const invalid of ['bad\ud800','bad\udfff']){
+  assert.throws(()=>model.relativePath('photos/'+invalid),{code:'invalid_path'});
+  assert.throws(()=>model.parseBindings([{sourceId:'photos',mountPath:invalid}]),{code:'invalid_path'});
+  assert.throws(()=>model.parseProcessor(entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential:invalid})),{code:'credential_missing'});
+  assert.throws(()=>parseTarget(native('webdavs://host/path',{username:'user',password:invalid})),{code:'invalid_target'});
+ }
+ assert.equal(model.relativePath('photos/📷'),'photos/📷');
+});
+
+test('rclone credentials cannot silently change when serialized to UTF-8',()=>{
+ assert.throws(()=>parseRclone('[cloud]\ntype=s3\nsecret_access_key=bad\ud800','cloud'),{code:'invalid_rclone_config'});
+});
+
+test('generated target names never split a valid Unicode pair at the length limit',()=>{
+ const target=parseTarget({...local('a'.repeat(251)+'📷'),name:''});
+ assert.ok(target.name.isWellFormed());
+ assert.equal(parseTarget(target).name,target.name);
+});

@@ -5,7 +5,7 @@ export function keys(value,allowed,code='invalid_target'){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!allowed.includes(k)))fail(code);
 }
 export function text(value,{empty=false,max=1024,code='invalid_target'}={}){
- if(typeof value!=='string'||value.length>max||(!empty&&!value.trim())||/[\x00-\x1f\x7f]/.test(value))fail(code);return value;
+ if(typeof value!=='string'||value.length>max||!value.isWellFormed()||(!empty&&!value.trim())||/[\x00-\x1f\x7f]/.test(value))fail(code);return value;
 }
 export function relativePath(value,{empty=true}={}){
  text(value,{empty,code:'invalid_path'});if(value&&value.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('-'))||/[\\:]/.test(value))fail('invalid_path');return value;
@@ -19,7 +19,7 @@ const remoteFields={
  sftp:['host','user','pass','port','known_hosts',...Object.keys(rcloneSftpFixed)],
 };
 export function parseRclone(config,remote,{allowIncomplete=false}={}){
- if(typeof config!=='string'||Buffer.byteLength(config)>65536||/[\x00\r]/.test(config))fail('invalid_rclone_config');
+ if(typeof config!=='string'||Buffer.byteLength(config)>65536||!config.isWellFormed()||/[\x00\r]/.test(config))fail('invalid_rclone_config');
  const sections=new Map();let fields;
  for(const raw of config.split('\n')){
   const line=raw.trim();if(!line||line.startsWith('#')||line.startsWith(';'))continue;
@@ -182,11 +182,15 @@ function location(input,previous){
  if(url.protocol==='sftp:'&&(!credentials.knownHosts||!credentials.username))fail('invalid_target');
  return {kind,url:raw,credentials};
 }
+function shortenName(name){
+ const prefix=name.trim().slice(0,260);
+ return (prefix.isWellFormed()?prefix:prefix.slice(0,-1)).trimEnd();
+}
 export function defaultTargetName(target,shareLabel){
  const {ext}=target,loc=ext.location;
- if(!loc)return (ext.fileName??ext.path??'应用配置').trim().slice(0,260).trimEnd();
+ if(!loc)return shortenName(ext.fileName??ext.path??'应用配置');
  const name=loc.kind==='local'?[shareLabel??loc.shareId,loc.path].filter(Boolean).join('/'):loc.kind==='rclone'?loc.remote+':/'+loc.path:loc.url;
- return name.trim().slice(0,260).trimEnd();
+ return shortenName(name);
 }
 export function parseTarget(body,old){
  const code='invalid_target',target=structuredClone(definition(body,code)),{ext,type}=target;

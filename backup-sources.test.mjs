@@ -108,3 +108,13 @@ test('self-config uses the coherent private snapshot and excludes other filesyst
   ctx.readConfigSnapshot=async()=>({...snapshot,runs:[]});
   await assert.rejects(sources.read([source],ctx),{code:'invalid_snapshot'});
 });
+
+test('workspace creation and mounting errors do not expose private paths',async t=>{
+  const {ctx,sources,fileOps}=await fixture(t);
+  const safe=error=>error.code==='filesystem_denied'&&error.message===error.code&&!error.cause&&!error.path&&!error.dest;
+  const bindings=[bind('a',file,'dir/picture')];
+  await assert.rejects(sources.read(bindings,{...ctx,workspace:join(ctx.workspace,'private-missing')}),safe);
+  fileOps.stageFile=async()=>({sourcePath:join(ctx.workspace,'missing-stage')});
+  await assert.rejects(sources.read(bindings,ctx),safe);
+  await assert.rejects(sources.read([bind('a',file,'x'.repeat(512)+'/file')],ctx),{code:'invalid_path',message:'invalid_path'});
+});

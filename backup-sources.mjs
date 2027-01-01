@@ -14,6 +14,14 @@ export function checkContext(ctx){
   if(ctx.signal?.aborted||Date.now()>=ctx.deadlineAt)fail('operation_interrupted',409);
 }
 
+export function rethrowStagingError(error){
+  if(error.code==='ELOOP'||error.code==='ENOTDIR')fail('unsafe_path');
+  if(error.code==='ENAMETOOLONG')fail('invalid_path');
+  if(error.code==='EDQUOT'||error.code==='ENOSPC')fail('insufficient_space',507);
+  if(error.syscall)fail('filesystem_denied',403);
+  throw error;
+}
+
 export async function privateDirectory(ctx){
   checkContext(ctx);
   const root=await fs.mkdtemp(join(ctx.workspace,'stage-'));
@@ -113,5 +121,5 @@ export function createSources({shares,fileOps={stageSource,stageFile}}){
     checkContext(ctx);
     return privateData('files',{root});
   }
-  return {read};
+  return {read:(bindings,ctx)=>read(bindings,ctx).catch(rethrowStagingError)};
 }
