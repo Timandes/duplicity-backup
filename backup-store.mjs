@@ -2,10 +2,134 @@ import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,isAbsolute,normalize} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {parseSchedule} from './backup-schedule.mjs';
+import {isDeepStrictEqual as equal} from 'node:util';
 import {DatabaseSync} from 'node:sqlite';
-import {fail,parseTarget,parseTask,publicTarget,publicOptions,targetIdentity,sameRcloneConnection,renameRcloneRemote,rotateRcloneSecrets,parseRetention,parseExecution} from './backup-model.mjs';
+import {
+ fail,keys,parseId,parseSource,parseProcessor,parseTarget,parseTask,parseBindings,parseRclone,
+ publicSource,publicProcessor,publicTarget
+} from './backup-model.mjs';
 
+const live=run=>['queued','running','stopping'].includes(run.state);
+const parse={sources:parseSource,processors:parseProcessor,targets:parseTarget};
+const tables=['sources','processors','targets','tasks','generations','remoteConfigs'];
+const schemaVersion=3;
+const invalid=()=>fail('invalid_snapshot');
+function revision(n){if(!Number.isSafeInteger(n)||n<1)invalid();}
+function settings(value){
+ keys(value,['scheduledConcurrency'],'invalid_settings');
+ const {scheduledConcurrency}=value;
+ if(!Number.isInteger(scheduledConcurrency)||scheduledConcurrency<1||scheduledConcurrency>8)fail('invalid_settings');
+ return {scheduledConcurrency};
+}
+function remoteFields(name,config){
+ const {sections}=parseRclone(config,name);
+ if(sections.size!==1)fail('invalid_rclone_config');
+ return sections.get(name);
+}
+const remoteSecrets=['access_key_id','secret_access_key','session_token','pass','bearer_token','known_hosts'];
+function remoteConnection(name,config){
+ const fields=remoteFields(name,config);
+ for(const key of remoteSecrets)delete fields[key];
+ return fields;
+}
+function content(snapshot){
+ const {sourcesSnapshot,processorSnapshot,targetSnapshot,remoteConfig}=snapshot;
+ const recipe=({id,type,ext})=>({id,type,ext:type==='chain'?{nodes:ext.nodes.map(n=>recipe(n.processor))}:ext});
+ const target=structuredClone(targetSnapshot),loc=target.ext.location;
+ if(loc?.kind==='native')loc.credentials={username:loc.credentials.username};
+ if(loc?.kind==='rclone')loc.connection=remoteConnection(loc.remote,remoteConfig);
+ return {
+  sources:sourcesSnapshot.map(({sourceId,mountPath,source})=>({sourceId,mountPath,type:source.type,ext:source.ext})),
+  processor:recipe(processorSnapshot),target:{id:target.id,type:target.type,ext:target.ext}
+ };
+}
+
+function expand(processor,child){
+ const stack=new Set();let count=0;
+ function visit(p){
+  if(stack.has(p.id))fail('processor_cycle',409);
+  if(stack.size>=12||++count>64)fail('processor_limit');
+  if(p.type!=='chain')return p;
+  stack.add(p.id);
+  const nodes=p.ext.nodes.map(n=>({...n,processor:visit(child(n))}));
+  stack.delete(p.id);
+  return {...p,ext:{...p.ext,nodes}};
+ }
+ const resolved=visit(processor);
+ pipeline(resolved);
+ return resolved;
+}
+function pipeline(processor){
+ const flatten=p=>p.type==='chain'?p.ext.nodes.flatMap(n=>flatten(n.processor)):[p];
+ const steps=flatten(processor);
+ let input,output;
+ for(const {type,ext} of steps){
+  if(type==='nop'){
+   if(output==='repository-plan')fail('incompatible_processor');
+   continue;
+  }
+  const from=type==='duplicity'||type==='archive'&&ext.direction==='pack'?'files':'blob';
+  if(output&&output!==from)fail('incompatible_processor');
+  input??=from;
+  output=type==='duplicity'?'repository-plan':type==='archive'&&ext.direction==='unpack'?'files':type==='configuration-validation'?'validated-config':'blob';
+ }
+ return {input,output,steps};
+}
+function capabilities(task,{sourcesSnapshot,processorSnapshot,targetSnapshot}){
+ const target=targetSnapshot.type,{input,output,steps}=pipeline(processorSnapshot);
+ const single=sourcesSnapshot.length===1?sourcesSnapshot[0].source.type:null;
+ const {mode}=task.retention;
+ if(mode!=='all'&&!(target==='duplicity'&&['chains','age'].includes(mode)||target==='file'&&['files','age'].includes(mode)))fail('invalid_retention');
+ if(task.type==='export-config'){
+  if(single!=='self-config'||!['file','download'].includes(target))fail('invalid_task');
+  const format=steps.filter(p=>p.type!=='nop').map(p=>p.type+'-'+p.ext.direction).join('/');
+  if(!['archive-pack/encryption-encrypt','archive-pack/compression-compress/encryption-encrypt'].includes(format))fail('incompatible_processor');
+ }else if(task.type==='restore'){
+  if(single!=='duplicity-point'||target!=='directory'||processorSnapshot.type!=='nop')fail('invalid_task');
+ }else if(task.type==='backup'){
+  for(const {source,mountPath} of sourcesSnapshot){
+   if(source.type!=='directory'&&(source.type!=='file'||source.ext.input.kind!=='shared-file'||!mountPath))fail('invalid_task');
+  }
+  const kind=output??'files';
+  if(input&&input!=='files'||!(target==='duplicity'&&kind==='repository-plan'||['file','download'].includes(target)&&kind==='blob'||target==='directory'&&kind==='files'))fail('incompatible_processor');
+ }else fail('invalid_task'); // Import is a one-off maintenance operation, never an ordinary task.
+}
+function validateEntity(table,value){
+ const {id,revision:rev,...body}=value;
+ parseId(id);revision(rev);
+ if(Object.hasOwn(body,'expectedRevision')||!equal(parse[table](body),body))invalid();
+ if(table==='sources'&&value.ext.input?.kind==='upload')fail('invalid_source');
+ return value;
+}
+function validateTree(root){
+ function node(value){
+  if(value.type!=='chain')return validateEntity('processors',value);
+  const nodes=value.ext.nodes.map(({processor,...n})=>n);
+  validateEntity('processors',{...value,ext:{...value.ext,nodes}});
+  return value;
+ }
+ expand(node(root),n=>{
+  if(n.processor.id!==n.processorId)invalid();
+  return node(n.processor);
+ });
+}
+function validateGeneration(g,task){
+ keys(g,['id','taskId','createdAt','sourcesSnapshot','processorSnapshot','targetSnapshot','remoteConfig'],'invalid_snapshot');
+ parseId(g.id);parseId(g.taskId);
+ if(typeof g.createdAt!=='string'||!Number.isFinite(Date.parse(g.createdAt)))invalid();
+ parseBindings(g.sourcesSnapshot.map(({source,...binding})=>{
+  if(validateEntity('sources',source).id!==binding.sourceId)invalid();
+  return binding;
+ }));
+ validateTree(g.processorSnapshot);
+ const loc=validateEntity('targets',g.targetSnapshot).ext.location;
+ if(loc?.kind==='rclone')remoteFields(loc.remote,g.remoteConfig);
+ else if(g.remoteConfig!==undefined)invalid();
+ capabilities({...task,retention:{mode:'all'}},g);
+}
+function publicGeneration({remoteConfig,processorSnapshot,targetSnapshot,...g}){
+ return {...g,processorSnapshot:publicProcessor(processorSnapshot),targetSnapshot:publicTarget(targetSnapshot)};
+}
 export function createStore({stateDir,clock=Date.now}){
  let db,opening,handle,identity,fileIdentity,closed=false;
  const privateStat=(s,dir)=>s.uid===process.getuid()&&(s.mode&0o7777)===(dir?0o700:0o600)&&(dir?s.isDirectory():s.isFile()&&s.nlink===1);
@@ -27,96 +151,341 @@ export function createStore({stateDir,clock=Date.now}){
    const existing=await fs.lstat(file).catch(e=>{if(e.code!=='ENOENT')throw e;});
    if(!existing){const h=await fs.open(file,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);await h.chmod(0o600);await h.close();}
    fileIdentity=await fs.lstat(file);await check();db=new DatabaseSync(file);
+
+   if(existing&&db.prepare('PRAGMA user_version').get().user_version!==schemaVersion)fail('storage_unavailable',503);
    db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA busy_timeout=2500;');
    if(!existing)db.exec(`BEGIN IMMEDIATE;
+    CREATE TABLE sources(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+    CREATE TABLE processors(id TEXT PRIMARY KEY,body TEXT NOT NULL);
     CREATE TABLE targets(id TEXT PRIMARY KEY,body TEXT NOT NULL);
     CREATE TABLE tasks(id TEXT PRIMARY KEY,body TEXT NOT NULL);
-    CREATE TABLE generations(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE RESTRICT,body TEXT NOT NULL);
+    CREATE TABLE generations(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,body TEXT NOT NULL);
     CREATE TABLE runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,body TEXT NOT NULL);
     CREATE TABLE settings(id TEXT PRIMARY KEY,body TEXT NOT NULL);
-    PRAGMA user_version=2; COMMIT;`);
-   if(db.prepare('PRAGMA user_version').get().user_version===1){
-    const backup=join(stateDir,'backup.sqlite.v1.bak');
-    try{await fs.copyFile(diskFile,backup,constants.COPYFILE_EXCL);await fs.chmod(backup,0o600);}catch(e){if(e.code!=='EEXIST')throw e;if(!privateStat(await fs.lstat(backup),false))throw e;}
-    db.exec('BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY,body TEXT NOT NULL);');
-    try{for(const t of rows('tasks'))put('tasks',{...t,type:'backup',schedule:null,execution:{timeoutSeconds:21600,overlapPolicy:'skip'},retention:{mode:'all'},executionRevision:1,scheduleRevision:1});db.exec('PRAGMA user_version=2; COMMIT;');}catch(e){db.exec('ROLLBACK;');throw e;}
-   }
-   if(db.prepare('PRAGMA user_version').get().user_version!==2||db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('storage_unavailable',503);
+    CREATE TABLE remoteConfigs(id TEXT PRIMARY KEY,body TEXT NOT NULL);
+    PRAGMA user_version=3; COMMIT;`);
+   if(db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('storage_unavailable',503);
+   validateStored();
    for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',r.kind==='backup'&&typeof r.backupSucceededAt==='string'&&Number.isFinite(Date.parse(r.backupSucceededAt))?{...r,state:'succeeded',detail:undefined,retention:{state:'warning',detail:'retention_uncertain'},finishedAt:new Date(clock()).toISOString()}:{...r,state:r.state==='queued'?'canceled':'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
   })().catch(async()=>{db?.close();db=undefined;await handle?.close();handle=undefined;fail('storage_unavailable',503);});return opening;
  }
- const rows=table=>db.prepare('SELECT body FROM '+table+' ORDER BY rowid').all().map(r=>JSON.parse(r.body));
- const get=(table,id)=>{const r=db.prepare('SELECT body FROM '+table+' WHERE id=?').get(id);if(!r)fail(table==='tasks'?'task_not_found':table==='targets'?'target_not_found':'generation_not_found',404);return JSON.parse(r.body);};
- function put(table,value){if(table==='runs')db.prepare('INSERT INTO runs(id,task_id,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(value.id,value.taskId,JSON.stringify(value));else db.prepare('INSERT INTO '+table+'(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(value.id,JSON.stringify(value));return value;}
- function tx(fn){db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}}
- async function access(fn){await init();try{await check();const r=fn();await check();return r;}catch(e){if(e.code)throw e;fail('storage_unavailable',503);}}
- const version=(value,expected,code)=>{if(value.revision!==expected)fail(code,409);};
- function generation(task,target){
-  const g={id:randomUUID(),taskId:task.id,targetId:target.id,shareId:task.shareId,source:task.source,options:task.options,target,createdAt:new Date(clock()).toISOString()};
-  db.prepare('INSERT INTO generations VALUES(?,?,?,?)').run(g.id,g.taskId,g.targetId,JSON.stringify(g));return g;
+ function rows(table){
+  return db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all().map(record=>{
+   const value=JSON.parse(record.body);
+   if(value.id!==record.id||record.task_id!==undefined&&value.taskId!==record.task_id)invalid();
+   return value;
+  });
  }
- function saveGeneration(g){db.prepare('UPDATE generations SET body=? WHERE id=?').run(JSON.stringify(g),g.id);}
- function taskPublic(t){const g=get('generations',t.generationId??t.config?.generationId),last=rows('runs').filter(r=>r.taskId===t.id&&r.generationId===g.id&&r.kind===(t.type??'backup')).at(-1);return {...t,...(t.type==='restore'?{}:{options:publicOptions(t.options)}),state:last?.state??'idle',lastRun:last,activeRuns:rows('runs').filter(r=>r.taskId===t.id&&['queued','running','stopping'].includes(r.state))};}
- const targetPublic=t=>({...publicTarget(t),taskCount:rows('tasks').filter(a=>a.targetId===t.id).length});
- function updateTargetData(old,next){
-  put('targets',next);
-  if(targetIdentity(old)!==targetIdentity(next)){
-   for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore')){const g=generation(t,next);put('tasks',{...t,generationId:g.id,revision:t.revision+1,executionRevision:(t.executionRevision??1)+1});}
-  }else for(const g of rows('generations').filter(g=>g.targetId===old.id&&targetIdentity(g.target)===targetIdentity(old)))saveGeneration({...g,target:next});
-  if(next.kind==='rclone')for(const g of rows('generations').filter(g=>g.targetId===old.id&&sameRcloneConnection(g.target,next)))saveGeneration({...g,target:rotateRcloneSecrets(g.target,next)});
-  return targetPublic(next);
+ function find(table,id){
+  const record=db.prepare('SELECT body FROM '+table+' WHERE id=?').get(id);
+  return record&&JSON.parse(record.body);
  }
+ function get(table,id){
+  const value=find(table,id);
+  if(!value)fail(table.slice(0,-1)+'_not_found',404);
+  return value;
+ }
+ function put(table,value){
+  const owned=table==='runs'||table==='generations';
+  const columns=owned?'id,task_id,body':'id,body';
+  const args=owned?[value.id,value.taskId,JSON.stringify(value)]:[value.id,JSON.stringify(value)];
+  db.prepare('INSERT INTO '+table+'('+columns+') VALUES('+args.map(()=>'?')+') ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(...args);
+  return value;
+ }
+ function remove(table,id){db.prepare('DELETE FROM '+table+' WHERE id=?').run(id);return {deleted:true};}
+ function tx(fn){
+  db.exec('BEGIN IMMEDIATE');
+  try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}
+ }
+ async function access(fn){
+  await init();
+  try{await check();const result=fn();await check();return result;}
+  catch(e){if(e.status)throw e;fail('storage_unavailable',503);}
+ }
+ const write=fn=>access(()=>tx(fn));
+ function version(value,expected,code){if(value.revision!==expected)fail(code,409);}
+ const now=()=>new Date(clock()).toISOString();
+ function generation(task,id=task.generationId){
+  const g=get('generations',id);
+  if(g.taskId!==task.id)fail('generation_not_found',404);
+  return g;
+ }
+ function sourceGeneration(source){
+  if(source.type!=='duplicity-point')return;
+  const {sourceTaskId,generationId}=source.ext;
+  const task=get('tasks',sourceTaskId),g=generation(task,generationId);
+  if(task.type!=='backup'||g.targetSnapshot.type!=='duplicity')fail('generation_not_found',404);
+  return g;
+ }
+ const resolveTree=p=>expand(p,n=>get('processors',n.processorId));
+ function snapshot(task){
+  const sourcesSnapshot=task.ext.sources.map(b=>({...b,source:get('sources',b.sourceId)}));
+  const processorSnapshot=resolveTree(get('processors',task.processorId)),targetSnapshot=get('targets',task.targetId);
+  const result={sourcesSnapshot,processorSnapshot,targetSnapshot},loc=targetSnapshot.ext.location;
+  if(loc?.kind==='rclone'){
+   const remote=find('remoteConfigs',loc.remote);
+   if(!remote)fail('rclone_not_ready',409);
+   result.remoteConfig=remote.config;
+  }
+  capabilities(task,result);
+  return result;
+ }
+ // Metadata edits leave historical definitions alone. Admission resolves a fresh
+ // copy of current metadata alongside the immutable content generation ID.
+ function saveTask(task,dependency=false){
+  const next=snapshot(task);
+  if(!task.generationId||!equal(content(next),content(generation(task)))){
+   if(dependency)task.revision++;
+   task.generationId=randomUUID();
+   put('tasks',task);
+   put('generations',{id:task.generationId,taskId:task.id,createdAt:now(),...next});
+  }else if(!dependency)put('tasks',task);
+  return task;
+ }
+ function validateReferences(){
+  for(const source of rows('sources'))sourceGeneration(source);
+  for(const p of rows('processors'))if(p.type==='chain')resolveTree(p);
+ }
+ function refresh(){
+  validateReferences();
+  for(const task of rows('tasks'))saveTask(task,true);
+ }
+ function rotateNative(target){
+  const loc=target.ext.location;
+  if(loc?.kind!=='native')return;
+  for(const g of rows('generations')){
+   const old=g.targetSnapshot.ext.location;
+   if(g.targetSnapshot.id!==target.id||old?.kind!=='native'||old.url!==loc.url||old.credentials.username!==loc.credentials.username)continue;
+   old.credentials=loc.credentials;put('generations',g);
+  }
+ }
+ function setRemoteConfigs(configs){
+  const changed=new Map();
+  for(const [id,config] of configs){
+   if(find('remoteConfigs',id)?.config===config)continue;
+   changed.set(id,remoteConnection(id,config));
+   put('remoteConfigs',{id,config});
+  }
+  const referenced=new Set(rows('targets').map(t=>t.ext.location?.remote));
+  for(const {id} of rows('remoteConfigs'))if(!configs.has(id)&&!referenced.has(id))remove('remoteConfigs',id);
+  if(!changed.size)return;
+  for(const g of rows('generations')){
+   const loc=g.targetSnapshot.ext.location;
+   if(loc?.kind!=='rclone'||!changed.has(loc.remote))continue;
+   if(equal(changed.get(loc.remote),remoteConnection(loc.remote,g.remoteConfig)))put('generations',{...g,remoteConfig:configs.get(loc.remote)});
+  }
+  refresh();
+ }
+ function taskPublic(task){
+  const runs=rows('runs').filter(r=>r.taskId===task.id);
+  const lastRun=runs.findLast(r=>r.generationId===task.generationId&&r.kind===task.type);
+  return {...task,state:lastRun?.state??'idle',lastRun,activeRuns:runs.filter(live)};
+ }
+ function targetPublic(target){
+  return {...publicTarget(target),taskCount:rows('tasks').filter(t=>t.targetId===target.id).length};
+ }
+ function saveEntity(table,body,old){
+  const value={id:old?.id??randomUUID(),revision:(old?.revision??0)+1,...parse[table](body,old)};
+  if(table==='sources'){
+   if(value.ext.input?.kind==='upload')fail('invalid_source');
+   sourceGeneration(value);
+  }
+  if(table==='targets'&&value.ext.location?.kind==='rclone'){
+   const {remote}=value.ext.location;
+   try{remoteFields(remote,find('remoteConfigs',remote)?.config);}catch{fail('rclone_not_ready',409);}
+  }
+  put(table,value);
+  if(old){
+   if(table==='targets')rotateNative(value);
+   refresh();
+  }else if(table==='processors')resolveTree(value);
+  return value;
+ }
+ function referenced(table,id){
+  if(table==='sources')return rows('tasks').some(t=>t.ext.sources.some(b=>b.sourceId===id));
+  if(table==='processors')return rows('tasks').some(t=>t.processorId===id)||rows('processors').some(p=>p.ext.nodes?.some(n=>n.processorId===id));
+  return rows('tasks').some(t=>t.targetId===id);
+ }
+ function catalog(table,project){
+  const key=table.slice(0,-1);
+  function current(id,expected){
+   const old=get(table,id);version(old,expected,key+'_changed');return old;
+  }
+  return {
+   list:()=>access(()=>rows(table).map(project)),
+   resolve:id=>access(()=>get(table,id)),
+   create:body=>write(()=>project(saveEntity(table,body))),
+   update:(id,body)=>write(()=>project(saveEntity(table,body,current(id,body?.expectedRevision)))),
+   delete:(id,expected)=>write(()=>{
+    current(id,expected);if(referenced(table,id))fail(key+'_in_use',409);
+    return remove(table,id);
+   })
+  };
+ }
+ function getSettings(){
+  const record=find('settings','global');
+  return {scheduledConcurrency:record?record.scheduledConcurrency:2};
+ }
+ function setSettings(body){
+  const value=settings(body);put('settings',{id:'global',...value});return value;
+ }
+ function exportPrivate(){
+  return {schemaVersion,settings:getSettings(),...Object.fromEntries(tables.map(table=>[table,rows(table)]))};
+ }
+ function validateStored(){validatePrivateSnapshot(exportPrivate());}
+ function importPrivate(data){
+  if(rows('runs').some(live))fail('operation_busy',409);
+  validatePrivateSnapshot(data);
+  for(const table of ['runs',...tables,'settings'])db.exec('DELETE FROM '+table);
+  for(const table of tables)for(const value of data[table]){
+   if(table==='tasks'){
+    const {executionUid,...task}=value;
+    if(task.schedule)task.schedule={...task.schedule,enabled:false};
+    put(table,task);
+   }else put(table,value);
+  }
+  setSettings(data.settings);
+  return {imported:true};
+ }
+ function updateTask(id,body,executionUid){
+  const old=get('tasks',id);version(old,body?.expectedRevision,'task_changed');
+  const next={...old,...parseTask(body,old),revision:old.revision+1};
+  if(!equal(next.execution,old.execution))next.executionRevision++;
+  if(!equal(next.schedule,old.schedule)||executionUid!==undefined)next.scheduleRevision++;
+  if(executionUid!==undefined){
+   if(!Number.isSafeInteger(executionUid)||executionUid<0)fail('invalid_schedule');
+   next.executionUid=executionUid;
+  }
+  return taskPublic(saveTask(next));
+ }
+ function patchTask(id,body,allowed,uid){
+  keys(body,[...allowed,'expectedRevision'],'invalid_task');
+  const {name,type,processorId,targetId,ext}=get('tasks',id);
+  return updateTask(id,{name,type,processorId,targetId,ext,...body},uid);
+ }
+ function resolveExecution(id,expected){
+  const task=get('tasks',id);
+  if(expected!==undefined)version(task,expected,'task_changed');
+  const frozen={...generation(task),...snapshot(task)};
+  const backup=sourceGeneration(frozen.sourcesSnapshot[0].source);
+  return {task,generation:frozen,...(backup?{sourceGeneration:backup}:{})};
+ }
+ function saveRun(run){
+  // Results and progress are public. Never let an internal runner accidentally
+  // persist the private operation inputs or an unredacted generation here.
+  function checkResult(value){
+   if(!value||typeof value!=='object')return;
+   for(const [key,item] of Object.entries(value)){
+    if(/^(?:credentials?|config|remoteConfig|password|passphrase|secretKey|sessionToken|knownHosts|processorSnapshot|targetSnapshot|sourcesSnapshot)$/i.test(key))fail('invalid_run');
+    checkResult(item);
+   }
+  }
+  checkResult(run);
+  parseId(run.id,'invalid_run');
+  const task=get('tasks',run.taskId),g=generation(task,run.generationId);
+  if(!['queued','running','stopping','succeeded','failed','interrupted','canceled','skipped'].includes(run.state)
+    ||!['backup','points','restore','test','clean','export-config','import-config'].includes(run.kind)
+    ||run.generationId!==g.id||!['manual','schedule'].includes(run.trigger??'manual'))fail('invalid_run');
+  const old=find('runs',run.id);
+  if(old&&(old.taskId!==run.taskId||old.generationId!==g.id||old.kind!==run.kind))fail('invalid_run');
+  const executionSnapshot=old?.executionSnapshot??{
+   generationId:g.id,revision:task.revision,scheduleRevision:task.scheduleRevision,executionRevision:task.executionRevision,
+   execution:task.execution,schedule:task.schedule,retention:task.retention,executionUid:run.executionUid,forceFull:run.forceFull===true
+  };
+  return put('runs',{...run,trigger:run.trigger??'manual',executionSnapshot});
+ }
+ const source=catalog('sources',publicSource),processor=catalog('processors',publicProcessor),target=catalog('targets',targetPublic);
  return {
-  stateDir,
-  init,async close(){if(closed)return;closed=true;try{await opening;}catch{}db?.close();db=undefined;await handle?.close();handle=undefined;},
-  listTargets:()=>access(()=>rows('targets').map(targetPublic)),
-  createTarget:(body,{rcloneManaged=false}={})=>access(()=>tx(()=>targetPublic(put('targets',{id:randomUUID(),...parseTarget(body),...(body.kind==='rclone'?{rcloneManaged}:{}),revision:1})))),
-  updateTarget:(id,body,{rcloneManaged=false}={})=>access(()=>tx(()=>{
-   const old=get('targets',id);version(old,body.expectedRevision,'target_changed');return updateTargetData(old,{id,...parseTarget(body,old),...(body.kind==='rclone'?{rcloneManaged:rcloneManaged||old.rcloneManaged===true}:{}),revision:old.revision+1});
-  })),
-  legacyRcloneTargets:()=>access(()=>rows('targets').filter(t=>t.kind==='rclone'&&!t.rcloneManaged)),
-  migrateRcloneTargets:bindings=>access(()=>tx(()=>{
-   for(const binding of bindings){const old=get('targets',binding.targetId);if(old.rcloneManaged)continue;
-    const next={...old,...parseTarget({name:old.name,kind:'rclone',remote:binding.remote,path:old.path,config:binding.config}),rcloneManaged:true,revision:old.revision+1};put('targets',next);
-    for(const g of rows('generations').filter(g=>g.targetId===old.id&&g.target.kind==='rclone'&&g.target.remote===old.remote))saveGeneration({...g,target:targetIdentity(g.target)===targetIdentity(old)?next:renameRcloneRemote(g.target,binding.remote)});
-    for(const t of rows('tasks').filter(t=>t.targetId===old.id&&t.type!=='restore'))put('tasks',{...t,revision:t.revision+1});
-   }
-  })),
-  syncRcloneTargets:configs=>access(()=>tx(()=>{
-   for(const old of rows('targets').filter(t=>t.kind==='rclone'&&t.rcloneManaged)){
-    const config=configs.get(old.remote);if(!config||old.config===config)continue;
-    const parsed=parseTarget({name:old.name,kind:'rclone',remote:old.remote,path:old.path,config});updateTargetData(old,{...old,...parsed,revision:old.revision+1});
-   }
-   for(const g of rows('generations').filter(g=>g.target.kind==='rclone'&&g.target.rcloneManaged)){
-    const config=configs.get(g.target.remote);if(!config)continue;const current={...g.target,config};
-    if(sameRcloneConnection(g.target,current)){const updated=rotateRcloneSecrets(g.target,current);if(updated.config!==g.target.config)saveGeneration({...g,target:updated});}
-   }
-  })),
-  deleteTarget:(id,expected)=>access(()=>tx(()=>{version(get('targets',id),expected,'target_changed');if(rows('generations').some(g=>g.targetId===id)||rows('tasks').some(t=>t.targetId===id))fail('target_in_use',409);db.prepare('DELETE FROM targets WHERE id=?').run(id);return {deleted:true};})),
-  resolveTarget:id=>access(()=>get('targets',id)),
+  stateDir,init,
+  async close(){if(closed)return;closed=true;try{await opening;}catch{}db?.close();db=undefined;await handle?.close();handle=undefined;},
+  listSources:source.list,resolveSource:source.resolve,createSource:source.create,updateSource:source.update,deleteSource:source.delete,
+  listProcessors:processor.list,resolveProcessor:processor.resolve,createProcessor:processor.create,updateProcessor:processor.update,deleteProcessor:processor.delete,
+  listTargets:target.list,resolveTarget:target.resolve,createTarget:target.create,updateTarget:target.update,deleteTarget:target.delete,
+  setRemoteConfigs:configs=>write(()=>setRemoteConfigs(configs)),
+  settings:()=>access(getSettings),saveSettings:body=>write(()=>setSettings(body)),
   listTasks:()=>access(()=>rows('tasks').map(taskPublic)),
   resolveTask:id=>access(()=>get('tasks',id)),
-  settings:()=>access(()=>rows('settings').find(s=>s.id==='global')??{scheduledConcurrency:2}),
-  saveSettings:body=>access(()=>{if(!body||Object.keys(body).some(k=>k!=='scheduledConcurrency')||!Number.isInteger(body.scheduledConcurrency)||body.scheduledConcurrency<1||body.scheduledConcurrency>8)fail('invalid_settings');return put('settings',{id:'global',scheduledConcurrency:body.scheduledConcurrency});}),
-  saveTaskSettings:(id,body)=>access(()=>tx(()=>{const old=get('tasks',id);version(old,body.expectedRevision,'task_changed');if(Object.keys(body).some(k=>!['execution','retention','expectedRevision'].includes(k)))fail('invalid_task');const patch={};if(body.execution!==undefined)patch.execution=parseExecution(body.execution);if(body.retention!==undefined){if(old.type!=='backup')fail('invalid_retention');patch.retention=parseRetention(body.retention);}return taskPublic(put('tasks',{...old,...patch,revision:old.revision+1,executionRevision:old.executionRevision+(patch.execution&&JSON.stringify(old.execution)!==JSON.stringify(patch.execution)?1:0)}));})),
-  saveSchedule:(id,schedule,expected,executionUid)=>access(()=>tx(()=>{const old=get('tasks',id);version(old,expected,'task_changed');return taskPublic(put('tasks',{...old,schedule:parseSchedule(schedule),...(executionUid===undefined?{}:{executionUid}),revision:old.revision+1,scheduleRevision:(old.scheduleRevision??1)+1}));})),
-  createTask:body=>access(()=>tx(()=>{const parsed=parseTask(body),target=get('targets',parsed.targetId),task={id:randomUUID(),...parsed,revision:1,executionRevision:1,scheduleRevision:1,schedule:null};
-   if(task.type==='restore'){const source=get('tasks',task.config.sourceTaskId),g=get('generations',task.config.generationId);if(source.type!=='backup'||g.taskId!==source.id||g.targetId!==task.targetId)fail('generation_not_found',404);}
-   put('tasks',task);if(task.type==='backup')task.generationId=generation(task,target).id;return taskPublic(put('tasks',task));})),
-  updateTask:(id,body)=>access(()=>tx(()=>{const old=get('tasks',id);version(old,body.expectedRevision,'task_changed');const parsed=parseTask(body,old),target=get('targets',parsed.targetId),next={...old,...parsed,revision:old.revision+1};
-   const identity=t=>JSON.stringify([t.shareId,t.source,t.targetId,t.options,t.config]);
-   if(identity(old)!==identity(next)){
-    if(next.type==='backup')next.generationId=generation(next,target).id;
-    else{const source=get('tasks',next.config.sourceTaskId),g=get('generations',next.config.generationId);if(source.type!=='backup'||g.taskId!==source.id||g.targetId!==next.targetId)fail('generation_not_found',404);}
-   }
-   if(identity(old)!==identity(next)||JSON.stringify(old.execution)!==JSON.stringify(next.execution))next.executionRevision=(old.executionRevision??1)+1;
-   return taskPublic(put('tasks',next));
-  })),
-  deleteTask:(id,expected)=>access(()=>tx(()=>{version(get('tasks',id),expected,'task_changed');if(rows('tasks').some(t=>t.type==='restore'&&t.config.sourceTaskId===id))fail('task_in_use',409);if(rows('runs').some(r=>r.taskId===id&&['queued','running','stopping'].includes(r.state)))fail('operation_busy',409);db.prepare('DELETE FROM tasks WHERE id=?').run(id);return {deleted:true};})),
-  generations:taskId=>access(()=>{const task=get('tasks',taskId);return rows('generations').filter(g=>g.taskId===(task.type==='restore'?task.config.sourceTaskId:taskId)).map(g=>({...g,options:publicOptions(g.options),target:publicTarget(g.target)}));}),
-  resolveGeneration:(taskId,id)=>access(()=>{const t=get('tasks',taskId),g=get('generations',id??t.generationId??t.config?.generationId);if(g.taskId!==(t.type==='restore'?t.config.sourceTaskId:taskId))fail('generation_not_found',404);return g;}),
+  resolveExecution:(id,expected)=>write(()=>resolveExecution(id,expected)),
+  saveTaskSettings:(id,body)=>write(()=>patchTask(id,body,['execution','retention'])),
+  saveSchedule:(id,schedule,expectedRevision,uid)=>write(()=>patchTask(id,{schedule,expectedRevision},['schedule'],uid)),
+  createTask:body=>write(()=>taskPublic(saveTask({id:randomUUID(),...parseTask(body),revision:1,executionRevision:1,scheduleRevision:1}))),
+  updateTask:(id,body)=>write(()=>updateTask(id,body)),
+  deleteTask:(id,expected)=>write(()=>{
+   version(get('tasks',id),expected,'task_changed');
+   if(rows('sources').some(s=>s.ext.sourceTaskId===id)||rows('generations').some(g=>g.sourcesSnapshot.some(b=>b.source.ext.sourceTaskId===id)))fail('task_in_use',409);
+   if(rows('runs').some(r=>r.taskId===id&&live(r)))fail('operation_busy',409);
+   return remove('tasks',id);
+  }),
+  generations:taskId=>access(()=>{get('tasks',taskId);return rows('generations').filter(g=>g.taskId===taskId).map(publicGeneration);}),
+  resolveGeneration:(taskId,id)=>access(()=>generation(get('tasks',taskId),id)),
   listRuns:taskId=>access(()=>{get('tasks',taskId);return rows('runs').filter(r=>r.taskId===taskId).reverse();}),
-  saveRun:run=>access(()=>tx(()=>{get('tasks',run.taskId);if(!['queued','running','stopping','succeeded','failed','interrupted','canceled','skipped'].includes(run.state)||!['backup','points','restore','test','clean'].includes(run.kind))fail('invalid_run');return put('runs',run);})),
-  deleteRun:(taskId,id,expected)=>access(()=>tx(()=>{version(get('tasks',taskId),expected,'task_changed');const r=get('runs',id);if(r.taskId!==taskId)fail('run_not_found',404);if(['queued','running','stopping'].includes(r.state))fail('operation_busy',409);db.prepare('DELETE FROM runs WHERE id=?').run(id);return {deleted:true};})),
+  saveRun:run=>write(()=>saveRun(run)),
+  deleteRun:(taskId,id,expected)=>write(()=>{
+   version(get('tasks',taskId),expected,'task_changed');
+   const r=get('runs',id);if(r.taskId!==taskId)fail('run_not_found',404);
+   if(live(r))fail('operation_busy',409);
+   return remove('runs',id);
+  }),
+  exportPrivate:()=>write(exportPrivate),
+  importPrivate:data=>write(()=>importPrivate(data))
  };
+}
+
+// Pure validation is shared by offline package inspection, opening and replacement.
+// Historical objects stand alone and may intentionally refer to catalog IDs since removed.
+export function validatePrivateSnapshot(data){
+ try{
+  keys(data,['schemaVersion','settings',...tables],'invalid_snapshot');
+  if(data.schemaVersion!==schemaVersion)invalid();
+  settings(data.settings);
+  const index={};
+  for(const table of tables){
+   const values=data[table];if(!Array.isArray(values))invalid();
+   index[table]=new Map();
+   for(const value of values){
+    parseId(value.id);
+    if(index[table].has(value.id))invalid();
+    index[table].set(value.id,value);
+   }
+  }
+  function get(table,id){
+   const value=index[table].get(id);if(!value)invalid();
+   return value;
+  }
+  function point(source){
+   if(source.type!=='duplicity-point')return;
+   const g=get('generations',source.ext.generationId);
+   if(g.taskId!==source.ext.sourceTaskId||get('tasks',g.taskId).type!=='backup'||g.targetSnapshot.type!=='duplicity')invalid();
+  }
+  for(const remote of data.remoteConfigs){
+   keys(remote,['id','config'],'invalid_snapshot');
+   if(parseRclone(remote.config,remote.id,{allowIncomplete:true}).sections.size!==1)invalid();
+  }
+  for(const table of Object.keys(parse))for(const value of data[table])validateEntity(table,value);
+  for(const source of data.sources)point(source);
+  const resolve=p=>expand(p,n=>get('processors',n.processorId));
+  for(const p of data.processors)resolve(p);
+  for(const target of data.targets)if(target.ext.location?.kind==='rclone')get('remoteConfigs',target.ext.location.remote);
+  for(const g of data.generations){
+   validateGeneration(g,get('tasks',g.taskId));
+   for(const binding of g.sourcesSnapshot)point(binding.source);
+  }
+  for(const task of data.tasks){
+   const {id,revision:rev,executionRevision,scheduleRevision,executionUid,generationId,...body}=task;
+   revision(rev);revision(executionRevision);revision(scheduleRevision);
+   if(executionUid!==undefined&&(!Number.isSafeInteger(executionUid)||executionUid<0))invalid();
+   if(!equal(parseTask(body),body))invalid();
+   const g=get('generations',generationId);
+   if(g.taskId!==id)invalid();
+   const current={
+    sourcesSnapshot:task.ext.sources.map(b=>({...b,source:get('sources',b.sourceId)})),
+    processorSnapshot:resolve(get('processors',task.processorId)),targetSnapshot:get('targets',task.targetId)
+   };
+   const loc=current.targetSnapshot.ext.location;
+   if(loc?.kind==='rclone')current.remoteConfig=get('remoteConfigs',loc.remote).config;
+   capabilities(task,current);
+   if(!equal(content(g),content(current)))invalid();
+  }
+  return data;
+ }catch{invalid();}
 }

@@ -1,0 +1,234 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {DatabaseSync} from 'node:sqlite';
+import {createStore} from './backup-store.mjs';
+import {entity,chain,directory,local,duplicity,backupEntities,taskBody} from './test-fixtures/entities.mjs';
+
+async function fixture(t){
+ const stateDir=await fs.mkdtemp(join(tmpdir(),'entity-test-'));
+ const store=createStore({stateDir});
+ t.after(async()=>{await store.close();await fs.rm(stateDir,{recursive:true,force:true});});
+ return store;
+}
+
+test('old or unknown databases are refused byte for byte, with no backup or migration',async t=>{
+ for(const version of [1,2,4]){
+  const store=await fixture(t),file=join(store.stateDir,'backup.sqlite');
+  const db=new DatabaseSync(file);
+  db.exec('CREATE TABLE tasks(id TEXT PRIMARY KEY,body TEXT NOT NULL); PRAGMA user_version='+version);
+  db.close();await fs.chmod(file,0o600);
+  const original=await fs.readFile(file);
+  await assert.rejects(store.init(),{code:'storage_unavailable'});
+  assert.deepEqual(await fs.readFile(file),original);
+  assert.deepEqual(await fs.readdir(store.stateDir),['backup.sqlite']);
+ }
+});
+
+test('legacy fields and unsupported ext are rejected even on otherwise valid requests',async t=>{
+ const store=await fixture(t);
+ await assert.rejects(store.createTarget({kind:'local',name:'x',shareId:'x',path:''}),{code:'invalid_target'});
+ for(const field of ['kind','path','url','credentials','config'])await assert.rejects(store.createTarget({...local(),[field]:'x'}),{code:'invalid_target'});
+ const {body}=await backupEntities(store);
+ for(const field of ['source','shareId','options','config'])await assert.rejects(store.createTask({...body,[field]:'x'}),{code:'invalid_task'});
+ await assert.rejects(store.createSource(entity('directory',{path:'',shareId:'x',schemaVersion:2})),{code:'invalid_source'});
+ await assert.rejects(store.createProcessor(entity('nop',{command:'echo'})),{code:'invalid_processor'});
+});
+
+test('ordered repeated source bindings reject root and ancestor conflicts, traversal and dangling references',async t=>{
+ const store=await fixture(t),{source,body,task}=await backupEntities(store);
+ const sources=['z','a/b'].map(mountPath=>({sourceId:source.id,mountPath}));
+ const edit=bindings=>store.updateTask(task.id,{...body,expectedRevision:1,ext:{schemaVersion:1,sources:bindings}});
+ for(const path of ['z','z/child','../unsafe','/abs',''])await assert.rejects(edit([sources[0],{sourceId:source.id,mountPath:path}]));
+ await assert.rejects(edit([]));
+ await assert.rejects(edit([{sourceId:'missing',mountPath:''}]),{code:'source_not_found'});
+ const next=await edit(sources);
+ assert.deepEqual(next.ext.sources,sources);
+ const snapshot=await store.resolveGeneration(task.id);
+ assert.deepEqual(snapshot.sourcesSnapshot.map(b=>[b.mountPath,b.source.ext.path]),[['z','photos'],['a/b','photos']]);
+ await assert.rejects(edit(sources),{code:'task_changed'});
+ await assert.rejects(store.deleteSource(source.id,1),{code:'source_in_use'});
+ await store.deleteTask(task.id,next.revision);
+ await store.deleteSource(source.id,1);
+ assert.deepEqual(await store.listSources(),[]);
+});
+
+test('processor DAG validates cycles, node uniqueness, references, composition and expansion limits atomically',async t=>{
+ const store=await fixture(t),nop=await store.createProcessor(entity('nop'));
+ const nested=await store.createProcessor(chain(nop.id,nop.id)),outer=await store.createProcessor(chain(nested.id));
+ await assert.rejects(store.deleteProcessor(nop.id,1),{code:'processor_in_use'});
+ await assert.rejects(store.updateProcessor(nested.id,{...chain(outer.id),expectedRevision:1}),{code:'processor_cycle'});
+ await assert.rejects(store.createProcessor(chain('missing')),{code:'processor_not_found'});
+ const duplicate=chain(nop.id,nop.id);duplicate.ext.nodes[1].nodeId='node-0';
+ await assert.rejects(store.createProcessor(duplicate),{code:'invalid_processor'});
+ const gzip=await store.createProcessor(entity('compression',{algorithm:'gzip',direction:'compress'}));
+ const dup=await store.createProcessor(duplicity());
+ await assert.rejects(store.createProcessor(chain(dup.id,gzip.id)),{code:'incompatible_processor'});
+ await assert.rejects(store.createProcessor(chain(...Array(64).fill(nested.id))),{code:'processor_limit'});
+ assert.equal((await store.resolveProcessor(nested.id)).revision,1);
+ await store.deleteProcessor(outer.id,1);await store.deleteProcessor(nested.id,1);await store.deleteProcessor(nop.id,1);
+ assert.deepEqual((await store.listProcessors()).map(p=>p.type),['compression','duplicity']);
+});
+
+test('nested edits replace every dependent content generation and leave admitted and historical credentials intact',async t=>{
+ const store=await fixture(t),source=await store.createSource(entity('self-config',{scope:'complete-takeover'}));
+ const archive=await store.createProcessor(entity('archive',{format:'json',direction:'pack'}));
+ const encryption=credential=>entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential});
+ const cipher=await store.createProcessor(encryption('SECRET'));
+ const inner=await store.createProcessor(chain(cipher.id)),root=await store.createProcessor(chain(archive.id,inner.id));
+ const target=await store.createTarget(entity('download',{fileName:'setup.bin'}));
+ const create=()=>store.createTask(taskBody(source.id,root.id,target.id,{type:'export-config'}));
+ const tasks=[await create(),await create()];
+ await assert.rejects(store.deleteProcessor(root.id,1),{code:'processor_in_use'});
+ const admitted=await store.resolveExecution(tasks[0].id);
+ const secret=g=>g.processorSnapshot.ext.nodes[1].processor.ext.nodes[0].processor.ext.credential;
+ await store.updateProcessor(cipher.id,{...encryption(undefined),name:'renamed',expectedRevision:1});
+ assert.equal((await store.resolveTask(tasks[0].id)).generationId,tasks[0].generationId);
+ await store.updateProcessor(cipher.id,{...encryption('NEW-SECRET'),expectedRevision:2});
+ for(const task of tasks){
+  const fresh=await store.resolveGeneration(task.id);
+  assert.notEqual(fresh.id,task.generationId);
+  assert.equal(secret(fresh),'NEW-SECRET');
+  assert.equal(secret(await store.resolveGeneration(task.id,task.generationId)),'SECRET');
+  assert.doesNotMatch(JSON.stringify([cipher,await store.listProcessors(),await store.generations(task.id),await store.listTasks()]),/SECRET/);
+ }
+ assert.equal(secret(admitted.generation),'SECRET');
+ const copy=await fixture(t);await copy.importPrivate(await store.exportPrivate());
+ assert.equal(secret(await copy.resolveGeneration(tasks[0].id,tasks[0].generationId)),'SECRET');
+});
+
+test('source edits propagate, metadata stays in the same generation and invalid task capabilities roll back',async t=>{
+ const store=await fixture(t),{source,task,processor,body}=await backupEntities(store);
+ await store.updateSource(source.id,{...directory(),name:'renamed',expectedRevision:1});
+ assert.equal((await store.resolveTask(task.id)).generationId,task.generationId);
+ await store.updateSource(source.id,{...directory('new'),expectedRevision:2});
+ const current=await store.resolveTask(task.id);
+ assert.notEqual(current.generationId,task.generationId);
+ await assert.rejects(store.updateSource(source.id,{...directory('stale'),expectedRevision:2}),{code:'source_changed'});
+ await assert.rejects(store.updateProcessor(processor.id,{...entity('nop'),expectedRevision:1}));
+ await assert.rejects(store.createTask({...body,retention:{mode:'files',count:2}}),{code:'invalid_retention'});
+ assert.equal((await store.resolveProcessor(processor.id)).type,'duplicity');
+ assert.equal((await store.generations(task.id)).length,2);
+});
+
+test('restore source pins a matching backup generation, and blocks deletion until unbound',async t=>{
+ const store=await fixture(t),{task}=await backupEntities(store);
+ const point=sourceTaskId=>entity('duplicity-point',{sourceTaskId,generationId:task.generationId,point:'20251231T111111Z'});
+ const other=await backupEntities(store);
+ await assert.rejects(store.createSource(point(other.task.id)),{code:'generation_not_found'});
+ const source=await store.createSource(point(task.id)),nop=await store.createProcessor(entity('nop'));
+ const target=await store.createTarget(entity('directory',{shareId:'out',path:'new',mode:'create-new'}));
+ const restore=await store.createTask(taskBody(source.id,nop.id,target.id,{type:'restore'}));
+ assert.equal((await store.resolveExecution(restore.id)).sourceGeneration.id,task.generationId);
+ await assert.rejects(store.deleteTask(task.id,1),{code:'task_in_use'});
+ await store.deleteTask(restore.id,1);await store.deleteSource(source.id,1);await store.deleteTask(task.id,1);
+});
+
+test('private import validates historical definitions and live graph before replacement, pauses schedules and omits active work',async t=>{
+ const store=await fixture(t),copy=await fixture(t);
+ const {task}=await backupEntities(store);
+ await store.saveSchedule(task.id,{mode:'cron',timeZone:'UTC',expression:'0 0 * * *',enabled:true},1,1000);
+ await store.saveSettings({scheduledConcurrency:4});
+ await store.saveRun({id:'active',kind:'backup',taskId:task.id,generationId:task.generationId,state:'queued'});
+ const data=await store.exportPrivate();
+ assert.doesNotMatch(JSON.stringify(data),/"active"/);
+ const original=await backupEntities(copy);
+ for(const mutate of [
+  v=>v.schemaVersion=2,v=>v.sources=[],v=>v.processors.push(v.processors[0]),v=>v.generations[0].processorSnapshot.type='shell',
+  v=>v.tasks[0].id='../outside',v=>v.tasks[0].ext.sources[0].mountPath='../outside',v=>v.generations[0].targetSnapshot.ext.location.path='../escape',
+  v=>v.generations[0].sourcesSnapshot[0].source.ext.path='different',v=>v.tasks[0].generationId='missing'
+ ]){
+  const invalid=structuredClone(data);mutate(invalid);
+  await assert.rejects(copy.importPrivate(invalid));
+  assert.equal((await copy.listTasks())[0].id,original.task.id);
+ }
+ await copy.importPrivate(data);
+ assert.equal((await copy.resolveTask(task.id)).schedule.enabled,false);
+ assert.equal((await copy.settings()).scheduledConcurrency,4);
+ assert.deepEqual(await copy.listRuns(task.id),[]);
+ await assert.rejects(store.importPrivate(data),{code:'operation_busy'});
+});
+
+test('admission keeps a private generation and policy snapshot while public runs expose no credential material',async t=>{
+ const store=await fixture(t);
+ const {task}=await backupEntities(store,{processor:duplicity({encryption:{enabled:true,credential:'PRIVATE'}})});
+ const run={id:'job',state:'queued',taskId:task.id,generationId:task.generationId,kind:'backup',trigger:'manual'};
+ await store.saveRun(run);
+ await store.saveTaskSettings(task.id,{expectedRevision:1,execution:{timeoutSeconds:10,overlapPolicy:'skip'}});
+ await store.saveRun({...run,state:'running'});
+ const [saved]=await store.listRuns(task.id);
+ assert.equal(saved.executionSnapshot.execution.timeoutSeconds,21600);
+ assert.equal(saved.executionSnapshot.generationId,task.generationId);
+ assert.doesNotMatch(JSON.stringify([saved,await store.listTasks()]),/PRIVATE/);
+ await assert.rejects(store.deleteRun(task.id,run.id,2),{code:'operation_busy'});
+ await assert.rejects(store.deleteTask(task.id,2),{code:'operation_busy'});
+ const other=await backupEntities(store);
+ await assert.rejects(store.saveRun({...run,taskId:other.task.id}),{code:'generation_not_found'});
+ await store.saveRun({...run,state:'succeeded'});
+ await store.deleteRun(task.id,run.id,2);
+ assert.deepEqual(await store.listRuns(task.id),[]);
+});
+
+test('configuration export requires the complete encrypted recipe and rejects plaintext publication',async t=>{
+ const store=await fixture(t);
+ const source=await store.createSource(entity('self-config',{scope:'complete-takeover'}));
+ const target=await store.createTarget(entity('file',{location:local().ext.location}));
+ const archive=await store.createProcessor(entity('archive',{format:'json',direction:'pack'}));
+ const gzip=await store.createProcessor(entity('compression',{algorithm:'gzip',direction:'compress'}));
+ const encrypt=await store.createProcessor(entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential:'SECRET'}));
+ const task=processor=>taskBody(source.id,processor.id,target.id,{type:'export-config',retention:{mode:'files',count:2}});
+ await assert.rejects(store.createTask(task(archive)),{code:'incompatible_processor'});
+ const recipe=await store.createProcessor(chain(archive.id,gzip.id,encrypt.id));
+ assert.equal((await store.createTask(task(recipe))).retention.count,2);
+ await assert.rejects(store.createTask({...task(recipe),type:'backup'}));
+});
+
+test('offline snapshot validation rejects invalid references without a live store',async t=>{
+ const {validatePrivateSnapshot}=await import('./backup-store.mjs');
+ const store=await fixture(t);
+ await backupEntities(store);
+ const data=await store.exportPrivate();
+ await store.close();
+ assert.deepEqual(validatePrivateSnapshot(data),data);
+ data.tasks[0].processorId='missing';
+ assert.throws(()=>validatePrivateSnapshot(data),{code:'invalid_snapshot'});
+});
+
+test('optional nop steps preserve encrypted export semantics and credentials must fit the package byte limit',async t=>{
+ const store=await fixture(t);
+ const nop=await store.createProcessor(entity('nop'));
+ const archive=await store.createProcessor(entity('archive',{format:'json',direction:'pack'}));
+ const encryption=credential=>entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential});
+ const cipher=await store.createProcessor(encryption('ok'));
+ const recipe=await store.createProcessor(chain(nop.id,archive.id,nop.id,cipher.id));
+ const target=await store.createTarget(entity('download',{fileName:'config'}));
+ const source=await store.createSource(entity('self-config',{scope:'complete-takeover'}));
+ await store.createTask(taskBody(source.id,recipe.id,target.id,{type:'export-config'}));
+ await assert.rejects(store.createProcessor(encryption('密'.repeat(1400))),{code:'credential_missing'});
+});
+
+test('runs reject embedded private generation details before exposing history',async t=>{
+ const store=await fixture(t),{task}=await backupEntities(store,{processor:duplicity({encryption:{enabled:true,credential:'SECRET'}})});
+ const generation=await store.resolveGeneration(task.id);
+ await assert.rejects(store.saveRun({id:'bad',taskId:task.id,generationId:generation.id,kind:'backup',state:'succeeded',result:{generation}}),{code:'invalid_run'});
+ assert.deepEqual(await store.listRuns(task.id),[]);
+});
+
+test('draft remotes survive offline import but cannot back a generation without inline known hosts',async t=>{
+ const store=await fixture(t);
+ const snapshot=await store.exportPrivate();
+ snapshot.remoteConfigs=[{id:'draft',config:'[draft]\ntype = sftp\nhost = host\n'}];
+ await store.importPrivate(snapshot);
+ assert.deepEqual((await store.exportPrivate()).remoteConfigs,snapshot.remoteConfigs);
+ const target=entity('duplicity',{location:{kind:'rclone',remote:'draft',path:'backup'}});
+ await assert.rejects(store.createTarget(target),{code:'rclone_not_ready'});
+});
+
+test('expired remote cache entries are not exported once removed from the available catalog',async t=>{
+ const store=await fixture(t);
+ await store.setRemoteConfigs(new Map([['old','[old]\ntype = s3\nsecret_access_key = EXPIRED']]));
+ await store.setRemoteConfigs(new Map());
+ assert.deepEqual((await store.exportPrivate()).remoteConfigs,[]);
+});

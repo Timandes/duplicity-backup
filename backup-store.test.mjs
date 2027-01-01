@@ -5,44 +5,71 @@ import os from 'node:os';
 import {join} from 'node:path';
 import {createStore} from './backup-store.mjs';
 async function fixture(t){const root=await fs.mkdtemp(join(os.tmpdir(),'db-store-'));const store=createStore({stateDir:join(root,'state')});await store.init();t.after(async()=>{await store.close();await fs.rm(root,{recursive:true,force:true});});return {store,root};}
-const target={name:'本地',kind:'local',shareId:'share-a',path:'archive'};
-const task=t=>({name:'照片',shareId:'share-a',source:'photos',targetId:t.id,options:{encryption:true,passphrase:'SECRET'}});
+import {entity,local,duplicity,backupEntities} from './test-fixtures/entities.mjs';
 test('state stores secrets privately and keeps old generation after an option change',async t=>{
- const {store,root}=await fixture(t);const a=await store.createTarget(target),b=await store.createTask(task(a));
- assert.equal(JSON.stringify(b).includes('SECRET'),false);
- const old=await store.resolveGeneration(b.id,b.generationId);assert.equal(old.options.passphrase,'SECRET');
- const changed=await store.updateTask(b.id,{...task(a),source:'new',options:{encryption:true},expectedRevision:b.revision});
- assert.notEqual(changed.generationId,b.generationId);
- assert.equal((await store.resolveGeneration(b.id,b.generationId)).source,'photos');
- assert.equal((await store.resolveGeneration(b.id,changed.generationId)).options.passphrase,'SECRET');
+ const {store,root}=await fixture(t);
+ const {task,processor}=await backupEntities(store,{processor:duplicity({encryption:{enabled:true,credential:'SECRET'}})});
+ assert.doesNotMatch(JSON.stringify([task,processor,await store.generations(task.id)]),/SECRET/);
+ const old=await store.resolveGeneration(task.id);assert.equal(old.processorSnapshot.ext.encryption.credential,'SECRET');
+ await store.updateProcessor(processor.id,{...duplicity({volumeSizeMiB:300,encryption:{enabled:true}}),expectedRevision:1});
+ const changed=await store.resolveGeneration(task.id);
+ assert.notEqual(changed.id,old.id);
+ assert.equal((await store.resolveGeneration(task.id,old.id)).processorSnapshot.ext.volumeSizeMiB,200);
+ assert.equal(changed.processorSnapshot.ext.encryption.credential,'SECRET');
  assert.equal((await fs.stat(join(root,'state'))).mode&0o777,0o700);
  assert.equal((await fs.stat(join(root,'state','backup.sqlite'))).mode&0o777,0o600);
 });
 test('target edits preserve old location and referenced targets cannot be removed',async t=>{
- const {store}=await fixture(t);const a=await store.createTarget(target),b=await store.createTask(task(a));
- await store.updateTarget(a.id,{...target,path:'new-archive',expectedRevision:a.revision});
+ const {store}=await fixture(t);const {target:a,task:b,body}=await backupEntities(store);
+ await store.updateTarget(a.id,{...local('new-archive'),expectedRevision:a.revision});
  const updated=(await store.listTasks())[0];assert.notEqual(updated.generationId,b.generationId);
- assert.equal((await store.resolveGeneration(b.id,b.generationId)).target.path,'archive');
+ assert.equal((await store.resolveGeneration(b.id,b.generationId)).targetSnapshot.ext.location.path,'archive');
  await assert.rejects(store.deleteTarget(a.id,2),{code:'target_in_use'});
- await assert.rejects(store.updateTask(b.id,{...task(a),expectedRevision:b.revision}),{code:'task_changed'});
+ await assert.rejects(store.updateTask(b.id,{...body,expectedRevision:b.revision}),{code:'task_changed'});
  await store.deleteTask(updated.id,updated.revision);await store.deleteTarget(a.id,2);assert.deepEqual(await store.listTasks(),[]);
 });
 test('name edits preserve generation, failures persist, running records become interrupted on restart',async t=>{
- const {store,root}=await fixture(t);const a=await store.createTarget(target),b=await store.createTask(task(a));
- const updated=await store.updateTask(b.id,{...task(a),name:'新名',expectedRevision:1});assert.equal(updated.generationId,b.generationId);
+ const {store,root}=await fixture(t);const {task:b,body}=await backupEntities(store);
+ const updated=await store.updateTask(b.id,{...body,name:'新名',expectedRevision:1});assert.equal(updated.generationId,b.generationId);
  await store.saveRun({id:'run-a',taskId:b.id,generationId:b.generationId,kind:'backup',state:'running',startedAt:new Date().toISOString()});
  await store.close();const reopened=createStore({stateDir:join(root,'state')});t.after(()=>reopened.close());await reopened.init();assert.equal((await reopened.listRuns(b.id))[0].state,'interrupted');
+ assert.equal((await reopened.resolveGeneration(b.id)).sourcesSnapshot[0].source.ext.path,'photos');
 });
 test('corrupt database and symlink are rejected without resetting data',async t=>{
  const root=await fs.mkdtemp(join(os.tmpdir(),'db-corrupt-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
  await fs.writeFile(join(root,'backup.sqlite'),'not a database',{mode:0o600});const store=createStore({stateDir:root});t.after(()=>store.close());await assert.rejects(store.init(),{code:'storage_unavailable'});assert.equal(await fs.readFile(join(root,'backup.sqlite'),'utf8'),'not a database');
 });
 test('changing a rclone endpoint preserves old location while rotating its password keeps identity',async t=>{
- const {store}=await fixture(t);const remote={name:'云端',kind:'rclone',remote:'cloud',path:'bucket/backups',config:'[cloud]\ntype=s3\nendpoint=https://old.example.com\nsecret_access_key=OLD'};
- const a=await store.createTarget(remote),b=await store.createTask(task(a));
- await store.updateTarget(a.id,{...remote,config:remote.config.replace('OLD','ROTATED'),expectedRevision:1});assert.equal((await store.listTasks())[0].generationId,b.generationId);
- await store.updateTarget(a.id,{...remote,config:remote.config.replace('old.example.com','new.example.com'),expectedRevision:2});
- const updated=(await store.listTasks())[0];assert.notEqual(updated.generationId,b.generationId);assert.match((await store.resolveGeneration(b.id,b.generationId)).target.config,/old\.example\.com/);
+ const {store}=await fixture(t);const target=entity('duplicity',{location:{kind:'rclone',remote:'cloud',path:'bucket/backups'}});
+ const config='[cloud]\ntype=s3\nendpoint=https://old.example.com\nsecret_access_key=OLD';
+ const sync=value=>store.setRemoteConfigs(new Map([['cloud',value]]));
+ await assert.rejects(sync(config+'\n[other]\ntype=s3'));
+ await assert.rejects(sync('[cloud]\ntype=sftp\nhost=x\nknown_hosts_file=/private'));
+ await sync(config);
+ const {task:b}=await backupEntities(store,{target});
+ await sync(config.replace('OLD','ROTATED'));assert.equal((await store.listTasks())[0].generationId,b.generationId);
+ await sync(config.replace('old.example.com','new.example.com'));
+ const updated=(await store.listTasks())[0];assert.notEqual(updated.generationId,b.generationId);
+ const g=await store.resolveGeneration(b.id,b.generationId);
+ assert.match(g.remoteConfig,/old\.example\.com/);assert.match(g.remoteConfig,/ROTATED/);
+ assert.doesNotMatch(JSON.stringify([await store.listTargets(),await store.generations(b.id)]),/ROTATED|OLD|secret_access_key/);
+});
+test('native credentials rotate only on the same connection and never appear in listings',async t=>{
+ const {store}=await fixture(t);
+ const target=(username,password)=>entity('duplicity',{location:{kind:'native',url:'webdavs://host/path',credentials:{username,password}}});
+ const {task, target:a}=await backupEntities(store,{target:target('user','OLD')});
+ await store.updateTarget(a.id,{...target('user','ROTATED'),expectedRevision:1});
+ assert.equal((await store.resolveGeneration(task.id)).id,task.generationId);
+ await store.updateTarget(a.id,{...target('other','NEW'),expectedRevision:2});
+ assert.notEqual((await store.resolveGeneration(task.id)).id,task.generationId);
+ assert.equal((await store.resolveGeneration(task.id,task.generationId)).targetSnapshot.ext.location.credentials.password,'ROTATED');
+ assert.doesNotMatch(JSON.stringify([await store.listTargets(),await store.generations(task.id)]),/ROTATED|OLD|NEW/);
+});
+test('unsafe state file links, modes and replacement inodes are rejected',async t=>{
+ for(const mutate of [f=>fs.chmod(f,0o644),f=>fs.link(f,f+'.link'),async f=>{await fs.rename(f,f+'.orig');await fs.symlink(f+'.orig',f);},async f=>{await fs.rename(f,f+'.orig');await fs.copyFile(f+'.orig',f);}]){
+  const {store}=await fixture(t);await mutate(join(store.stateDir,'backup.sqlite'));
+  await assert.rejects(store.listSources(),{code:'storage_unavailable'});
+ }
 });
 test('new private directories remain usable under the gateway 0177 creation mask',async t=>{
  const {spawnSync}=await import('node:child_process');const {pathToFileURL}=await import('node:url');
@@ -50,4 +77,4 @@ test('new private directories remain usable under the gateway 0177 creation mask
  const script=`process.umask(0o177);const {createStore}=await import(${JSON.stringify(pathToFileURL(join(process.cwd(),'backup-store.mjs')).href)});const store=createStore({stateDir:${JSON.stringify(join(root,'state'))}});await store.init();await store.close();`;
  const result=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);
 });
-test('query history does not hide the last backup cleanup warning',async t=>{const {store}=await fixture(t);const a=await store.createTarget(target),b=await store.createTask(task(a));await store.saveRun({id:'backup-warning',taskId:b.id,generationId:b.generationId,kind:'backup',state:'succeeded',retention:{state:'warning',detail:'retention_uncertain'}});await store.saveRun({id:'query',taskId:b.id,generationId:b.generationId,kind:'points',state:'succeeded'});assert.equal((await store.listTasks())[0].lastRun.id,'backup-warning');});
+test('query history does not hide the last backup cleanup warning',async t=>{const {store}=await fixture(t);const {task:b}=await backupEntities(store);await store.saveRun({id:'backup-warning',taskId:b.id,generationId:b.generationId,kind:'backup',state:'succeeded',retention:{state:'warning',detail:'retention_uncertain'}});await store.saveRun({id:'query',taskId:b.id,generationId:b.generationId,kind:'points',state:'succeeded'});assert.equal((await store.listTasks())[0].lastRun.id,'backup-warning');});

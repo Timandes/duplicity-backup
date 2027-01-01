@@ -1,39 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseTarget,parseOptions,publicTarget} from './backup-model.mjs';
-const local={name:'本地',kind:'local',shareId:'share-a',path:'backup'};
+import * as model from './backup-model.mjs';
+import {entity,local,duplicity} from './test-fixtures/entities.mjs';
+const location=location=>entity('duplicity',{location});
+const native=(url,credentials={})=>location({kind:'native',url,credentials});
+const remote=path=>location({kind:'rclone',remote:'cloud',path});
+const {parseTarget,publicTarget,parseRclone}=model;
 test('local targets reject traversal, commands and unexpected keys',()=>{
- assert.equal(parseTarget(local).path,'backup');
- for(const patch of [{path:'../secret'},{path:'/etc'},{command:'id'},{kind:'bad'}])assert.throws(()=>parseTarget({...local,...patch}));
+ assert.equal(parseTarget(local()).ext.location.path,'archive');
+ for(const patch of [{path:'../secret'},{path:'/etc'},{command:'id'},{kind:'bad'}])assert.throws(()=>parseTarget(location({...local().ext.location,...patch})));
 });
 test('native targets exclude passwords from URL and require supported verified protocols',()=>{
- assert.equal(parseTarget({name:'S3',kind:'native',url:'s3://bucket/path',credentials:{accessKey:'key',secretKey:'secret'}}).url,'s3://bucket/path');
- for(const url of ['file:///etc','sftp://u:secret@host/data','http://host/a','s3://bucket/../bad'])assert.throws(()=>parseTarget({kind:'native',name:'a',url,credentials:{}}));
+ const target=parseTarget(native('s3://bucket/path',{accessKey:'key',secretKey:'SECRET'}));
+ assert.equal(target.ext.location.url,'s3://bucket/path');
+ assert.doesNotMatch(JSON.stringify(publicTarget(target)),/SECRET/);
+ for(const url of ['file:///etc','sftp://u:secret@host/data','http://host/a','s3://bucket/../bad','sftp://host/data'])assert.throws(()=>parseTarget(native(url)));
 });
-test('rclone configuration uses an explicit network backend and field allowlist',()=>{
- const target=parseTarget({name:'云端',kind:'rclone',remote:'cloud',path:'backup',config:'[cloud]\ntype = s3\nprovider = Minio\naccess_key_id = key\nsecret_access_key = SECRET\nendpoint = https://s3.example.com\n'});
- assert.equal(publicTarget(target).config,undefined);
- assert.equal(JSON.stringify(publicTarget(target)).includes('SECRET'),false);
- for(const config of ['[cloud]\ntype=local','[cloud]\ntype=alias\nremote=/etc','[cloud]\ntype=s3\ncredential_process=id','[cloud]\ntype=sftp\nkey_file=/etc/key','[cloud]\ntype=s3\nendpoint=http://insecure','[cloud]\ntype=sftp\nhost=x\npass=x'])assert.throws(()=>parseTarget({name:target.name,kind:target.kind,remote:target.remote,path:target.path,config}),{code:'invalid_rclone_config'});
+test('rclone config is private, restricted to explicit network backends and forbidden on target input',()=>{
+ const config='[cloud]\ntype = s3\nprovider = Minio\naccess_key_id = key\nsecret_access_key = SECRET\nendpoint = https://s3.example.com\n';
+ assert.deepEqual(parseRclone(config,'cloud').remotes,['cloud']);
+ assert.throws(()=>parseTarget(location({...remote('backup').ext.location,config})));
+ for(const invalid of ['[cloud]\ntype=local','[cloud]\ntype=alias\nremote=/etc','[cloud]\ntype=s3\ncredential_process=id','[cloud]\ntype=sftp\nkey_file=/etc/key','[cloud]\ntype=s3\nendpoint=http://insecure','[cloud]\ntype=sftp\nhost=x\npass=x'])assert.throws(()=>parseRclone(invalid,'cloud'),{code:'invalid_rclone_config'});
 });
-test('options validate encryption and volume and full backup interval',()=>{
- assert.equal(parseOptions({}).fullIfOlderThan,'1W');
- assert.throws(()=>parseOptions({encryption:true}));
- assert.equal(parseOptions({encryption:true,passphrase:'SECRET'}).passphrase,'SECRET');
- for(const opts of [{volumeSize:0},{fullIfOlderThan:'--force'},{compression:'false'},{extra:'--force'}])assert.throws(()=>parseOptions(opts));
+test('duplicity processors validate encryption, volume, mode and full backup interval',()=>{
+ const {parseProcessor,publicProcessor}=model;
+ assert.equal(parseProcessor(duplicity()).ext.fullIfOlderThan,'1W');
+ assert.throws(()=>parseProcessor(duplicity({encryption:{enabled:true}})),{code:'credential_missing'});
+ const p=parseProcessor(duplicity({encryption:{enabled:true,credential:'SECRET'}}));
+ assert.equal(p.ext.encryption.credential,'SECRET');
+ assert.deepEqual(publicProcessor(p).ext.encryption,{enabled:true,credentialConfigured:true});
+ for(const patch of [{volumeSizeMiB:0},{mode:'auto'},{fullIfOlderThan:'--force'},{compression:'false'},{extra:'--force'}])assert.throws(()=>parseProcessor(duplicity(patch)));
+});
+test('only registered algorithms, valid parameters and safe names are accepted',()=>{
+ assert.equal(model.parseSource(entity('file',{input:{kind:'shared-file',shareId:'in',path:'a'}})).ext.input.path,'a');
+ assert.throws(()=>model.parseSource(entity('file',{input:{kind:'shared-file',shareId:'in',path:''}})));
+ for(const bad of [entity('compression',{algorithm:'shell',direction:'compress'}),entity('compression',{algorithm:'gzip',direction:'compress',level:10}),entity('archive',{format:'exec',direction:'pack'}),entity('encryption',{format:'unknown',direction:'encrypt',credential:'secret'})])assert.throws(()=>model.parseProcessor(bad));
+ for(const name of ['../unsafe','dir/file','-option'])assert.throws(()=>parseTarget(entity('download',{fileName:name})));
 });
 test('rclone paths cannot inject flags into upstream rclone shlex invocations',()=>{
- assert.throws(()=>parseTarget({name:'remote',kind:'rclone',remote:'cloud',config:'[cloud]\ntype=s3',path:"backup' --config /etc/file '"}),{code:'invalid_path'});
+ assert.throws(()=>parseTarget(remote("backup' --config /etc/file '")),{code:'invalid_path'});
 });
 test('remote URL syntax cannot absorb the per-task repository suffix',()=>{
- for(const path of ['backups?query','backups#fragment','backups%27','backups%2fother'])assert.throws(()=>parseTarget({name:'r',kind:'rclone',remote:'cloud',config:'[cloud]\ntype=s3',path}),{code:'invalid_path'});
- for(const url of ['s3://bucket/backups?','s3://bucket/backups#'])assert.throws(()=>parseTarget({name:'r',kind:'native',url,credentials:{}}),{code:'invalid_target'});
+ for(const path of ['backups?query','backups#fragment','backups%27','backups%2fother'])assert.throws(()=>parseTarget(remote(path)),{code:'invalid_path'});
+ for(const url of ['s3://bucket/backups?','s3://bucket/backups#'])assert.throws(()=>parseTarget(native(url)),{code:'invalid_target'});
 });
 test('target names are optional, default to the location, and trim explicit names',()=>{
- assert.equal(parseTarget({...local,name:''}).name,'share-a/backup');
- assert.equal(parseTarget({...local,name:'  '}).name,'share-a/backup');
- assert.equal(parseTarget({kind:'native',url:'s3://bucket/path'}).name,'s3://bucket/path');
- assert.equal(parseTarget({kind:'rclone',remote:'cloud',path:'backup',config:'[cloud]\ntype=s3'}).name,'cloud:/backup');
- assert.equal(parseTarget({...local,name:'  archive  '}).name,'archive');
- for(const name of [null,42,'a'.repeat(261),'\n'])assert.throws(()=>parseTarget({...local,name}),{code:'invalid_target'});
+ assert.equal(parseTarget({...local(),name:''}).name,'share-a/archive');
+ assert.equal(parseTarget({...local(),name:'  '}).name,'share-a/archive');
+ assert.equal(parseTarget({...native('s3://bucket/path'),name:undefined}).name,'s3://bucket/path');
+ assert.equal(parseTarget({...remote('backup'),name:undefined}).name,'cloud:/backup');
+ assert.equal(parseTarget({...local(),name:'  archive  '}).name,'archive');
+ for(const name of [null,42,'a'.repeat(261),'\n'])assert.throws(()=>parseTarget({...local(),name}),{code:'invalid_target'});
 });
