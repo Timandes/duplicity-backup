@@ -1,5 +1,7 @@
-import {inspectRcloneSection,rcloneSftpFixed} from './backup-rclone-schema.mjs';
-import {parseRcloneFile} from './backup-rclone-format.mjs';
+import {inspectRcloneSection} from './backup-rclone-schema.mjs';
+import {rcloneDataIdentity,refreshRcloneCredentials} from './backup-rclone-identity.mjs';
+import {parseRemoteReferences} from './backup-rclone-dependencies.mjs';
+import {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
 import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
 export function fail(code,status=400){throw Object.assign(new Error(code),{code,status});}
 export function keys(value,allowed,code='invalid_target'){
@@ -47,19 +49,28 @@ export function parseTarget(body,old){
  return named({kind,url:raw.replace(/\/$/,''),credentials});
 }
 export function publicTarget(target){const {credentials,config,rcloneManaged,...safe}=target;return {...safe,credentialConfigured:target.kind==='local'||target.kind==='rclone'&&!!config||target.kind==='native'&&!!credentials,remotes:target.remotes};}
-const rcloneSecrets=['access_key_id','secret_access_key','session_token','pass','bearer_token','known_hosts'];
-const rcloneRuntimeOptions=['env_auth',...Object.keys(rcloneSftpFixed)];
-function rcloneConnection(target){const fields=parseRclone(target.config,target.remote).sections.get(target.remote);return JSON.stringify(Object.fromEntries(Object.entries(fields).filter(([key])=>!rcloneSecrets.includes(key)&&!rcloneRuntimeOptions.includes(key)).sort(([a],[b])=>a.localeCompare(b))));}
-export function sameRcloneConnection(a,b){return a.kind==='rclone'&&b.kind==='rclone'&&a.remote===b.remote&&rcloneConnection(a)===rcloneConnection(b);}
-export function renameRcloneRemote(target,remote){const fields=parseRclone(target.config,target.remote).sections.get(target.remote);return {...target,remote,config:'['+remote+']\n'+Object.entries(fields).map(([k,v])=>k+' = '+v+'\n').join(''),remotes:[remote],rcloneManaged:true};}
-export function rotateRcloneSecrets(historical,current){const fields={...parseRclone(historical.config,historical.remote).sections.get(historical.remote)},fresh=parseRclone(current.config,current.remote).sections.get(current.remote);for(const key of rcloneSecrets){if(Object.hasOwn(fresh,key))fields[key]=fresh[key];else delete fields[key];}return {...historical,config:'['+historical.remote+']\n'+Object.entries(fields).map(([k,v])=>k+' = '+v+'\n').join('')};}
+export function sameRcloneConnection(a,b){return a?.kind==='rclone'&&b?.kind==='rclone'&&a.remote===b.remote&&JSON.stringify(rcloneDataIdentity(a.config,a.remote))===JSON.stringify(rcloneDataIdentity(b.config,b.remote));}
+export function renameRcloneRemote(target,remote){
+ const sections=parseRclone(target.config,target.remote).sections;
+ if(remote!==target.remote&&sections.has(remote))fail('rclone_conflict',409);
+ const renamed=new Map();
+ const quote=value=>/[ "]/.test(value)?'"'+value.replaceAll('"','""')+'"':value;
+ for(const [name,original] of sections){const fields={...original},refs=parseRemoteReferences(fields.type,fields);
+  if(refs.some(ref=>ref.name===target.remote)){
+   const values=refs.map(ref=>(ref.mount===undefined?'':ref.mount+'=')+(ref.name===target.remote?remote:ref.name)+':'+ref.path+ref.flags.map(flag=>':'+flag).join(''));
+   fields[refs[0].field]=refs[0].field==='remote'?values[0]:values.map(quote).join(' ');
+  }
+  renamed.set(name===target.remote?remote:name,fields);
+ }
+ return {...target,remote,config:serializeRclone(renamed),remotes:[...renamed.keys()].sort(),rcloneManaged:true};
+}
+export function rotateRcloneSecrets(historical,current,{sections}={}){
+ const saved=parseRclone(historical.config,historical.remote).sections,fresh=sections??parseRclone(current.config,current.remote).sections;
+ return {...historical,config:serializeRclone(refreshRcloneCredentials(saved,fresh))};
+}
 export function targetIdentity(target){
  if(target.kind==='local')return JSON.stringify([target.kind,target.shareId,target.path]);
- if(target.kind==='rclone'){
-  const selected=parseRclone(target.config,target.remote).sections.get(target.remote),secrets=rcloneSecrets;
-  const location=Object.fromEntries(Object.entries(selected).filter(([key])=>!secrets.includes(key)&&!rcloneRuntimeOptions.includes(key)).sort(([a],[b])=>a.localeCompare(b)));
-  return JSON.stringify([target.kind,target.remote,target.path,location]);
- }
+ if(target.kind==='rclone')return JSON.stringify([target.kind,target.remote,target.path,rcloneDataIdentity(target.config,target.remote)]);
  return JSON.stringify([target.kind,target.url,target.credentials?.username]);
 }
 export function parseOptions(body={},old={}){

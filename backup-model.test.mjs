@@ -40,3 +40,27 @@ test('target names are optional, default to the location, and trim explicit name
  assert.equal(parseTarget({...local,name:'  archive  '}).name,'archive');
  for(const name of [null,42,'a'.repeat(261),'\n'])assert.throws(()=>parseTarget({...local,name}),{code:'invalid_target'});
 });
+
+test('composite identity tracks transitive locations mappings and crypt keys but not login credentials',async()=>{
+ const {targetIdentity}=await import('./backup-model.mjs');
+ const config='[leaf]\ntype=smb\nhost=nas\nuser=backup\npass=LOGIN\n[second]\ntype=s3\nendpoint=https://s3.test\nsecret_access_key=TOKEN\n[pool]\ntype=union\nupstreams=leaf:archive second:bucket\n[vault]\ntype=crypt\nremote=pool:data\npassword=CRYPT\npassword2=SALT\n[root]\ntype=combine\nupstreams=secure=vault: direct=leaf:\n';
+ const a={kind:'rclone',remote:'root',path:'secure/backups',config},identity=targetIdentity(a);
+ for(const [old,value] of [['host=nas','host=other'],['user=backup','user=other'],['https://s3.test','https://other.test'],['leaf:archive second:bucket','second:bucket leaf:archive'],['leaf:archive','leaf:archive:ro'],['secure=vault:','other=vault:'],['remote=pool:data','remote=pool:changed'],['password=CRYPT','password=NEW'],['password2=SALT','password2=NEW']])assert.notEqual(targetIdentity({...a,config:config.replace(old,value)}),identity,old);
+ assert.equal(targetIdentity({...a,config:config.replace('LOGIN','NEW').replace('TOKEN','NEW')}),identity);
+ assert.equal(identity.includes('CRYPT'),false);assert.equal(identity.includes('SALT'),false);
+});
+test('primitive identities remain byte compatible with existing generation keys',async()=>{
+ const {targetIdentity}=await import('./backup-model.mjs');
+ const cases=[['s3','endpoint=https://s3.test\nsecret_access_key=secret','["rclone","r","p",{"endpoint":"https://s3.test","type":"s3"}]'],['smb','host=nas\nuser=u\npass=secret','["rclone","r","p",{"host":"nas","type":"smb","user":"u"}]'],['webdav','url=https://dav.test\npass=secret','["rclone","r","p",{"type":"webdav","url":"https://dav.test"}]'],['sftp','host=nas\nknown_hosts=KEY\npass=secret\nshell_type=none','["rclone","r","p",{"host":"nas","type":"sftp"}]']];
+ for(const [type,fields,want] of cases)assert.equal(targetIdentity({kind:'rclone',remote:'r',path:'p',config:'[r]\ntype='+type+'\n'+fields}),want);
+});
+test('refreshes historical leaves from the full registry without replacing crypt keys or topology',async()=>{
+ const {rotateRcloneSecrets,renameRcloneRemote}=await import('./backup-model.mjs');const {parseRcloneFile}=await import('./backup-rclone-format.mjs');
+ const historical={kind:'rclone',remote:'root',path:'data',config:'[root]\ntype=alias\nremote=vault:old\n[vault]\ntype=crypt\nremote=leaf:archive\npassword=OLD-CRYPT\npassword2=OLD-SALT\n[leaf]\ntype=smb\nhost=nas\npass=OLD-LOGIN\n'};
+ const current={...historical,config:'[root]\ntype=alias\nremote=second:\n[second]\ntype=s3'};
+ const sections=parseRcloneFile(current.config+'\n[leaf]\ntype=smb\nhost=nas\npass=NEW-LOGIN');
+ let updated=rotateRcloneSecrets(historical,current,{sections});assert.match(updated.config,/pass = NEW-LOGIN/);assert.match(updated.config,/password = OLD-CRYPT/);assert.match(updated.config,/password2 = OLD-SALT/);assert.match(updated.config,/remote = vault:old/);assert.equal(parseRcloneFile(updated.config).size,3);
+ sections.get('leaf').host='changed';updated=rotateRcloneSecrets(historical,current,{sections});assert.match(updated.config,/OLD-LOGIN/);
+ sections.delete('leaf');assert.match(rotateRcloneSecrets(historical,undefined,{sections}).config,/OLD-LOGIN/);
+ const renamed=renameRcloneRemote(historical,'renamed');assert.equal(renamed.remote,'renamed');assert.equal(parseRcloneFile(renamed.config).size,3);assert.match(renamed.config,/\[renamed\]/);assert.match(renamed.config,/OLD-CRYPT/);
+});
