@@ -71,6 +71,7 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
   return tracked(async()=>{
    await syncRclone();
    const t=context?.task??await task(id,body.expectedRevision),g=context?.generation??await store.resolveGeneration(id,body.generationId??t.generationId);
+   if(kind==='backup'&&g.target.kind==='rclone')await rcloneConfig.selected(g.target.remote);
    const lease=g.taskId+':'+g.id;if(leases.has(lease))fail('operation_busy',409);leases.add(lease);
    const signal=context?AbortSignal.any([lifetime.signal,...(requestSignal?[requestSignal]:[])]):operationSignal(requestSignal);if(context)deadlines.set(signal,Date.parse(context.run.deadlineAt));const run=context?.run??{id:randomUUID(),taskId:id,generationId:g.id,kind,state:'running',startedAt:new Date().toISOString()};
    await store.saveRun(run);let stage,repo;

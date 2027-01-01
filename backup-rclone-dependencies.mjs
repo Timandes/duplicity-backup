@@ -21,7 +21,7 @@ export function parseRemoteReferences(type,fields){
  if(typeof value!=='string'||/[\x00-\x1f\x7f]/.test(value))reject();
  if(!value)return [];
  const items=field==='remote'?[value]:splitUpstreams(value),mounts=new Set();
- return items.map(item=>{
+ const refs=items.map(item=>{
   let mount;
   if(type==='combine'){
    const equals=item.indexOf('=');if(equals<=0)reject();mount=item.slice(0,equals);item=item.slice(equals+1);
@@ -32,6 +32,8 @@ export function parseRemoteReferences(type,fields){
   if(type==='union'){const flag=/:(ro|nc|writeback)$/.exec(path);if(flag){flags=[flag[1]];path=path.slice(0,-flag[0].length);}}
   return {name,path,field,flags,...(mount===undefined?{}:{mount})};
  });
+ if(type==='union'&&(refs.length<2||refs.filter(ref=>ref.flags.includes('writeback')).length>1))reject();
+ return refs;
 }
 export function analyzeRcloneDependencies(sections){
  const graph=new Map();

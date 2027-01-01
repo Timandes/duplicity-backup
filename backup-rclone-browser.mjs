@@ -48,7 +48,7 @@ export function createRcloneBrowser({resolveBinary,launcherPath,workDir,caFile,t
   try{
    const home=await privateDirectory(join(directory,'home')),tmp=await privateDirectory(join(directory,'tmp'));
    const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home,RCLONE_CONFIG:configPath};
-   const args=['lsjson',remote+':/'+path,'--config',configPath,'--dirs-only','--max-depth','1','--no-modtime','--no-mimetype','--retries','1','--low-level-retries','1'];
+   const args=['lsjson',remote+':'+(['alias','crypt','union','combine'].includes(type)?'':'/')+path,'--config',configPath,'--dirs-only','--max-depth','1','--no-modtime','--no-mimetype','--retries','1','--low-level-retries','1'];
    if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
    interrupted(signal);
    let bytes=0;

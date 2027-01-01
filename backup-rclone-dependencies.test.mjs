@@ -64,3 +64,7 @@ test('keeps primitive compatibility and validates composite fields',()=>{
 test('rejects inherited object names as backend types',()=>{
  for(const type of ['constructor','toString','__proto__'])assert.equal(inspectRcloneSection('safe',{type}).importable,false);
 });
+test('union enforces two upstreams and only one writeback destination',()=>{
+ for(const upstreams of ['a:', 'a::writeback b::writeback'])assert.throws(()=>parseRemoteReferences('union',{upstreams}),{code:'invalid_rclone_reference'});
+ assert.deepEqual(parseRemoteReferences('union',{upstreams:'"a:quote""dir:nc" b:'})[0],{name:'a',path:'quote"dir',field:'upstreams',flags:['nc']});
+});

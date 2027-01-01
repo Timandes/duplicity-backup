@@ -136,3 +136,15 @@ test('passes composite browse policy and complete snapshot through the engine bo
  f.engine.browseRclone=async({remote,path,browsePolicy,configPath})=>{assert.equal(remote,'wrapper');assert.equal(path,'logical');assert.equal(browsePolicy.requireNonemptyEvidence,true);const content=await fs.readFile(configPath,'utf8');assert.match(content,/\[wrapper\]/);assert.match(content,/\[cloud\]/);return [];};
  await f.flow.browseRclone(1000,'wrapper',{path:'logical',expectedRevision:(await f.flow.rcloneRemotes()).revision});
 });
+test('composite execution URLs retain Target paths beneath combine mappings',async t=>{
+ const f=await fixture(t);f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});await f.flow.importRclone(1000,{config:'[leaf]\ntype=s3\n[root]\ntype=combine\nupstreams=pool=leaf:bucket',names:['leaf','root'],expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ const target=await f.flow.createTarget(1000,{kind:'rclone',remote:'root',path:'pool/backups'});await f.flow.testTarget(1000,target.id,{expectedRevision:target.revision});assert.equal(f.calls.at(-1).repository,'rclone://root:/pool/backups');
+});
+test('incomplete current dependencies block new backups while historical restore metadata remains usable',async t=>{
+ const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});
+ await f.flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas\nknown_hosts=TRUSTED\n[root]\ntype=alias\nremote=leaf:data',names:['leaf','root'],expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ const target=await f.flow.createTarget(1000,{kind:'rclone',remote:'root',path:'backup'}),task=await f.flow.createTask(1000,{shareId:'share-a',source:'source',targetId:target.id});
+ await f.flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas',names:['leaf'],replace:true,expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ await assert.rejects(f.flow.backup(1000,task.id,{expectedRevision:task.revision}),{code:'rclone_not_ready'});assert.equal(f.calls.length,0);
+ assert.equal((await f.flow.points(1000,task.id,{expectedRevision:task.revision,generationId:task.generationId})).points.length,1);
+});
