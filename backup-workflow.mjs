@@ -215,7 +215,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    const output=await processors.process(g.processorSnapshot,input,ctx);
    await configuration(()=>refreshAccess(g));
    const retain=task.retention.mode!=='all';
-   let previousPointIds;
+   let previousPointIds,confirmedPointIds;
    if(retain&&target.type==='duplicity'){
     const loc=target.ext.location;
     if(loc.kind==='local'){
@@ -233,7 +233,8 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
     // CLI completion alone does not prove that a new restore point exists.
     // Confirm publication before checkpointing or entering warning-only cleanup.
     const points=await destinations.list(target,ctx);
-    if(!points.some(p=>!previousPointIds.has(p.id)))fail('invalid_collections',502);
+    confirmedPointIds=new Set(points.map(p=>p.id).filter(id=>!previousPointIds.has(id)));
+    if(!confirmedPointIds.size)fail('invalid_collections',502);
    }
    run.result=receipt;run.backupSucceededAt=receipt.completedAt;
    if(!retain)return {receipt};
@@ -241,6 +242,8 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    try{
     const budget={...ctx,deadlineAt:Math.min(ctx.deadlineAt,Date.now()+300000),signal:AbortSignal.any([signal,AbortSignal.timeout(300000)])};
     const plan=await destinations.preview(target,task.retention,budget);
+    // A stale repository view must never authorize removing older chains.
+    if(confirmedPointIds&&!plan.points.some(p=>confirmedPointIds.has(p.id)))fail('retention_changed',409);
     return {receipt,retention:await destinations.clean(target,plan,budget)};
    }catch{return {receipt,retention:{state:'warning',detail:'retention_uncertain'}};}
   }));

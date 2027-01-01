@@ -316,3 +316,29 @@ for(const scenario of ['no points','unchanged point IDs','post-write query failu
  assert.deepEqual(checkpoints,[undefined]);
  assert.deepEqual(operations,['points','backup','points']);
 });
+
+for(const unrelated of [false,true])test('automatic cleanup requires a confirmed point in its preview'+(unrelated?' even when another point appears':''),async t=>{
+ const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});
+ const original=await useRemote(f);
+ const task=await f.flow.saveTaskSettings(1000,original.id,{expectedRevision:original.revision,retention:{mode:'chains',count:1}});
+ const [a,b,c,d]=['01','02','03','04'].map(day=>({id:'202612'+day+'T010000Z',type:'full',time:'2026-12-'+day+'T01:00:00.000Z'}));
+ const visible=unrelated?[a,b,d]:[a,b],operations=[];
+ let lists=0;
+ f.engine.run=async({operation})=>{
+  operations.push(operation);
+  if(operation==='backup')return {completed:true};
+  if(operation==='points'){
+   if(++lists===1)return [a,b];
+   if(lists===2)return [a,b,c];
+   return visible.slice();
+  }
+  if(operation==='retention-preview')return {version:1,points:visible.map(p=>p.id),chains:visible.slice(0,-1).map(p=>({id:p.id,points:[p.id]}))};
+  if(operation==='retention-clean'){visible.splice(0,visible.length-1);return {completed:true};}
+  throw Error('unexpected operation');
+ };
+ const run=await execute(f.flow,task);
+ assert.equal(run.state,'succeeded');assert.ok(run.backupSucceededAt);assert.equal(run.result.kind,'restore-point');
+ assert.deepEqual(run.retention,{state:'warning',detail:'retention_uncertain'});
+ assert.deepEqual(operations,['points','backup','points','points','retention-preview']);
+ assert.deepEqual(visible,unrelated?[a,b,d]:[a,b]);
+});
