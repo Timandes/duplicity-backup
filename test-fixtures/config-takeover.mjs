@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {createHash} from 'node:crypto';
 import {entity,duplicity,chain,taskBody} from './entities.mjs';
 import {backupTask,execute,restorePoint} from './acceptance.mjs';
 
@@ -44,16 +45,16 @@ async function importConfig(flow,uid,bytes){
 }
 
 export async function verifyTakeover({install,decodeConfigPackage,uid,grant,target}){
- const contents=['first protected fixture','before export','after import, new content'];
+ const contents=['first protected fixture','old generation increment','new generation full','before export','after import, new content'];
  const source=join(grant.path,'source');
  await fs.mkdir(source);
  const write=async i=>{
   if(i)await delay(1100); // Duplicity points have one-second resolution.
   await fs.writeFile(join(source,'fixture.txt'),contents[i]);
  };
- const list=async (flow,task)=>(await flow.points(uid,task.id,{expectedRevision:task.revision})).points;
+ const list=async (flow,task,generationId=task.generationId)=>(await flow.points(uid,task.id,{expectedRevision:task.revision,generationId})).points;
  const original=install('original');
- let task,old,bytes;
+ let task,old,historical,bytes;
  try{
   await original.init();
   const repository=await original.createTarget(uid,target);
@@ -63,17 +64,27 @@ export async function verifyTakeover({install,decodeConfigPackage,uid,grant,targ
   await write(1);await execute(original,uid,task);
   old=await list(original,task);
   assert.deepEqual(old.map(p=>p.type),['full','incremental']);
+  historical={generationId:task.generationId,points:old};
+  const definition=(await original.processors()).find(p=>p.id===task.processorId);
+  await original.updateProcessor(uid,definition.id,{...processor,ext:{...processor.ext,encryption:{enabled:true,credential:'synthetic-gpg-next'}},expectedRevision:definition.revision});
+  task=(await original.tasks()).find(t=>t.id===task.id);
+  assert.notEqual(task.generationId,historical.generationId);
+  await write(2);await execute(original,uid,task);
+  await write(3);await execute(original,uid,task);
+  old=await list(original,task);
+  assert.deepEqual(old.map(p=>p.type),['full','incremental']);
   await original.importRclone(uid,{config:'[cloud]\ntype=s3\nsecret_access_key=PRIVATE-REMOTE\n[draft]\ntype=sftp\nhost=fixture.invalid\n',
    names:['cloud','draft'],expectedRevision:(await original.rcloneRemotes()).revision});
   await original.saveSettings(uid,{scheduledConcurrency:3});
   const time=new Date(Date.now()+6*3600000).toISOString().slice(11,16);
   task=await original.saveSchedule(uid,task.id,{expectedRevision:task.revision,schedule:{mode:'simple',timeZone:'UTC',enabled:true,simple:{frequency:'daily',time}}});
   bytes=await exportConfig(original,uid);
-  for(const secret of [password,'PRIVATE-REMOTE','synthetic-gpg'])assert.equal(bytes.includes(secret),false);
+  for(const secret of [password,'PRIVATE-REMOTE','synthetic-gpg','synthetic-gpg-next'])assert.equal(bytes.includes(secret),false);
   const snapshot=await decodeConfigPackage(bytes,password);
   assert.equal(snapshot.schemaVersion,3);
-  assert.equal(snapshot.generations.length,2);
-  assert.equal(snapshot.processors.find(p=>p.id===task.processorId).ext.encryption.credential,'synthetic-gpg');
+  assert.equal(snapshot.generations.length,3);
+  assert.equal(snapshot.processors.find(p=>p.id===task.processorId).ext.encryption.credential,'synthetic-gpg-next');
+  assert.equal(snapshot.generations.find(g=>g.id===historical.generationId).processorSnapshot.ext.encryption.credential,'synthetic-gpg');
   assert.match(snapshot.rcloneDefinitions.find(r=>r.id==='cloud').config,/PRIVATE-REMOTE/);
   assert.equal(snapshot.runs,undefined);
   for(const text of contents)assert.equal(JSON.stringify(snapshot).includes(text),false);
@@ -91,14 +102,22 @@ export async function verifyTakeover({install,decodeConfigPackage,uid,grant,targ
   const {remotes}=await fresh.rcloneRemotes();
   assert.equal(remotes.find(r=>r.name==='cloud').ready,true);
   assert.equal(remotes.find(r=>r.name==='draft').ready,false);
-  await write(2);await execute(fresh,uid,imported);
+  await write(4);await execute(fresh,uid,imported);
   const points=await list(fresh,imported);
   assert.deepEqual(points.map(p=>p.type),['full','incremental','incremental']);
   assert.deepEqual(points.slice(0,2).map(p=>p.id),old.map(p=>p.id));
-  for(const [i,point] of points.entries()){
-   const path='recovered-'+i;
-   await restorePoint(fresh,uid,imported,point.id,grant.id,path);
-   assert.equal(await fs.readFile(join(grant.path,path,'fixture.txt'),'utf8'),contents[i]);
+  const historicalPoints=await list(fresh,imported,historical.generationId);
+  assert.deepEqual(historicalPoints.map(p=>[p.id,p.type]),historical.points.map(p=>[p.id,p.type]));
+  const restored=[];
+  for(const [generationId,versions,offset] of [[historical.generationId,historicalPoints,0],[imported.generationId,points,2]]){
+   for(const [i,point] of versions.entries()){
+    const path='recovered-'+(offset+i);
+    await restorePoint(fresh,uid,imported,point.id,grant.id,path,generationId);
+    const actual=await fs.readFile(join(grant.path,path,'fixture.txt'));
+    assert.deepEqual(actual,Buffer.from(contents[offset+i]));
+    restored.push({generationId,pointId:point.id,sha256:createHash('sha256').update(actual).digest('hex'),bytes:actual.length});
+   }
   }
+  return {continuedGeneration:imported.generationId,generations:[{id:historical.generationId,points:historicalPoints.map(({id,type})=>({id,type}))},{id:imported.generationId,points:points.map(({id,type})=>({id,type}))}],restored};
  }finally{await fresh.close();}
 }

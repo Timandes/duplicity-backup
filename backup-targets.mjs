@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {fail,parseId,parseProcessor,parseRetention,parseTarget} from './backup-model.mjs';
 import {validatePrivateSnapshot,validateProcessorSnapshot} from './backup-store.mjs';
@@ -53,7 +53,7 @@ function downloads(directory,clock){
       await ensureSpace(directory,(await fs.lstat(path)).size);
       const output=await fs.open(dest,'wx',0o600);
       try{
-        const {size}=await copyPrivateBlob(path,ctx,output);
+        const {size,digest}=await copyPrivateBlob(path,ctx,output);
         const stat=await output.stat();
         if(stat.size!==size)fail('filesystem_denied',403);
         await output.close();
@@ -61,7 +61,7 @@ function downloads(directory,clock){
         const now=clock(),expires=now+ttl;
         const timer=setTimeout(()=>remove(token).catch(()=>{}),ttl);
         timer.unref();
-        records.set(token,{path:dest,uid:ctx.uid,expires,timer,fileName,size,ino:stat.ino,dev:stat.dev,ctimeMs:stat.ctimeMs});
+        records.set(token,{path:dest,uid:ctx.uid,expires,timer,fileName,size,digest,ino:stat.ino,dev:stat.dev,ctimeMs:stat.ctimeMs});
         return {kind:'download',completed:true,artifactId,fileName,size,downloadToken:token,
           completedAt:new Date(now).toISOString(),expiresAt:new Date(expires).toISOString()};
       }catch(error){
@@ -79,6 +79,13 @@ function downloads(directory,clock){
         const s=await file.stat();
         if(!s.isFile()||s.uid!==process.geteuid()||s.nlink!==1||(s.mode&0o7777)!==0o600||
            s.ino!==record.ino||s.dev!==record.dev||s.size!==record.size||s.ctimeMs!==record.ctimeMs||clock()>=record.expires||!records.has(token))missing();
+        // Consecutive writes can share a ctime tick. Validate the pinned bytes
+        // against publication, without advancing the returned handle's cursor.
+        const hash=createHash('sha256');let size=0;
+        for await(const bytes of file.createReadStream({start:0,autoClose:false})){
+          size+=bytes.length;if(size>record.size)missing();hash.update(bytes);
+        }
+        if(size!==record.size||hash.digest('hex')!==record.digest||(await file.stat()).ctimeMs!==s.ctimeMs||clock()>=record.expires||!records.has(token))missing();
         return {fileName:record.fileName,size:record.size,file};
       }catch{await file.close();missing();}
     },

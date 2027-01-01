@@ -1,5 +1,7 @@
 # 来源、处理器、目标与配置接管验证
 
+后续已完成真实 Linux、两个 Node 版本及实际 FPK 解包验收，包含两代仓库导入后继续增量与五点恢复。最终结果见 [Linux 配置接管验收](2027-01-01-config-takeover-linux.md)；下文保留首轮本地验证过程。
+
 2027-01-01，在 macOS arm64、Node.js 22.23.3、Python 3.15.3 和无头 Chromium 上使用临时目录及合成数据验证。未访问真实 NAS、用户仓库或云端账号。
 
 ## 本地结果
@@ -49,15 +51,15 @@ done
 
 审计未发现旧数据库转换、旧实体读取或旧日程适配。个人配置导入的 `legacy` 标识指用户 HOME 下另一条固定 rclone 配置路径。HTTP Upgrade 拒绝与 fnOS 生命周期钩子均保留。Docker 构建上下文可读测试夹具，生产运行时和 FPK 仅收集非测试的 `backup-*.mjs`，并打包 `db-publish`。新增制品检查在 Linux 运行时直接导入模块并校验原生工具权限。
 
-## 未运行的 Linux 验收
+## 首轮未运行的 Linux 验收（后续已补跑）
 
-本机没有 duplicity 或 rclone 命令。`docker info` 无法连接 `~/.colima/rfb-p0/docker.sock`，`colima list` 唯一配置为 Stopped、aarch64。未启动、重配或重建虚拟机。以下每一项均待验证。
+首轮本机没有 duplicity 或 rclone 命令，Docker socket 无法连接，当时未启动或重建虚拟机。以下是当时的待验清单；本次后续真实执行结果及条件跳过原因见 [最终验收记录](2027-01-01-config-takeover-linux.md)。
 
 | 入口 | 未运行的范围 |
 | --- | --- |
 | `docker/check.sh` 中的 Node 和 Python 测试 | Linux 进程树监管和探测恢复，服务 PID、日志权限与卸载，描述符固定、跨文件系统恢复、原生发布及 ACL 等平台用例。 |
 | `scripts/check-real-engine.mjs` | 本地全量、增量、指定点恢复、校验和、不覆盖、加密代次、恢复点消失和损坏链拒绝。 |
-| `scripts/check-real-config.mjs` | 实际 GPG 备份与增量，独立加密导出、导入到无缓存的新安装，继续增量并恢复导入前两个点及导入后新点。 |
+| `scripts/check-real-config.mjs` | 实际 GPG 两代备份与增量，独立加密导出、导入到无缓存的新安装，继续当前代次增量，恢复旧代次两个点及当前代次三个点。 |
 | `scripts/check-real-rclone.mjs`、`scripts/check-real-directory-browser.mjs` | SFTP 密钥固定、历史 Remote、凭据轮换、重启、原生 SFTP、真实 SFTP/S3/WebDAV 目录浏览，以及回环 S3 上两份独立加密配置包的上传、移动发布、列举、读取解密和清理。 |
 | `docker/check-retention.mjs` | 实际多链、年龄和数量策略、旧点恢复、预览失效、自动清理与重启。 |
 | `bash docker/check-protocols.sh` | rclone 多文件 S3 连续两次仅全量及路径还原、SMB 目录、S3/WebDAV 目录、原生 HTTPS WebDAV、连接失败及原生 WebDAV 的 `cli_tls_failed` 分类。新增 S3 独立包验收同时核对只删除旧包及保留无关文件。 |

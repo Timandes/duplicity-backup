@@ -4,6 +4,17 @@ test('restart recovery removes private incomplete probe snapshots and preserves 
  const f=await fixture(t);await fs.mkdir(join(f.engine,'cache-preserve'));await fs.writeFile(join(f.engine,'cache-preserve','sentinel'),'preserve');
  await processes.recoverRcloneProbes(f.engine,resolve('bin/db-cli'));await assert.rejects(fs.stat(f.dir),{code:'ENOENT'});assert.equal(await fs.readFile(join(f.engine,'cache-preserve','sentinel'),'utf8'),'preserve');
 });
+test('recovery ignores an unrelated non-dumpable process owned by the same user',{skip:process.platform!=='linux'||process.getuid()===0},async t=>{
+ const f=await fixture(t),{spawn}=await import('node:child_process');
+ const child=spawn('/usr/bin/python3',['-c','import ctypes,time; assert ctypes.CDLL(None).prctl(4,0)==0; print("ready",flush=True); time.sleep(300)'],{stdio:['ignore','pipe','ignore']});
+ const closed=new Promise(r=>child.once('close',r));
+ t.after(async()=>{child.kill('SIGTERM');await closed;});
+ assert.match(await new Promise((resolve,reject)=>{child.once('error',reject);child.stdout.once('data',data=>resolve(data.toString()));child.once('exit',()=>reject(Error('fixture exited before ready')));}),/ready/);
+ await assert.rejects(fs.realpath('/proc/'+child.pid+'/exe'),{code:'EACCES'});
+ await processes.recoverRcloneProbes(f.engine,resolve('bin/db-cli'));
+ assert.doesNotThrow(()=>process.kill(child.pid,0));
+ await assert.rejects(fs.stat(f.dir),{code:'ENOENT'});
+});
 test('restart recovery refuses unsafe probe directories without following a link',async t=>{
  const f=await fixture(t);await fs.rm(f.dir,{recursive:true});await fs.symlink(join(f.engine,'outside'),f.dir);await fs.mkdir(join(f.engine,'outside'));await fs.writeFile(join(f.engine,'outside','sentinel'),'preserve');
  await assert.rejects(processes.recoverRcloneProbes(f.engine,resolve('bin/db-cli')));assert.equal(await fs.readFile(join(f.engine,'outside','sentinel'),'utf8'),'preserve');
