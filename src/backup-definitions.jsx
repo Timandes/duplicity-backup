@@ -89,9 +89,9 @@ function ProcessorInputs({type,ext,processors,item,nodes,setNodes}){
  const [mode,setMode]=useState(ext.mode??'full-and-incremental'),[encrypted,setEncrypted]=useState(!!ext.encryption?.enabled);
  const [direction,setDirection]=useState(ext.direction??Object.keys(directions[type]??{})[0]);
  if(type==='duplicity')return <>
-  <label>备份方式<select name="mode" value={mode} onChange={e=>setMode(e.target.value)}><option value="full-only">仅全量</option><option value="full-and-incremental">全量与增量</option></select></label>
-  {mode==='full-and-incremental'&&<label>全量周期<select name="fullIfOlderThan" defaultValue={ext.fullIfOlderThan??'1W'}>{[...new Set(['1D','1W','2W','1M','3M','1Y',ext.fullIfOlderThan].filter(Boolean))].map(v=><option key={v}>{v}</option>)}</select></label>}
-  <label>卷大小（MiB）<input name="volumeSizeMiB" aria-label="卷大小" type="number" min="1" max="1024" required defaultValue={ext.volumeSizeMiB??200}/></label>
+  <label>备份方式<select aria-label="备份方式" name="mode" value={mode} onChange={e=>setMode(e.target.value)}><option value="full-only">仅全量</option><option value="full-and-incremental">全量与增量</option></select></label>
+  {mode==='full-and-incremental'&&<label>全量周期<select aria-label="全量周期" name="fullIfOlderThan" defaultValue={ext.fullIfOlderThan??'1W'}>{[...new Set(['1D','1W','2W','1M','3M','1Y',ext.fullIfOlderThan].filter(Boolean))].map(v=><option key={v}>{v}</option>)}</select></label>}
+  <label>卷大小（MiB）<RequiredMark/><input name="volumeSizeMiB" aria-label="卷大小" type="number" min="1" max="1024" required defaultValue={ext.volumeSizeMiB??200}/></label>
   <label className="check"><input type="checkbox" name="compression" defaultChecked={ext.compression??true}/>压缩备份数据</label>
   <label className="check"><input type="checkbox" name="encryption" checked={encrypted} onChange={e=>setEncrypted(e.target.checked)}/>GPG 口令加密</label>
   {encrypted&&<CredentialFields configured={ext.encryption?.credentialConfigured}/>}
@@ -99,7 +99,7 @@ function ProcessorInputs({type,ext,processors,item,nodes,setNodes}){
  if(type==='chain')return <>
   <p className="caption">依次执行节点。可重复引用同一处理器或其他处理链。</p>
   {nodes.map((node,i)=><OrderedRow key={node.nodeId} index={i} rows={nodes} label="节点" onChange={setNodes}>
-   <label>节点 {i+1}<select aria-label={'节点 '+(i+1)} required value={node.processorId} onChange={e=>setNodes(nodes.map(n=>n===node?{...node,processorId:e.target.value}:n))}>
+   <label>节点 {i+1}<RequiredMark/><select aria-label={'节点 '+(i+1)} required value={node.processorId} onChange={e=>setNodes(nodes.map(n=>n===node?{...node,processorId:e.target.value}:n))}>
     <option value="">选择处理器</option>{processors.filter(p=>p.id!==item?.id).map(p=><option key={p.id} value={p.id}>{p.name} · {recipe(p,processors).label}</option>)}
    </select></label>
   </OrderedRow>)}
@@ -138,8 +138,8 @@ export function DefinitionForm({collection,item,data,onDirty,onSave,onCancel,bus
    {Object.entries(isSource?sourceTypes:processorTypes).filter(([id])=>!['duplicity-point','configuration-validation'].includes(id)||type===id).map(([id,text])=><option key={id} value={id}>{text}</option>)}
   </select></label>
   {isSource?(type==='self-config'?<p className="note warning">完整接管包含任务、历史代次、私有凭据和 Remote 配置。必须加密导出。</p>:type==='duplicity-point'?<p>{describe(item,data)}</p>:<>
-   <label>来源共享<select aria-label="来源共享" name="shareId" required defaultValue={location.shareId??(readable.length===1?readable[0].id:'')}><option value="">选择已授权可读共享</option>{readable.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
-   <label>共享内相对路径<input aria-label="共享内相对路径" name="path" required={type==='file'} maxLength="1024" defaultValue={location.path} placeholder={type==='file'?'例如 Documents/list.txt':'留空为共享根目录'}/></label>
+   <label>来源共享<RequiredMark/><select aria-label="来源共享" name="shareId" required defaultValue={location.shareId??(readable.length===1?readable[0].id:'')}><option value="">选择已授权可读共享</option>{readable.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+   <label>共享内相对路径{type==='file'&&<RequiredMark/>}<input aria-label="共享内相对路径" name="path" required={type==='file'} maxLength="1024" defaultValue={location.path} placeholder={type==='file'?'例如 Documents/list.txt':'留空为共享根目录'}/></label>
   </>):<ProcessorInputs key={type} {...{type,ext,processors:data.processors,item,nodes}} setNodes={rows=>{onDirty();setNodes(rows);}}/>}
   {item&&<p className="note">保存会影响所有引用此{label}的任务。内容改变后将建立新代次。</p>}
   {description&&<p className="caption">{description}</p>}<ErrorBox code={error}/>

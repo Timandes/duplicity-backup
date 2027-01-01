@@ -45,7 +45,7 @@ try:
   if not p.name.endswith('.test.mjs'):shutil.copy2(p,server/p.name)
  shutil.copytree('node_modules',server/'node_modules',symlinks=True)
  shutil.copy2('packages/duplicity-backup/app/bin/duplicity-backup-as-package',target/'bin/duplicity-backup-as-package')
- for name in ['db-cli','db-cleanup','db-personal-rclone']:
+ for name in ['db-cli','db-publish','db-cleanup','db-personal-rclone']:
   command('cc','-std=c11','-O2','-Wall','-Wextra','-Werror','native/'+name+'.c','-o',str(server/'bin'/name))
  worker=target/'bin/duplicity-backup-worker';worker.write_text('#!/bin/sh\nprintf "duplicity 3.2.2\\n"\n');worker.chmod(0o755)
  env=dict(os.environ,TRIM_APPNAME='duplicity-backup',TRIM_APPDEST=str(target))
@@ -92,17 +92,24 @@ try:
  api('rclone/import',{'sourceToken':preview['sourceToken'],'names':['fixture'],'expectedRevision':preview['revision']},csrf)
  saved=application/'var/workflow/rclone.conf';assert b'synthetic-only' in saved.read_bytes();assert file.read_bytes()==payload;assert file.stat().st_mode&0o777==0o600
  service('status');service('stop');running=False
- # fnOS root-mode upgrades also reset existing private-data ownership/modes.
- for name in ['var','etc','home','tmp']:
-  base=application/name
-  for p in [*base.rglob('*'),base]:
-   if not p.is_symlink():os.chown(p,0,0);p.chmod(0o770 if p.is_dir() else 0o700)
+ # A private root with unsupported mode is never repaired. Root ownership
+ # on nonempty state must not trigger recursive chmod/chown, even on restart.
+ base=application/'var'
+ base.chmod(0o750);refused();assert base.stat().st_mode&0o777==0o750;base.chmod(0o700)
  outside=root/'ownership-sentinel';outside.write_bytes(b'unchanged outside');outside.chmod(0o640)
- soft=application/'var/unsafe-link';soft.symlink_to(outside);hard=application/'var/unsafe-hardlink';os.link(outside,hard)
- cached_socket=application/'var/synthetic.sock';listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);listener.bind(str(cached_socket));listener.close();cached_socket.chmod(0o700)
- service('start');running=True;assert b'synthetic-only' in saved.read_bytes();assert saved.stat().st_uid==app.pw_uid;assert saved.stat().st_mode&0o777==0o600
+ soft=base/'unsafe-link';soft.symlink_to(outside);hard=base/'unsafe-hardlink';os.link(outside,hard)
+ cached_socket=base/'synthetic.sock';listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);listener.bind(str(cached_socket));listener.close();cached_socket.chmod(0o700)
+ os.chown(base,0,0)
+ def inventory():
+  return {p:(st.st_ino,st.st_uid,st.st_gid,st.st_mode) for p in [base,*base.rglob('*')] for st in [p.lstat()]}
+ before=inventory();previous=saved.read_bytes()
+ refused()
+ assert before==inventory() and saved.read_bytes()==previous
  assert outside.stat().st_uid==0 and outside.stat().st_mode&0o777==0o640 and outside.read_bytes()==b'unchanged outside'
- assert cached_socket.stat().st_uid==app.pw_uid and cached_socket.stat().st_mode&0o777==0o600
+ os.chown(base,app.pw_uid,app.pw_gid)
+ service('start');running=True;assert b'synthetic-only' in saved.read_bytes()
+ assert saved.stat().st_uid==app.pw_uid and saved.stat().st_mode&0o777==0o600
+ assert cached_socket.stat().st_uid==0 and cached_socket.stat().st_mode&0o777==0o700
  service('stop');running=False;soft.unlink();hard.unlink();cached_socket.unlink()
  uninstall_env=dict(env,TRIM_APP_STATUS='UNINSTALL',DB_UNINSTALL_CONFIRM='delete')
  for hook in ['uninstall_init','uninstall_callback']:

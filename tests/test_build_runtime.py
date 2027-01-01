@@ -261,10 +261,13 @@ class SnapshotDownloadTests(unittest.TestCase):
         class Response(io.BytesIO):
             url = 'https://snapshot.debian.org/file/fixed/sample.deb'
         calls = []
+        missing = urllib.error.HTTPError(artifact['url'], 404, 'removed', None, io.BytesIO())
+        self.addCleanup(missing.close)
         def open_url(url, **kwargs):
             calls.append(url)
             if len(calls) == 1:
-                raise urllib.error.HTTPError(url, 404, 'removed', None, None)
+                raise missing
+            self.assertTrue(missing.closed)
             return Response(content)
         with tempfile.TemporaryDirectory() as d, patch.object(build_runtime.urllib.request, 'urlopen', open_url):
             build_runtime.download(artifact, Path(d))

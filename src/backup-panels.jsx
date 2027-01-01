@@ -33,7 +33,7 @@ export function TargetForm({suspended=false,target,tasks=[],shares,remotes=[],rc
   <label>目标名称<input aria-label="目标名称" placeholder="留空使用目标位置" maxLength="260" value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
   <label>目标类型<RequiredMark/><select aria-label="目标类型" disabled={!!target} required value={draft.type} onChange={e=>change({type:e.target.value,credentials:{},path:''})}>{['duplicity','file','directory','download'].map(k=><option key={k} value={k}>{targetKind(k)}</option>)}</select></label>
   {withLocation&&<label>存储位置<RequiredMark/><select aria-label="存储位置" required value={draft.kind} onChange={e=>change({kind:e.target.value,credentials:{},path:''})}>{['local','native','rclone'].map(k=><option key={k} value={k}>{targetKind(k)}</option>)}</select></label>}
-  {draft.type==='download'?<label>下载文件名<input name="fileName" required maxLength="255" value={draft.fileName} onChange={e=>change({fileName:e.target.value})}/></label>:draft.type==='directory'||draft.kind==='local'?<><label>目标共享<RequiredMark/><select aria-label="目标共享" required value={draft.shareId} onChange={e=>change({shareId:e.target.value})}><option value="" disabled>选择获授权可写共享</option>{shares.filter(s=>s.writable).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label><label>目标相对路径<input aria-label="目标相对路径" required={draft.type==='directory'} maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})} placeholder="例如 Backup"/><span className="hint">{draft.type==='directory'?'只可创建新目录，不覆盖已有内容。':'仅可使用所选授权共享内的相对路径。'}</span></label></>:draft.kind==='rclone'?<>
+  {draft.type==='download'?<label>下载文件名<RequiredMark/><input aria-label="下载文件名" name="fileName" required maxLength="255" value={draft.fileName} onChange={e=>change({fileName:e.target.value})}/></label>:draft.type==='directory'||draft.kind==='local'?<><label>目标共享<RequiredMark/><select aria-label="目标共享" required value={draft.shareId} onChange={e=>change({shareId:e.target.value})}><option value="" disabled>选择获授权可写共享</option>{shares.filter(s=>s.writable).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label><label>目标相对路径{draft.type==='directory'&&<RequiredMark/>}<input aria-label="目标相对路径" required={draft.type==='directory'} maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})} placeholder="例如 Backup"/><span className="hint">{draft.type==='directory'?'只可创建新目录，不覆盖已有内容。':'仅可使用所选授权共享内的相对路径。'}</span></label></>:draft.kind==='rclone'?<>
    <label>Remote 名称<RequiredMark/><select aria-label="Remote 名称" required value={draft.remote} onChange={e=>change({remote:e.target.value})}><option value="" disabled>选择应用配置中的 Remote</option>{draft.remote&&!selectedRemote&&<option value={draft.remote} disabled>{draft.remote}（已不存在，请重新选择）</option>}{remotes.map(r=><option key={r.name} value={r.name} disabled={!r.ready}>{r.name} · {r.type}{r.ready?'':'（待补充配置）'}</option>)}</select></label><label>远端路径<div className="remote-path-field"><input aria-label="远端路径" maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})} placeholder="留空为远端根目录"/><button ref={browseButton} type="button" disabled={!selectedRemote?.ready||!onBrowseRemote||!onValidateRemote} onClick={()=>setBrowsing(true)}>浏览…</button></div><span className="hint">{selectedRemote?.ready?'可以直接填写，也可以选择远端已有目录。':'请先选择可用的 Remote，再浏览远端目录。'}</span></label>
    <p className="caption">连接和凭据由下方「rclone 配置」统一管理；此目标只引用 Remote。</p><button type="button" className="link" onClick={onManage}>新建或导入 Remote</button>
   </>:<><label>后端 URL<RequiredMark/><input aria-label="后端 URL" required maxLength="1024" value={draft.url} onChange={e=>change({url:e.target.value,credentials:e.target.value.split(':')[0]===draft.url.split(':')[0]?draft.credentials:{}})}/></label><p className="caption">s3://bucket/path、sftp://host/path、webdavs://host/path。不要在 URL 中填写账号或密码；未标星的凭据可选，按远端认证要求填写。</p>
@@ -96,7 +96,7 @@ export function TaskForm({task,data,onSave,onCancel,onDirty,busy}){
   {rows.map((row,i)=>{
    const source=sources.find(s=>s.id===row.sourceId),required=rows.length>1||source?.type==='file';
    return <OrderedRow key={i} index={i} label="来源" rows={rows} onChange={update}>
-    <label>来源 {i+1}<select aria-label={'来源 '+(i+1)} value={row.sourceId} required onChange={e=>edit(row,{sourceId:e.target.value})}><option value="">选择已保存来源</option>
+    <label>来源 {i+1}<RequiredMark/><select aria-label={'来源 '+(i+1)} value={row.sourceId} required onChange={e=>edit(row,{sourceId:e.target.value})}><option value="">选择已保存来源</option>
      {sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
     </select></label>
     {source&&<small className="caption">{describe(source,data)}</small>}
@@ -105,13 +105,13 @@ export function TaskForm({task,data,onSave,onCancel,onDirty,busy}){
   })}
   {type==='backup'&&<><button type="button" disabled={rows.length>=256} onClick={()=>update([...rows,{sourceId:'',mountPath:''}])}>添加来源</button><p className="caption">多来源需分别填写相对挂载路径，不能重复或互相包含。</p></>}
  </>:step===1?<>
-  <label>处理器<select aria-label="处理器" required value={processorId} onChange={e=>change({processorId:e.target.value,targetId:''})}>
+  <label>处理器<RequiredMark/><select aria-label="处理器" required value={processorId} onChange={e=>change({processorId:e.target.value,targetId:''})}>
    <option value="">选择处理器或处理链</option>{processors.map(p=><option key={p.id} value={p.id} disabled={!p.compatible}>{p.name} · {p.label}</option>)}
   </select></label>
   {selected&&<p className="note">{describe(selected,data)}</p>}
   <p className="caption">{type==='export-config'?'仅可选 JSON 打包、可选 gzip 压缩后加密的处理链。':'请选择可接收文件树的处理器。'}可在「处理器」中创建或编辑。</p>
  </>:step===2?<>
-  <label>备份目标<select aria-label="备份目标" required value={targetId} onChange={e=>change({targetId:e.target.value})}>
+  <label>备份目标<RequiredMark/><select aria-label="备份目标" required value={targetId} onChange={e=>change({targetId:e.target.value})}>
    <option value="">选择已保存目标</option>{targets.map(t=><option key={t.id} value={t.id}>{t.name} · {targetKind(t.type)}</option>)}
   </select></label>
   <p className="caption">{selected?.label}。仅显示与处理结果和当前保留策略兼容的目标。</p>

@@ -32,3 +32,30 @@ if(process.argv.includes('--serve')){
  const fixture=await startDiscoveryUiFixture();console.log(JSON.stringify({url:fixture.url,smbPort:fixture.smbPort,root:fixture.root}));
  const close=async()=>{await fixture.close();process.exit(0);};process.once('SIGINT',close);process.once('SIGTERM',close);
 }
+if(process.argv.includes('--check')){
+ const {chromium}=await import('./browser-tools/node_modules/playwright/index.mjs');
+ const assert=(await import('node:assert/strict')).default;
+ const fixture=await startDiscoveryUiFixture();
+ let browser;
+ try{
+  browser=await chromium.launch();
+  const page=await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await page.goto(fixture.url);
+  await click('备份目标');await click('导入 rclone 配置');
+  await page.getByRole('tab',{name:'局域网发现'}).click();
+  await page.getByLabel('扫描端口').fill(String(fixture.smbPort));
+  assert.equal(await page.getByLabel('扫描网段').inputValue(),'127.0.0.1/32');
+  await click('开始扫描');
+  await page.getByRole('radio',{name:/验收 NAS/}).click();
+  await click('停止扫描');await page.getByText('扫描已停止',{exact:true}).waitFor();
+  await click('补充连接信息');
+  assert.equal(await page.getByLabel('服务器地址',{exact:true}).inputValue(),'127.0.0.1');
+  await page.getByLabel('Remote 名称',{exact:true}).fill('discovered');
+  await click('保存 Remote');await page.getByRole('alert').filter({hasText:'配置已变化'}).waitFor();
+  assert.equal(await page.getByLabel('Remote 名称',{exact:true}).inputValue(),'discovered');
+  await click('保存 Remote');await page.getByRole('heading',{name:'Remote：discovered'}).waitFor();
+  console.log('PASS loopback SMB discovery, cancellation, prefill and conflict retry');
+ }finally{await browser?.close();await fixture.close();}
+}

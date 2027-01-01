@@ -1,10 +1,10 @@
 # Source、Processor、Target 实体与抽象接口
 
-状态：用户已确认实体模型及基于现有 UI 的原型，并明确授权直接实施破坏兼容的重构。以全新数据格式为唯一实现，不提供旧版本兼容、迁移或升级路径。
+当前实现使用 SQLite schema 3 和 DBPK v1。本文描述逻辑模型、持久化与执行边界。真实 Linux 引擎与制品验证的范围见文末记录。
 
 ## 目的与已确定的选择
 
-将当前任务的目录来源、Duplicity 处理和备份目标整理为方案 A：Task 通过 `ext.sources[]` 绑定有序来源，并引用一个 Processor 和一个 Target，继续复用当前调度、受理队列、并发、超时、停止、进程监管及运行记录。新增“导出配置”，产物为包含凭据、历史代次、加密口令的独立加密配置包，支持手动下载和定时保存到已有位置；新安装可直接导入配置包。
+Task 通过 `ext.sources[]` 绑定有序来源，并引用一个 Processor 和一个 Target，继续复用当前调度、受理队列、并发、超时、停止、进程监管及运行记录。“导出配置”生成包含凭据、历史代次、加密口令的独立加密配置包，支持手动下载和定时保存到已有位置；新安装可直接导入配置包。
 
 用户已明确：Processor 独立保存并供多个 Task 引用；类型专属字段统一命名为 `ext`；ProcessorChain 的节点与顺序存入 `Processor.ext.nodes[]`，删除先前提出的 ProcessorStep 实体。Task 的有序来源与 mountPath 同样存入 `Task.ext.sources[]`，删除 TaskSource 实体。Source、Target 均保留自己的职责，Processor 不持久引用 Source 或 Target。
 
@@ -97,7 +97,7 @@ RcloneRemote 已存在于应用管理的 `rclone.conf` 中，图示是逻辑配�
 
 ## 配置实体的抽象定义
 
-以下 TypeScript 仅表达契约，不是需要立即编译的产品代码。ID、引用、校验等由应用服务解析；秘密使用私有存储的句柄表示，不要求新增 Secret 实体或秘密表。句柄在接口/API 中不暴露秘密值；导出快照时在受控环境内携带实际恢复所需秘密。
+以下 TypeScript 表达逻辑契约。服务端私有 ext 与代次快照保存恢复所需的实际凭据值，口令可为明文。没有独立 Secret 表，SQLite 本身不加密。私有目录为 0700，数据库与配置文件为 0600，rclone obscure 可以还原。配置包另用 AES-256-GCM 认证加密。API 仅在写入时接收秘密，公开定义使用相应的 credentialConfigured 标志。输入口令与位置凭据均不回显。
 
 ```ts
 type Id = string;
@@ -117,14 +117,14 @@ type ProcessorType =
   | "nop" | "archive" | "compression" | "encryption" | "chain"
   | "duplicity" | "configuration-validation";
 type TargetType = "file" | "directory" | "duplicity" | "download" | "application-config";
-type TaskType = "backup" | "restore" | "export-config" | "import-config";
+type TaskType = "backup" | "restore" | "export-config";
 
-type CredentialHandle = string;
+type Credential = string;
 
 // 值对象，不新增 Location 实体。不同协议是位置配置，不是新 Source 类型。
 type StorageLocation =
   | { kind: "local"; shareId: Id; path: string }
-  | { kind: "native"; url: string; credentials: CredentialHandle }
+  | { kind: "native"; url: string; credentials: Record<string, Credential> }
   | { kind: "rclone"; remote: string; path: string };
 
 type SourceDefinition =
@@ -146,18 +146,18 @@ interface ChainNode {
 
 type ProcessorDefinition =
   | Entity<"nop", Ext<{}>>
-  | Entity<"archive", Ext<{ format: string; direction: "pack" | "unpack" }>>
+  | Entity<"archive", Ext<{ format: "json"; direction: "pack" | "unpack" }>>
   | Entity<"compression", Ext<{
-      algorithm: string; direction: "compress" | "decompress"; level?: number;
+      algorithm: "gzip"; direction: "compress" | "decompress"; level?: number;
     }>>
   | Entity<"encryption", Ext<{
-      format: string; direction: "encrypt" | "decrypt"; credential: CredentialHandle;
+      format: "aes-256-gcm"; direction: "encrypt" | "decrypt"; credential: Credential;
     }>>
   | Entity<"chain", Ext<{ nodes: readonly ChainNode[] }>>
   | Entity<"duplicity", Ext<{
       mode: "full-only" | "full-and-incremental";
       fullIfOlderThan: string; compression: boolean; volumeSizeMiB: number;
-      encryption: { enabled: false } | { enabled: true; credential: CredentialHandle };
+      encryption: { enabled: false } | { enabled: true; credential: Credential };
     }>>
   | Entity<"configuration-validation", Ext<{ purpose: "import" }>>;
 
@@ -206,7 +206,7 @@ interface Run {
 interface RcloneRemote {
   readonly name: string;
   readonly type: string;
-  readonly ext: Ext; // 后端专属字段的规范化视图；秘密用受控句柄表示
+  readonly ext: Ext; // 后端专属字段的规范化视图，公开投影已脱敏
 }
 ```
 
@@ -214,7 +214,7 @@ interface RcloneRemote {
 
 `FrozenSourceBinding`、`FrozenProcessor`、`FrozenTarget` 是其配置、位置及恢复依赖的深快照，包含递归展开的链节点及每个节点当时的类型、版本、ext；只保存 ID 或 revision 不足以支持重装恢复。历史凭据按新模型的连接身份与轮换规则保留；冻结内容配方不等于冻结失效的访问密码。`FrozenExecution` 固定当次计划/执行身份、执行策略和使用的配置身份；运行状态沿用现有队列/执行状态机。
 
-上传源、下载目标和内置配置导入流程允许以内置/临时定义参与执行，不要求先写入常驻的 Source、Processor、Target 目录。ER 图描述常驻模型；临时执行仍必须有可追踪的执行身份和配置快照。
+浏览器下载目标和导出任务持久保存。上传仅用于临时输入，不能作为常驻来源。配置导入由独立维护操作执行，使用内置解码与应用配置目标，不接受普通任务提交。
 
 ### ProcessorChain 示例
 
@@ -237,7 +237,7 @@ interface RcloneRemote {
 
 链数组顺序是唯一执行顺序，不再保存额外的 position。ext 不是无约束的任意属性袋：按 type 和 schemaVersion 校验结构，拒绝不支持的算法/参数，不根据配置或导入包加载任意代码。通用属性 id/name/type/revision 与类型专属 ext 分开。`Task.ext.sources[]` 表达输入绑定顺序，`Processor.ext.nodes[]` 表达处理步骤顺序，二者独立。
 
-保存链时校验节点引用存在、nodeId 唯一、无环、输入输出可衔接；删除 Processor 时检查所有 Task 和 chain 引用。上述检查与写入必须协调为一个一致操作，避免 JSON 引用缺少外键造成悬空引用。并发更新继续使用 revision 检查。组合的深度、节点数和资源限制由实施阶段制定。
+保存链时校验节点引用存在、nodeId 唯一、无环、输入输出可衔接；删除 Processor 时检查所有 Task 和 chain 引用。上述检查与写入必须协调为一个一致操作，避免 JSON 引用缺少外键造成悬空引用。并发更新继续使用 revision 检查。处理链展开时含根节点在内最多 64 个节点，嵌套最多 12 层。每个任务最多 256 个来源绑定。
 
 ### Task.ext 来源绑定示例
 
@@ -265,7 +265,7 @@ interface RcloneRemote {
 
 ## 运行接口的抽象定义
 
-持久配置不保存打开的流、句柄、明文环境变量或执行对象。运行对象由本次冻结配置创建。
+Data.handle 是不可枚举的运行期句柄，不充当持久凭据引用。持久配置不保存打开的流、运行期句柄、环境变量或执行对象。运行对象由本次冻结配置创建。
 
 ```ts
 type DataKind = "files" | "blob" | "validated-config" | "repository-plan";
@@ -330,7 +330,7 @@ interface TaskRunner {
 }
 ```
 
-辅助类型 RunEvent、RunRequest、RunRef、RunResult、Version、RetentionPreview 在实施规格中细化；本稿约束其语义而不规定最终 API 字段。RunRequest 只包含明确支持的当次覆盖，如手动强制全量和 expectedRevision，不允许用请求任意替换既有任务的来源/目标或注入引擎参数。RetentionPreview 应携带绑定代次、策略、目标版本和待删集合的可复核凭证，实际清理前重新核验；不能把它理解为无需复核即可重复执行的删除列表。
+受理请求返回后台运行记录。完成回执包含 kind、completed、artifactId 和 completedAt，下载回执另带 downloadToken 和 expiresAt。RunRequest 只包含明确支持的当次覆盖，如手动强制全量和 expectedRevision，不允许用请求任意替换既有任务的来源/目标或注入引擎参数。RetentionPreview 应携带绑定代次、策略、目标版本和待删集合的可复核凭证，实际清理前重新核验；不能把它理解为无需复核即可重复执行的删除列表。
 
 ### 方法语义与资源所有权
 
@@ -347,12 +347,14 @@ interface TaskRunner {
 
 ## 新模型历史代次与配置导入
 
-- 本稿补充的建模决定：目录恢复统一定义为 DuplicitySource → NOPProcessor → DirectoryTarget；DirectoryTarget 是 Target 的子类型，不新增顶层实体。DuplicityProcessor 显式区分 full-only 与 full-and-incremental，前者每次全量，后者应用全量周期。
+- 本稿补充的建模决定：目录恢复统一定义为 DuplicityPointSource → NOPProcessor → DirectoryTarget；DirectoryTarget 是 Target 的子类型，不新增顶层实体。DuplicityProcessor 显式区分 full-only 与 full-and-incremental，前者每次全量，后者应用全量周期。
 - 配置代次固定输出身份。处理器或嵌套子处理器的有效内容配置变化在下一次受理前建立对应的新代次；只改名称/计划等元数据继续沿用既有规则。运行中使用其已受理快照。
 - 读取历史时使用保存的来源/处理/目标定义，不依赖已删除或已修改的当前实体。配置包必须携带这些定义及所需秘密；恢复处理器配方只能调用本应用已注册支持的实现。
 - 导出包本身加密由 Processor 完成，不以 Target 的 rclone crypt 包装代替。恢复口令以及首次取回远端文件需要的访问方式在应用之外保管，避免恢复依赖只存在于尚不能取得/解密的包内。
 - 配置导入是内置的一次性维护流程：上传 blob → 解密 → 解压 → 解包 → 校验 → ApplicationConfigTarget。应用配置时需要暂停调度并协调全部活动执行，不允许普通 Run 把正在使用的数据库直接覆盖。切换和结果记录需要独立维护上下文，不依赖将被替换的旧运行记录仍然可写；失败保留可恢复的原状态。导入后计划暂停，经挂载和连接检查后由用户启用。
-- 具体包格式、加密封装、数据库一致性快照机制、维护切换与回滚机制、传输适配、资源限制及验收矩阵留给后续完整实施规格与计划；本稿不宣称这些机制已实现。
+- 一次导出在同一配置互斥区读取规范化 Remote 定义，同步 SQLite 就绪缓存并提取私有快照。快照 schemaVersion 为 3，必填字段包括 sources、processors、targets、tasks、generations、settings、remoteConfigs 与 rcloneDefinitions。实体 ext.schemaVersion 固定为 1。快照不含运行记录、用户文件、缓存、临时下载、锁或进程。
+- `rcloneDefinitions` 是导出时应用管理的实时目录，包含尚未就绪的草稿。每项 `{id,config}` 保存 Remote 名称与单段规范 INI。`remoteConfigs` 是 SQLite 中的就绪缓存，供代次冻结及历史恢复使用。导入依据前者重建实体文件，不用旧缓存复活已经消失的 Remote。执行时从冻结配置物化独立单段文件，不把可能变化的主配置文件传给引擎。
+- 上传与预览各有 5 分钟有效期，按 UID 校验。应用前重新核对配置摘要与目录身份。维护期间暂停调度并等待活动进程、直接操作和清理结束。服务在同一父目录构建新状态，持久化包含新旧目录身份的日志，再依次重命名、激活并提交。持久提交前中断按日志回滚，提交后中断继续清理。目录身份异常时停止切换。导入的计划一律禁用并移除执行 UID。
 
 ### 配置包与普通归档 v1
 
@@ -362,18 +364,12 @@ interface TaskRunner {
 
 普通文件归档采用 `{"version":1,"entries":[...]}`，父目录在子项之前。目录项含 `type: "directory"` 和相对 `path`，文件项含 `type: "file"`、相对 `path` 和标准 Base64 `data`。包含编码开销的归档上限为 64 MiB、65536 项、128 层。普通文件加密封装的 `content` 为 `"files"`，配置导入拒绝该类封装。Duplicity 直接使用暂存目录，普通归档的内存限制不适用于它。
 
-## 破坏兼容的实施边界
+## 实施边界与验证
 
-用户明确说明当前没有用户，授权直接调整模型，不考虑兼容、迁移和升级。此前迁移评估已撤销，不进入实施要求。
+SQLite 只接受当前格式。服务检测到不支持的数据库、实体结构、计划或配置包时直接拒绝。日志及 PID 文件要求应用账号持有、单链接和 0600 权限。fnOS 安装准备只初始化已验证的空私有根目录，不递归改写已有内容。
 
-- 数据库只支持新格式；删除 schema 1→2 升级、旧任务字段读取、遗留 rclone 目标迁移、双写及旧 API 适配。
-- Source、Processor、Target 统一以 id/name/type/revision/ext 持久化；Task 来源只保存在 ext.sources[]，ProcessorChain 节点只保存在 ext.nodes[]。
-- 删除旧 Task.shareId/source/options/config 业务字段和 Target.kind/url/credentials/config 等旧实体字段；存储协议仍作为 ext.location.kind 的值对象，不是旧实体兼容层。
-- 清理旧的客户端类型、表单、测试夹具、示例及构建/打包引用。测试和文档只表达新模型，不提供旧请求自动转换。
-- 检测到非本格式的持久数据时明确拒绝打开，不执行自动迁移、静默重置或删除。重构授权不等于操作远端部署或清空 NAS 数据；本轮只在隔离工作区与合成数据中实施。
-- 保留新模型自身的历史代次、备份链保留、凭据保护、恢复到新目录、进程监管和故障恢复。配置导入使用新格式的导出包，导入过程的失败回滚属于功能正确性，不属于旧版本升级兼容。
-- 本次采用当前项目 React UI、Node.js ESM、SQLite 和现有 Duplicity/rclone 引擎；保留当前主干已完成的连接测试、局域网发现和目录浏览能力。
+React 界面保留任务表、概览和运行记录页签、侧栏、草稿保护与调度控制。来源、处理器、目标独立管理。四步任务向导依次选择来源、处理器、目标并确认。恢复点页确认后创建恢复任务。设置中的手动导出提交可见的 export-config 任务，运行记录提供 15 分钟内按 UID 检查的下载。定时导出选用独立文件目标。目标区保留 Remote 编辑、导入、连接测试、局域网发现及目录浏览。
 
-## 实施与验证
+API 以 `/app/duplicity-backup/api/` 为前缀。来源、处理器、目标和任务分别使用 `sources`、`processors`、`targets` 和 `tasks`。修改和删除校验 expectedRevision。任务执行由 `POST tasks/:id/execute` 受理，定时配置单独使用 `PUT tasks/:id/schedule`。下载通过 `POST download` 提交令牌。导入依次调用 `POST config/import/upload`（二进制）、`preview`（uploadId、password）、`apply`（token），再用 `GET config/import/status` 按 operationId 核对结果。响应丢失可用同一 token 重试。状态保存在进程内，重启后需重新读取实际配置。
 
-下一步按实施计划完成新模型、完整配置导出/导入、文件/目录与远端目标适配、现有 UI 集成，以及 Linux 真实引擎与容器验收。原型仍是示例数据，不作为已完成实现。
+[验证记录](../../validation/2027-01-01-source-processor-target.md) 列出实际运行命令、环境和待验项。原型与测试夹具不随制品发布。

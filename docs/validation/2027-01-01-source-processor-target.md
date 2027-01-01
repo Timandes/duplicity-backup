@@ -1,0 +1,44 @@
+# 来源、处理器、目标与配置接管验证
+
+2027-01-01，在 macOS arm64、Node.js 22.23.3、Python 3.15.3 和无头 Chromium 上使用临时目录及合成数据验证。未访问真实 NAS、用户仓库或云端账号。
+
+## 本地结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm test` | 388 项，324 通过，64 项 Linux 专用检查跳过，0 失败、取消或待办。只有 SQLite 和 MockTimers 实验性提示，无 FileHandle 回收警告。 |
+| `python3 -m unittest discover -s tests -v` | 20 项通过，含合成包校验及 404 响应关闭检查。 |
+| `npm run build` | Web 和 fnOS 两种 Vite 构建通过。模块图检查确认前端只从服务端目录引入纯实体校验和 rclone 字段定义。 |
+| `node --test backup-lifecycle.test.mjs backup-service.test.mjs backup-packaging.test.mjs` | 合并最小服务文件清单后复测，7 项通过，12 项 Linux 专用检查跳过。 |
+| `node scripts/check-source-processor-ui.mjs` | 通过。真实网关、SQLite、包加解密与状态切换，覆盖断线、重载、并发导入、草稿、脱敏、顺序及引用。引擎和共享授权使用替身。 |
+| `node scripts/check-lan-discovery-ui.mjs --check` | 通过。限定 127.0.0.1/32，验证合成 SMB 响应、停止、预填和冲突重试。 |
+
+下列 7 个脚本各运行 HTTP、HTTPS 两次，共 14 次通过。覆盖配置与恢复、后台运行和历史记录、清理警告、版本冲突、界面宽度、Remote 表单、四种配置来源、目录浏览及连接测试。文件操作及网络后端为受控替身。
+
+```sh
+for check in standalone-ui browser ui-parity remote-form-ui rclone-imports remote-directory-picker rclone-connection-ui; do
+  node "scripts/check-$check.mjs"
+  node "scripts/check-$check.mjs" --https
+done
+```
+
+`backup-acceptance.test.mjs` 使用真实配置导出、下载、校验及新安装替换流程，模拟引擎和文件操作。验证错误口令和篡改被拒绝，导入后计划暂停、同代次继续增量、三个恢复点内容逐一匹配。此结果不证明 Linux 引擎或实际存储可用。
+
+审计未发现旧数据库转换、旧实体读取或旧日程适配。个人配置导入的 `legacy` 标识指用户 HOME 下另一条固定 rclone 配置路径。HTTP Upgrade 拒绝与 fnOS 生命周期钩子均保留。Docker 构建上下文可读测试夹具，生产运行时和 FPK 仅收集非测试的 `backup-*.mjs`，并打包 `db-publish`。新增制品检查在 Linux 运行时直接导入模块并校验原生工具权限。
+
+## 未运行的 Linux 验收
+
+本机没有 duplicity 或 rclone 命令。`docker info` 无法连接 `~/.colima/rfb-p0/docker.sock`，`colima list` 唯一配置为 Stopped、aarch64。未启动、重配或重建虚拟机。以下每一项均待验证。
+
+| 入口 | 未运行的范围 |
+| --- | --- |
+| `docker/check.sh` 中的 Node 和 Python 测试 | Linux 进程树监管和探测恢复，服务 PID、日志权限与卸载，描述符固定、跨文件系统恢复、原生发布及 ACL 等平台用例。 |
+| `scripts/check-real-engine.mjs` | 本地全量、增量、指定点恢复、校验和、不覆盖、加密代次、恢复点消失和损坏链拒绝。 |
+| `scripts/check-real-config.mjs` | 实际 GPG 备份与增量，独立加密导出、导入到无缓存的新安装，继续增量并恢复导入前两个点及导入后新点。 |
+| `scripts/check-real-rclone.mjs`、`scripts/check-real-directory-browser.mjs` | SFTP 密钥固定、历史 Remote、凭据轮换、重启、原生 SFTP 及真实 SFTP/S3/WebDAV 目录浏览。 |
+| `docker/check-retention.mjs` | 实际多链、年龄和数量策略、旧点恢复、预览失效、自动清理与重启。 |
+| `bash docker/check-protocols.sh` | rclone 多文件 S3 连续两次仅全量及路径还原、SMB 目录、S3/WebDAV 目录、原生 HTTPS WebDAV、连接失败与 TLS 身份检查。 |
+| `bash docker/check-runtime.sh` | 生产制品、非 root 挂载授权、真实计划、运行记录、不覆盖、容器重建后恢复。 |
+| [fnOS 手动工作流](../../.github/workflows/check.yml) | 隔离 Linux root 服务准备与个人配置读取、非空私有根拒绝、运行时构建、真实 FPK 打包、提取后制品与引擎及浏览器复验。 |
+
+使用 [README 的 Linux 构建步骤](../../README.md#开发测试与发布) 准备两个 linux/amd64 镜像后运行 `bash docker/check.sh`。fnOS 服务准备脚本会创建临时系统用户及应用映射，仅适合隔离测试环境。

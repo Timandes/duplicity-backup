@@ -10,3 +10,12 @@ test('upgrade preserves state, uninstall requires application-specific confirmat
  const uninstall=await fs.readFile('packages/duplicity-backup/cmd/uninstall_init','utf8');assert.match(uninstall,/UPGRADE/);assert.doesNotMatch(uninstall,/rm -rf/);
  const lifecycle=await fs.readFile('backup-lifecycle.mjs','utf8');assert.match(lifecycle,/DB_UNINSTALL_CONFIRM/);assert.doesNotMatch(lifecycle,/proxmox|PBS/);
 });
+
+test('browser module graph includes only shared validation and Remote schemas from the server tree',async()=>{
+ const {build}=await import('vite');
+ const result=await build({logLevel:'silent',build:{write:false}});
+ const ids=result.output.filter(file=>file.type==='chunk').flatMap(chunk=>Object.keys(chunk.modules));
+ const fromRoot=ids.filter(id=>id.startsWith(process.cwd()+'/')).map(id=>id.slice(process.cwd().length+1));
+ assert.deepEqual(fromRoot.filter(id=>/^backup-[^/]+\.mjs$/.test(id)).sort(),['backup-entity-validation.mjs','backup-rclone-schema.mjs']);
+ assert(!fromRoot.some(id=>/^(node_modules\/node-cron|test-fixtures|demo|prototype)\//.test(id)));
+});

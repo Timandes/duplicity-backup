@@ -173,6 +173,7 @@ def download(artifact, inputs):
         except urllib.error.HTTPError as error:
             if error.code != 404 or parsed.hostname not in {"deb.debian.org", "security.debian.org"}:
                 raise
+            error.close()
             archive = "debian-security" if parsed.hostname == "security.debian.org" else "debian"
             prefix = "/debian-security/" if archive == "debian-security" else "/debian/"
             if not parsed.path.startswith(prefix):
