@@ -1,17 +1,7 @@
+import {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings} from './backup-entity-validation.mjs';
+export {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings};
 import {parseSchedule} from './backup-schedule.mjs';
 import {rcloneSftpFixed} from './backup-rclone-schema.mjs';
-export function fail(code,status=400){throw Object.assign(new Error(code),{code,status});}
-export function keys(value,allowed,code='invalid_target'){
- if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!allowed.includes(k)))fail(code);
-}
-export function text(value,{empty=false,max=1024,code='invalid_target'}={}){
- if(typeof value!=='string'||value.length>max||!value.isWellFormed()||(!empty&&!value.trim())||/[\x00-\x1f\x7f]/.test(value))fail(code);return value;
-}
-export function relativePath(value,{empty=true}={}){
- text(value,{empty,code:'invalid_path'});if(value&&value.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('-'))||/[\\:]/.test(value))fail('invalid_path');return value;
-}
-export function remoteDirectoryPath(value){relativePath(value);if(/['%?#]/.test(value))fail('invalid_path');return value;}
-export function optionalName(value,{code='invalid_target'}={}){return text(value===undefined?'':value,{empty:true,max:260,code}).trim();}
 const remoteFields={
  s3:['provider','env_auth','access_key_id','secret_access_key','session_token','region','endpoint','location_constraint','acl','storage_class','force_path_style','no_check_bucket','server_side_encryption'],
  webdav:['url','vendor','user','pass','bearer_token'],
@@ -51,10 +41,6 @@ export function parseExecution(value={timeoutSeconds:21600,overlapPolicy:'skip'}
  return {...value};
 }
 
-export function parseId(value,code='invalid_id'){
- if(typeof value!=='string'||!/^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$/.test(value))fail(code);
- return value;
-}
 function definition(body,code,extra=[]){
  keys(body,['name','type','ext','expectedRevision',...extra],code);
  const name=optionalName(body.name,{code});
@@ -182,16 +168,6 @@ function location(input,previous){
  if(url.protocol==='sftp:'&&(!credentials.knownHosts||!credentials.username))fail('invalid_target');
  return {kind,url:raw,credentials};
 }
-function shortenName(name){
- const prefix=name.trim().slice(0,260);
- return (prefix.isWellFormed()?prefix:prefix.slice(0,-1)).trimEnd();
-}
-export function defaultTargetName(target,shareLabel){
- const {ext}=target,loc=ext.location;
- if(!loc)return shortenName(ext.fileName??ext.path??'应用配置');
- const name=loc.kind==='local'?[shareLabel??loc.shareId,loc.path].filter(Boolean).join('/'):loc.kind==='rclone'?loc.remote+':/'+loc.path:loc.url;
- return shortenName(name);
-}
 export function parseTarget(body,old){
  const code='invalid_target',target=structuredClone(definition(body,code)),{ext,type}=target;
  switch(type){
@@ -216,16 +192,6 @@ export function publicTarget(target){
   delete loc.credentials;
  }
  return safe;
-}
-export function parseBindings(sources){
- if(!Array.isArray(sources)||!sources.length||sources.length>256)fail('invalid_task');
- const paths=[];
- return sources.map(binding=>{
-  keys(binding,['sourceId','mountPath'],'invalid_task');
-  const sourceId=parseId(binding.sourceId,'invalid_task'),mountPath=relativePath(binding.mountPath,{empty:sources.length===1});
-  if(paths.some(path=>path===mountPath||path.startsWith(mountPath+'/')||mountPath.startsWith(path+'/')))fail('path_conflict',409);
-  paths.push(mountPath);return {sourceId,mountPath};
- });
 }
 export function parseTask(body,old){
  const code='invalid_task',task=definition(body,code,['processorId','targetId','execution','retention','schedule']);

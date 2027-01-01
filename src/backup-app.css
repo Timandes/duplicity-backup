@@ -78,3 +78,12 @@
 .dir-status{min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:24px;text-align:center;color:var(--muted);font-size:13px}.dir-status b{color:#314863;font-size:14px}.dir-status p{margin:0;font-size:12px;max-width:390px;overflow-wrap:anywhere}.dir-error b{color:#a2343c}.dir-note{margin:14px 0 0;font-size:12px;color:var(--muted)}
 .dir-dialog-footer{padding:17px 24px;border-top:1px solid var(--line);background:#fbfcfe;display:flex;gap:9px;align-items:center}.dir-selection{font-size:12px;color:var(--muted);flex:1;min-width:0;overflow-wrap:anywhere;margin-right:12px}.dir-selection code{font:12px/1.5 ui-monospace,SFMono-Regular,monospace;color:#30486d;display:block}
 @media(max-width:540px){.remote-dir-picker{max-height:calc(100dvh - 24px)}.dir-dialog-header{padding:20px}.dir-dialog-body{padding:16px}.dir-dialog-footer{padding:16px;flex-wrap:wrap}.dir-selection{flex-basis:100%;margin:0 0 5px}.dir-dialog-footer>button:first-of-type{margin-left:auto}.dir-list{min-height:220px;max-height:36dvh}}
+
+.db-app .ordered-row{margin:14px 0;padding:14px;border:1px solid var(--line);background:#f8fafc;border-radius:8px;overflow-wrap:anywhere}
+.db-app .ordered-row label:first-child{margin-top:0}
+.db-app .ordered-row .actions{margin-top:12px;gap:15px}
+.db-app .ordered-row .actions button{font-size:12px}
+.db-app .ordered-row .actions button:last-child{margin-left:auto}
+.db-app .panel-footer{flex-wrap:wrap}
+.db-app .panel input,.db-app .panel select{max-width:100%}
+@media(max-width:650px){.db-app nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.db-app .steps{gap:3px}.db-app .steps li{flex:auto}}

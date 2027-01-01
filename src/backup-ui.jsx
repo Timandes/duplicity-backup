@@ -15,14 +15,51 @@ export function HeaderLinks(){return <div className="header-links" role="group" 
   <a href="https://github.com/Timandes/duplicity-backup/issues" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .3c0 1.7-2.5 2-2.5 3.7"/><circle cx="12" cy="16.5" r=".9" fill="currentColor" stroke="none"/></svg>提问题</a>
 </div>;}
 
-export const targetKind=kind=>({local:'本地目录',native:'Duplicity 原生远端',rclone:'rclone 远端'}[kind]??kind);
-export const targetLocation=t=>t?.kind==='local'?t.path||'共享根目录':t?.kind==='rclone'?t.remote+':/'+t.path:t?.url??'—';
-export const sourceLabel=(task,shares=[])=>task?.type==='restore'?`${shares.find(s=>s.id===task.config?.shareId)?.label??'恢复共享'} / ${task.config?.destination??''}`:`${shares.find(s=>s.id===task?.shareId)?.label??'授权共享'} / ${task?.source||'共享根目录'}`;
+export const targetKind=kind=>({local:'本地目录',native:'原生远端',rclone:'rclone 远端',file:'独立文件',directory:'新目录',download:'浏览器下载',duplicity:'Duplicity 仓库','application-config':'应用配置'}[kind]??kind);
+export const taskKind=kind=>({backup:'备份',restore:'恢复','export-config':'导出配置',points:'读取恢复点',clean:'清理旧链'}[kind]??kind);
+export function targetLocation(target,shares=[]){
+ const ext=target?.ext,loc=ext?.location??ext;
+ if(loc?.shareId)return [shares.find(s=>s.id===loc.shareId)?.label??loc.shareId,loc.path].filter(Boolean).join(' / ');
+ return loc?.kind==='rclone'?loc.remote+':/'+loc.path:loc?.url??ext?.fileName??'—';
+}
+export function targetLabel(target,shares){
+ const address=targetLocation(target,shares);
+ return target?.name&&target.name!==address?target.name+' · '+address:address;
+}
+export function sourceLabel(task,sources=[]){
+ return task.ext.sources.map(({sourceId,mountPath})=>{
+  const source=sources.find(s=>s.id===sourceId);
+  return (source?.name??'来源不可用')+(mountPath?' → '+mountPath:'');
+ }).join('、');
+}
+export function readiness(task,data){
+ const target=data.targets.find(t=>t.id===task?.targetId);
+ if(!task||!target)return 'invalid_task';
+ const loc=target.ext.location??target.ext;
+ if((target.type==='duplicity'||task.type==='restore')&&data.status?.duplicity?.state!=='ready')return 'cli_unavailable';
+ if(loc.kind==='rclone'&&!target.credentialConfigured)return 'rclone_not_ready';
+ if((loc.kind==='rclone'||target.type==='file'&&loc.kind==='native')&&data.status?.rclone?.state!=='ready')return 'rclone_unavailable';
+ if(loc.shareId&&!data.shares.some(s=>s.id===loc.shareId&&s.writable))return 'authorization_required';
+ for(const binding of task.ext.sources){
+  const source=data.sources.find(s=>s.id===binding.sourceId);
+  if(!source)return 'source_not_found';
+  const {shareId}=source.ext.input??source.ext;
+  if(shareId&&!data.shares.some(s=>s.id===shareId&&s.readable))return 'authorization_required';
+ }
+ return '';
+}
 export function RequiredMark(){return <span className="required-mark" aria-hidden="true">*</span>;}
 export function Time({value}){const date=new Date(value);return value&&Number.isFinite(date.getTime())?<time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN',{hour12:false})}</time>:<>—</>;}
 export const Badge=({state})=><span className={'pill '+({succeeded:'ok',failed:'bad',interrupted:'bad',running:'busy'}[state]??'')}>{stateName(state)}</span>;
 export function ErrorBox({code}){return code?<div className="note error" role="alert"><p>{message(code)}</p><details><summary>查看错误详情</summary><p>诊断代码：<code>{code}</code></p><p>只展示脱敏分类，不包含原始命令和日志。</p></details></div>:null;}
 export function Empty({title,text,children}){return <section className="card empty"><div className="symbol">▤</div><h3>{title}</h3><p>{text}</p>{children}</section>;}
 export function Limits({restore=false}){return <details className="limits"><summary>{restore?'恢复':'备份'}说明</summary><p>不设固定备份大小或文件数量上限。暂存和恢复时检查可用空间，空间不足会中止；拒绝链接和特殊文件。来源暂存不是文件系统一致性快照。</p>{restore&&<p>支持跨文件系统恢复，只发布到尚不存在的新目录，不覆盖已有内容；提交前重新检查共享授权、远端完整备份链和精确恢复点。不承诺所有权、ACL 或完整元数据保真。</p>}</details>;}
-export function TaskSummary({task,shares=[],targets=[]}){const target=targets.find(t=>t.id===task.targetId);return <div className="summary"><b>{task.name}</b><dl className="kv"><dt>来源</dt><dd>{sourceLabel(task,shares)}</dd><dt>目标</dt><dd>{target?.name??'目标不可用'} / {targetLocation(target)}</dd><dt>数据保护</dt><dd>{task.options?.encryption?'GPG 口令加密':'不加密'} · {task.options?.compression?'压缩':'不压缩'}</dd><dt>计划</dt><dd>{task.schedule?.enabled?'定时已启用 · '+task.schedule.timeZone:'手动执行'}</dd></dl></div>;}
-export function RunDetail({run,generations=[]}){const generation=generations.find(g=>g.id===run.generationId);return <div className="summary"><b>{{backup:'备份',restore:'恢复',points:'读取恢复点'}[run.kind]} · {run.trigger==='schedule'?'定时':'手动'} <Badge state={run.state}/></b><dl className="kv"><dt>执行时目标</dt><dd>{generation?.target.name??'历史目标未知'}{generation&&<p>{targetLocation(generation.target)}</p>}</dd><dt>仓库代次</dt><dd>{run.generationId}</dd><dt>开始时间</dt><dd><Time value={run.startedAt}/></dd><dt>结束时间</dt><dd><Time value={run.finishedAt}/></dd></dl>{run.backupSucceededAt&&<p>备份成功：<Time value={run.backupSucceededAt}/></p>}{run.retention&&<p className={run.retention.state==='warning'?'note warning':'caption'}>保留清理：{run.retention.state==='warning'?'结果待核对，备份已成功':`已删除 ${run.retention.deleted} 个恢复点`}</p>}<ErrorBox code={run.detail}/></div>;}
+export function TaskSummary({task,data}){
+ const target=data.targets.find(t=>t.id===task.targetId),processor=data.processors.find(p=>p.id===task.processorId);
+ return <div className="summary"><b>{task.name||taskKind(task.type)}</b><dl className="kv">
+  <dt>类型</dt><dd>{taskKind(task.type)}</dd><dt>来源</dt><dd>{sourceLabel(task,data.sources)}</dd>
+  <dt>处理器</dt><dd>{processor?.name??'不可用'}</dd><dt>目标</dt><dd>{targetLabel(target,data.shares)}</dd>
+  <dt>计划</dt><dd>{task.schedule?.enabled?'定时已启用 · '+task.schedule.timeZone:'手动执行'}</dd>
+ </dl></div>;
+}
+export function RunDetail({run,generations=[]}){const generation=generations.find(g=>g.id===run.generationId);return <div className="summary"><b>{taskKind(run.kind)} · {run.trigger==='schedule'?'定时':'手动'} <Badge state={run.state}/></b><dl className="kv"><dt>执行时目标</dt><dd>{generation?.targetSnapshot.name??run.targetName??'历史目标未知'}{generation&&generation.targetSnapshot.name!==targetLocation(generation.targetSnapshot)&&<p>{targetLocation(generation.targetSnapshot)}</p>}</dd><dt>仓库代次</dt><dd>{run.generationId}</dd><dt>开始时间</dt><dd><Time value={run.startedAt}/></dd><dt>结束时间</dt><dd><Time value={run.finishedAt}/></dd></dl>{run.backupSucceededAt&&<p>备份成功：<Time value={run.backupSucceededAt}/></p>}{run.retention&&<p className={run.retention.state==='warning'?'note warning':'caption'}>保留清理：{run.retention.state==='warning'?'结果待核对，备份已成功':`已删除 ${run.retention.deleted} 个恢复点`}</p>}<ErrorBox code={run.detail}/></div>;}

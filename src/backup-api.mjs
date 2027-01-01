@@ -5,10 +5,67 @@ Object.assign(messages,{invalid_scan_network:'请填写有效的 IPv4 网段（/
 Object.assign(messages,{remote_directory_missing:'找不到这个目录，请返回上级或继续手填路径。',invalid_directory_listing:'无法识别远端目录列表，请重试。',directory_listing_limit:'目录列表超过读取上限，请先填写更具体的路径再浏览。',directory_browse_busy:'正在读取的远端目录过多，请稍后重试。'});
 export const message=code=>messages[code]??'操作未完成，请刷新后重试。';
 export const stateName=state=>({idle:'尚未运行',running:'正在运行',queued:'等待执行',stopping:'正在停止',canceled:'已取消',skipped:'已跳过',succeeded:'成功',failed:'失败',interrupted:'已中断'}[state]??'状态未知');
+Object.assign(messages,{
+ invalid_source:'请检查来源名称、共享和路径。',source_in_use:'来源仍被任务引用，请先解除关联。',source_changed:'来源已变化，请核对后重新编辑。',source_not_found:'来源不存在，请重新选择。',
+ invalid_processor:'请检查处理器名称和各项设置。',processor_in_use:'处理器仍被任务或处理链引用，请先解除关联。',processor_changed:'处理器已变化，请核对后重新编辑。',processor_not_found:'找不到引用的处理器，请重新选择。',
+ processor_cycle:'处理链不能直接或间接引用自身。',processor_limit:'处理链最多展开 64 个节点，嵌套最多 12 层。',incompatible_processor:'输入与输出不匹配，请检查处理顺序和目标类型。',path_conflict:'挂载路径不能重复或互相包含。',
+ download_not_found:'下载已过期或不可用，请重新执行任务。',size_limit:'文件或解压后的内容过大，无法处理。',invalid_package:'口令不正确或配置包无效。',import_expired:'配置预览已过期，请重新上传。',maintenance_active:'正在替换配置，请稍后再试。',configuration_restore_failed:'导入未完成，请检查当前配置和存储状态。',configuration_changed:'当前配置已变化，请重新预览。',cleanup_failed:'创建任务失败，部分辅助定义未能移除，请检查来源、处理器和目标列表。',
+ task_in_use:'仍有恢复点来源引用此任务，请先解除关联并删除对应来源。',invalid_retention:'请检查完整链、文件数量或清理年龄。'
+});
 let csrf='';
-export async function request(path,{method='GET',body,signal}={}){
- let response,result;try{response=await fetch('./api/'+path,{method,signal,mode:'same-origin',redirect:'error',cache:'no-store',headers:method==='GET'?undefined:{'Content-Type':'application/json','X-DB-CSRF':csrf},body:method==='GET'?undefined:JSON.stringify(body)});result=await response.json();}catch(error){if(signal?.aborted)throw error;throw Object.assign(new Error(message('transport_failed')),{code:'transport_failed'});}
- if(!response.ok)throw Object.assign(new Error(message(result.error)),{code:result.error});if(path==='status')csrf=response.headers.get('X-DB-CSRF')??'';return result;
+export async function request(path,{method='GET',body,signal,upload=false,download=false}={}){
+ let response,result;
+ try{
+  response=await fetch('./api/'+path,{method,signal,mode:'same-origin',redirect:'error',cache:'no-store',
+   headers:method==='GET'?undefined:{'Content-Type':upload?'application/octet-stream':'application/json','X-DB-CSRF':csrf},
+   body:method==='GET'?undefined:upload?body:JSON.stringify(body)});
+  if(download&&response.ok){
+   if(response.headers.get('Content-Type')?.split(';')[0]!=='application/octet-stream')throw Error();
+   return await response.blob();
+  }
+  result=await response.json();
+ }catch(error){if(signal?.aborted)throw error;throw Object.assign(new Error(message('transport_failed')),{code:'transport_failed'});}
+ if(!response.ok)throw Object.assign(new Error(message(result.error)),{code:result.error});
+ if(path==='status')csrf=response.headers.get('X-DB-CSRF')??'';
+ return result;
+}
+export async function downloadArtifact({downloadToken,fileName}){
+ const blob=await request('download',{method:'POST',body:{token:downloadToken},download:true});
+ const anchor=document.createElement('a');
+ anchor.href=URL.createObjectURL(blob);anchor.download=fileName;anchor.click();
+ setTimeout(()=>URL.revokeObjectURL(anchor.href),60000);
+}
+
+// Each helper is an ordinary independent definition. Only roll back definitions
+// whose creation this request observed. The server also checks revision and references.
+export async function createWithDefinitions(build){
+ const created=[];
+ const add=async(path,name,type,ext={})=>{
+  const item=await request(path,{method:'POST',body:{name,type,ext:{schemaVersion:1,...ext}}});
+  created.push({path,item});
+  return item;
+ };
+ try{return await request('tasks',{method:'POST',body:await build(add)});}
+ catch(error){
+  let incomplete=false;
+  for(const {path,item} of created.reverse()){
+   try{await request(path+'/'+item.id,{method:'DELETE',body:{expectedRevision:item.revision}});}
+   catch{incomplete=true;}
+  }
+  if(incomplete)throw Object.assign(Error(),{code:'cleanup_failed'});
+  throw error;
+ }
+}
+export function createRestore(data,panel,{shareId,destination,point}){
+ const {taskId:sourceTaskId,generationId}=panel;
+ return createWithDefinitions(async add=>{
+  const source=data.sources.find(s=>s.type==='duplicity-point'&&s.ext.sourceTaskId===sourceTaskId&&s.ext.generationId===generationId&&s.ext.point===point)
+   ??await add('sources','恢复点 '+point,'duplicity-point',{sourceTaskId,generationId,point});
+  const processor=data.processors.find(p=>p.type==='nop')??await add('processors','直接传递','nop');
+  const target=data.targets.find(t=>t.type==='directory'&&t.ext.shareId===shareId&&t.ext.path===destination)
+   ??await add('targets','','directory',{shareId,path:destination,mode:'create-new'});
+  return {type:'restore',name:'恢复'+point,processorId:processor.id,targetId:target.id,ext:{schemaVersion:1,sources:[{sourceId:source.id,mountPath:''}]}};
+ });
 }
 
 export const rcloneConnectionMessage=code=>({invalid_path:'请输入有效的远端相对路径，留空测试根目录。',rclone_path_missing:'测试路径不存在或不是目录，请检查路径。',cli_failed:'连接测试失败，请检查配置、网络与权限。',cli_auth_failed:'远端认证失败，请检查已保存的凭据。',cli_permission_denied:'没有列举该路径的权限；可填写有权限的具体路径重试。',cli_tls_failed:'TLS 或 SSH 主机身份验证失败，请核对证书或主机密钥。',cli_timeout:'连接测试超时（最多 30 秒），请检查网络或缩小测试目录后重试。',operation_interrupted:'连接测试已取消。',rclone_unavailable:'rclone 程序不可用，无法测试连接。'}[code]??message(code));

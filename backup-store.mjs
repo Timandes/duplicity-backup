@@ -1,3 +1,5 @@
+import {expand,pipeline,capabilities} from './backup-entity-validation.mjs';
+export {validateConfigRecipe} from './backup-entity-validation.mjs';
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,isAbsolute,normalize} from 'node:path';
@@ -90,59 +92,6 @@ const runFields={
  result:value=>checkFields(value,receiptFields),retention:value=>checkFields(value,retentionFields)
 };
 
-function expand(processor,child){
- const stack=new Set();let count=0;
- function visit(p){
-  if(stack.has(p.id))fail('processor_cycle',409);
-  if(stack.size>=12||++count>64)fail('processor_limit');
-  if(p.type!=='chain')return p;
-  stack.add(p.id);
-  const nodes=p.ext.nodes.map(n=>({...n,processor:visit(child(n))}));
-  stack.delete(p.id);
-  return {...p,ext:{...p.ext,nodes}};
- }
- const resolved=visit(processor);
- pipeline(resolved);
- return resolved;
-}
-function pipeline(processor){
- const flatten=p=>p.type==='chain'?p.ext.nodes.flatMap(n=>flatten(n.processor)):[p];
- const steps=flatten(processor);
- let input,output;
- for(const {type,ext} of steps){
-  if(type==='nop'){
-   if(output==='repository-plan')fail('incompatible_processor');
-   continue;
-  }
-  const from=type==='duplicity'||type==='archive'&&ext.direction==='pack'?'files':'blob';
-  if(output&&output!==from)fail('incompatible_processor');
-  input??=from;
-  output=type==='duplicity'?'repository-plan':type==='archive'&&ext.direction==='unpack'?'files':type==='configuration-validation'?'validated-config':'blob';
- }
- return {input,output,steps};
-}
-export function validateConfigRecipe(steps){
-  const format=steps.filter(p=>p.type!=='nop').map(p=>p.type+'-'+p.ext.direction).join('/');
-  if(!['archive-pack/encryption-encrypt','archive-pack/compression-compress/encryption-encrypt'].includes(format))fail('incompatible_processor');
-}
-function capabilities(task,{sourcesSnapshot,processorSnapshot,targetSnapshot}){
- const target=targetSnapshot.type,{input,output,steps}=pipeline(processorSnapshot);
- const single=sourcesSnapshot.length===1?sourcesSnapshot[0].source.type:null;
- const {mode}=task.retention;
- if(mode!=='all'&&!(target==='duplicity'&&['chains','age'].includes(mode)||target==='file'&&['files','age'].includes(mode)))fail('invalid_retention');
- if(task.type==='export-config'){
-  if(single!=='self-config'||!['file','download'].includes(target))fail('invalid_task');
-  validateConfigRecipe(steps);
- }else if(task.type==='restore'){
-  if(single!=='duplicity-point'||target!=='directory'||processorSnapshot.type!=='nop')fail('invalid_task');
- }else if(task.type==='backup'){
-  for(const {source,mountPath} of sourcesSnapshot){
-   if(source.type!=='directory'&&(source.type!=='file'||source.ext.input.kind!=='shared-file'||!mountPath))fail('invalid_task');
-  }
-  const kind=output??'files';
-  if(input&&input!=='files'||!(target==='duplicity'&&kind==='repository-plan'||['file','download'].includes(target)&&kind==='blob'||target==='directory'&&kind==='files'))fail('incompatible_processor');
- }else fail('invalid_task'); // Import is a one-off maintenance operation, never an ordinary task.
-}
 function validateEntity(table,value){
  const {id,revision:rev,...body}=value;
  parseId(id);revision(rev);
