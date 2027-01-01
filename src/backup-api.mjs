@@ -2,10 +2,11 @@ const messages={rclone_encrypted_config:'配置文件已加密，请先用你自
 Object.assign(messages,{personal_rclone_unavailable:'个人配置读取组件不可用，请确认已安装支持此功能的版本；也可使用其他导入方式。',personal_rclone_missing:'个人配置已不存在，请重新查找。',invalid_rclone_source:'配置来源无效，请重新选择。',rclone_source_expired:'来源预览已过期或不属于当前用户，请重新预览。',rclone_source_changed:'来源文件已变化，请返回并重新预览后导入。'});
 Object.assign(messages,{schedule_changed:'计划已更改，旧排队项已取消。',task_in_use:'仍有恢复任务引用此备份，请先删除恢复任务。',invalid_schedule:'请检查计划、时区与 Cron 表达式。',invalid_execution:'执行设置无效。',invalid_settings:'定时并发须为 1–8。',invalid_retention:'请填写有效完整链数量或年龄。',retention_changed:'预览已失效，请重新预览。',retention_uncertain:'清理结果待核对；备份已成功，不自动重试。',run_not_found:'执行已结束或不存在，请刷新。'});
 Object.assign(messages,{invalid_scan_network:'请填写有效的 IPv4 网段（/16 至 /32），例如 192.168.1.0/24。',invalid_scan_port:'扫描端口须为 1–65535 的整数。',scan_changed:'当前扫描轮次已改变，请等待状态刷新后重试。'});
+Object.assign(messages,{remote_directory_missing:'找不到这个目录，请返回上级或继续手填路径。',invalid_directory_listing:'无法识别远端目录列表，请重试。',directory_listing_limit:'目录列表超过读取上限，请先填写更具体的路径再浏览。',directory_browse_busy:'正在读取的远端目录过多，请稍后重试。'});
 export const message=code=>messages[code]??'操作未完成，请刷新后重试。';
 export const stateName=state=>({idle:'尚未运行',running:'正在运行',queued:'等待执行',stopping:'正在停止',canceled:'已取消',skipped:'已跳过',succeeded:'成功',failed:'失败',interrupted:'已中断'}[state]??'状态未知');
 let csrf='';
-export async function request(path,{method='GET',body}={}){
- let response,result;try{response=await fetch('./api/'+path,{method,mode:'same-origin',redirect:'error',cache:'no-store',headers:method==='GET'?undefined:{'Content-Type':'application/json','X-DB-CSRF':csrf},body:method==='GET'?undefined:JSON.stringify(body)});result=await response.json();}catch{throw Object.assign(new Error(message('transport_failed')),{code:'transport_failed'});}
+export async function request(path,{method='GET',body,signal}={}){
+ let response,result;try{response=await fetch('./api/'+path,{method,signal,mode:'same-origin',redirect:'error',cache:'no-store',headers:method==='GET'?undefined:{'Content-Type':'application/json','X-DB-CSRF':csrf},body:method==='GET'?undefined:JSON.stringify(body)});result=await response.json();}catch(error){if(signal?.aborted)throw error;throw Object.assign(new Error(message('transport_failed')),{code:'transport_failed'});}
  if(!response.ok)throw Object.assign(new Error(message(result.error)),{code:result.error});if(path==='status')csrf=response.headers.get('X-DB-CSRF')??'';return result;
 }

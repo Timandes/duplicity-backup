@@ -34,6 +34,17 @@ jobs:
         run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-engine.mjs
       - name: Real managed rclone configuration and historical restore
         run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-rclone.mjs
+      - name: Real remote directory browsing
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,pathlib,urllib.request
+          lock=json.loads(pathlib.Path('docker/rclone.lock.json').read_text())
+          data=urllib.request.urlopen(lock['url']).read()
+          assert hashlib.sha256(data).hexdigest()==lock['sha256']
+          (pathlib.Path('inputs')/lock['filename']).write_bytes(data)
+          PY
+          sudo python3 docker/install-rclone.py
+          node scripts/check-real-directory-browser.mjs
       - name: Browser configuration and HTTP integration
         run: |
           npm ci --prefix scripts/browser-tools
@@ -42,6 +53,8 @@ jobs:
           node scripts/check-browser.mjs --https
           node scripts/check-ui-parity.mjs
           node scripts/check-ui-parity.mjs --https
+          node scripts/check-remote-directory-picker.mjs
+          node scripts/check-remote-directory-picker.mjs --https
       - name: Obtain official fnpack with locked SHA-256
         run: |
           python3 - <<'PY'
@@ -65,4 +78,6 @@ jobs:
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs --https
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs --https
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-remote-directory-picker.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-remote-directory-picker.mjs --https
       # Unsigned FPKs remain local test artifacts and are never published.

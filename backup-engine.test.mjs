@@ -6,6 +6,7 @@ import os from 'node:os';
 import {createEngine} from './backup-engine.mjs';
 async function fixture(t,body){const dir=await fs.mkdtemp(join(os.tmpdir(),'db-engine-')),cli=join(dir,'cli');await fs.writeFile(cli,'#!'+process.execPath+'\n'+body,{mode:0o700});const engine=createEngine({cliPath:cli,workDir:join(dir,'work'),rclonePaths:[]});t.after(async()=>{await engine.stop();await fs.rm(dir,{recursive:true,force:true});});return {dir,engine};}
 const generation={id:'g1',taskId:'t1',target:{kind:'local'},options:{encryption:true,passphrase:'SECRET',compression:false,volumeSize:10,fullIfOlderThan:'1W'}};
+test('directory browsing reports missing rclone independently of duplicity',async t=>{const {engine}=await fixture(t,"console.log('duplicity 3.2.2');");assert.equal(typeof engine.browseRclone,'function');await assert.rejects(engine.browseRclone({remote:'cloud',path:'',configPath:'/private/selected.conf'}),{code:'rclone_unavailable'});});
 test('secrets are isolated in environment and never argv, local operation needs no rclone',async t=>{
  const {dir,engine}=await fixture(t,`import fs from 'node:fs';fs.writeFileSync(${JSON.stringify('/tmp')}+'/'+process.env.CAPTURE,JSON.stringify({args:process.argv.slice(2),pass:process.env.PASSPHRASE,ld:process.env.LD_LIBRARY_PATH}));`);
  // Capture is fixed inside the synthetic executable, never request-controlled production environment.

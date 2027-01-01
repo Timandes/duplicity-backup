@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
-import {join,isAbsolute,normalize} from 'node:path';
+import {join,basename,isAbsolute,normalize} from 'node:path';
 import {randomUUID,randomBytes,createHash,createHmac} from 'node:crypto';
 import {fail,keys,text,parseRclone} from './backup-model.mjs';
 import {rcloneFields,validRemoteName,rcloneSftpFixed} from './backup-rclone-schema.mjs';
@@ -81,11 +81,25 @@ export function createRcloneConfig({directory,obscure}={}){
  const publicList=current=>({revision:current.revision,configPath:file,remotes:[...current.sections].map(([name,fields])=>publicRemote(name,fields))});
  function importedSections(config){const sections=parseRcloneFile(config);if(!sections.size)fail('invalid_rclone_config');for(const [name,fields] of sections){if(fields.type==='sftp')delete fields.known_hosts_file;sections.set(name,normalizeFields(fields,true));}return sections;}
  const revision=(current,expected)=>{if(typeof expected!=='string'||current.revision!==expected)fail('rclone_changed',409);};
- let queue=Promise.resolve();const exclusive=fn=>{const result=queue.then(fn);queue=result.catch(()=>{});return result;};
+ let queue=Promise.resolve();const browses=new Set();const exclusive=fn=>{const result=queue.then(fn);queue=result.catch(()=>{});return result;};
  const api={
   path:file,read,
   async list(){return publicList(await read());},
   async selected(name){const current=await read(),fields=current.sections.get(name);if(!fields)fail('rclone_remote_missing',409);if(!inspect(name,fields).ready)fail('rclone_not_ready',409);return {name,config:serializeRclone(new Map([[name,fields]]))};},
+  withBrowseSnapshot(name,expectedRevision,operation){
+   const pending=(async()=>{
+    const snapshot=await exclusive(async()=>{
+     const current=await read();revision(current,expectedRevision);const fields=current.sections.get(name);
+     if(!fields)fail('rclone_remote_missing',409);if(!inspect(name,fields).ready)fail('rclone_not_ready',409);
+     const path=await fs.mkdtemp(join(root(),'rclone-browse-'));
+     try{await fs.chmod(path,0o700);await atomic(join(path,'rclone.conf'),await materialize(new Map([[name,fields]])));return {name:basename(path),type:fields.type,configPath:join(directory,basename(path),'rclone.conf'),revision:current.revision};}
+     catch(error){await fs.rm(path,{recursive:true,force:true});throw error;}
+    });
+    try{const result=await operation({configPath:snapshot.configPath,revision:snapshot.revision,type:snapshot.type});revision(await read(),snapshot.revision);return result;}
+    finally{await fs.rm(join(root(),snapshot.name),{recursive:true,force:true});}
+   })();
+   browses.add(pending);pending.finally(()=>browses.delete(pending)).catch(()=>{});return pending;
+  },
   async preview(config){const current=await read(),sections=importedSections(config);return {revision:current.revision,remotes:[...sections].map(([name,fields])=>({name,type:fields.type??'',...inspect(name,fields),exists:current.sections.has(name)}))};},
   importConfig:body=>exclusive(async()=>{
    keys(body,['config','names','replace','expectedRevision'],'invalid_rclone_config');const current=await read();revision(current,body.expectedRevision);const incoming=importedSections(body.config);
@@ -119,7 +133,7 @@ export function createRcloneConfig({directory,obscure}={}){
     try{if(await readPrivate(path)!==content)storage();}catch(e){if(e.code!=='ENOENT')throw e;await atomic(path,content);}return join(directory,'rclone-history',basename);
    }catch(e){if(e.code==='storage_unavailable')throw e;storage();}
   },
-  async close(){if(closed)return;closed=true;await queue;try{await opening;}catch{}await handle?.close();handle=null;},
+  async close(){if(closed)return;await Promise.allSettled([...browses]);closed=true;await queue;try{await opening;}catch{}await handle?.close();handle=null;},
  };
  return api;
 }

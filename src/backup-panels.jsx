@@ -1,16 +1,18 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {relativePath,defaultTargetName} from '../backup-model.mjs';
 import {RequiredMark,ErrorBox,Limits,TaskSummary,Time,targetKind,targetLocation} from './backup-ui.jsx';
+import {RemoteDirectoryPicker} from './backup-remote-directory-picker.jsx';
 export {targetKind,targetLocation};
 const Steps=({step,labels})=><ol className="steps">{labels.map((label,i)=><li key={label} aria-current={i===step?'step':undefined} className={i===step?'current':i<step?'done':''}>{i+1}. {label}</li>)}</ol>;
-export function TargetForm({target,tasks=[],shares,remotes=[],onManage,onSave,onCancel,onDirty,busy}){
+export function TargetForm({target,tasks=[],shares,remotes=[],rcloneRevision,onBrowseRemote,onValidateRemote,onManage,onSave,onCancel,onDirty,busy}){
  const [draft,set]=useState(()=>({name:target?.name??'',kind:target?.kind??'rclone',shareId:target?.shareId??'',path:target?.path??'',url:target?.url??'s3://',remote:target?.remote??'',credentials:{}}));
  const [replace,setReplace]=useState(!target?.credentialConfigured),[confirming,setConfirming]=useState(false);const pending=useRef(null);
+ const [browsing,setBrowsing]=useState(false),browseButton=useRef(null),selectedRemote=remotes.find(remote=>remote.name===draft.remote);
  useEffect(()=>()=>{pending.current=null;},[]);
  const refs=tasks.filter(t=>t.targetId===target?.id),credentialsNeeded=replace||draft.kind!==target?.kind||draft.kind==='native'&&draft.url!==target?.url||draft.kind==='rclone'&&!target?.remotes?.includes(draft.remote);
  function change(patch){set(d=>({...d,...patch}));onDirty();}
  function submit(e){
-  e.preventDefault();const body={name:draft.name,kind:draft.kind,...(target?{expectedRevision:target.revision}:{})};
+  e.preventDefault();if(draft.kind==='rclone'&&!selectedRemote?.ready)return;const body={name:draft.name,kind:draft.kind,...(target?{expectedRevision:target.revision}:{})};
   if(draft.kind==='local')Object.assign(body,{shareId:draft.shareId,path:draft.path});
   else if(draft.kind==='rclone')Object.assign(body,{remote:draft.remote,path:draft.path});
   else Object.assign(body,{url:draft.url,credentials:Object.fromEntries(Object.entries(draft.credentials).filter(([,v])=>v))});
@@ -19,17 +21,17 @@ export function TargetForm({target,tasks=[],shares,remotes=[],onManage,onSave,on
   if(changed&&refs.length){pending.current=body;setConfirming(true);}else onSave(body);
  }
  if(confirming)return <><div className="note warning">更新目标将影响 {refs.length} 个关联任务。位置变化将建立新仓库代次，旧恢复点及其口令保留；凭据更换会用于同位置的恢复。</div><div className="summary"><b>{draft.name.trim()||defaultTargetName(draft,shares.find(s=>s.id===draft.shareId)?.label)}</b><p>{targetLocation(draft)}</p></div>{refs.map(t=><p key={t.id}>{t.name}</p>)}<div className="panel-footer"><button onClick={()=>{pending.current=null;setConfirming(false);}}>返回编辑</button><button className="primary" disabled={busy} onClick={()=>{const body=pending.current;pending.current=null;setConfirming(false);onSave(body);}}>确认更新目标</button></div></>;
- return <form aria-label={target?'编辑备份目标':'创建备份目标'} autoComplete="off" onSubmit={submit}><fieldset disabled={busy}>
+ return <><form aria-label={target?'编辑备份目标':'创建备份目标'} autoComplete="off" onSubmit={submit}><fieldset disabled={busy}>
   <label>目标名称<input aria-label="目标名称" placeholder="留空使用目标位置" maxLength="260" value={draft.name} onChange={e=>change({name:e.target.value})}/></label>
   <label>目标类型<RequiredMark/><select aria-label="目标类型" required value={draft.kind} onChange={e=>change({kind:e.target.value,credentials:{}})}>{['local','native','rclone'].map(k=><option key={k} value={k}>{targetKind(k)}</option>)}</select></label>
   {draft.kind==='local'?<><label>目标共享<RequiredMark/><select aria-label="目标共享" required value={draft.shareId} onChange={e=>change({shareId:e.target.value})}><option value="" disabled>选择获授权可写共享</option>{shares.filter(s=>s.writable).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label><label>目标相对路径<input aria-label="目标相对路径" maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})} placeholder="例如 Backup"/><span className="hint">仅可使用所选授权共享内的相对路径。</span></label></>:draft.kind==='rclone'?<>
-   <label>Remote 名称<RequiredMark/><select aria-label="Remote 名称" required value={draft.remote} onChange={e=>change({remote:e.target.value})}><option value="" disabled>选择应用配置中的 Remote</option>{remotes.map(r=><option key={r.name} value={r.name} disabled={!r.ready}>{r.name} · {r.type}{r.ready?'':'（待补充配置）'}</option>)}</select></label><label>远端路径<input aria-label="远端路径" maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})}/></label>
+   <label>Remote 名称<RequiredMark/><select aria-label="Remote 名称" required value={draft.remote} onChange={e=>change({remote:e.target.value})}><option value="" disabled>选择应用配置中的 Remote</option>{draft.remote&&!selectedRemote&&<option value={draft.remote} disabled>{draft.remote}（已不存在，请重新选择）</option>}{remotes.map(r=><option key={r.name} value={r.name} disabled={!r.ready}>{r.name} · {r.type}{r.ready?'':'（待补充配置）'}</option>)}</select></label><label>远端路径<div className="remote-path-field"><input aria-label="远端路径" maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})} placeholder="留空为远端根目录"/><button ref={browseButton} type="button" disabled={!selectedRemote?.ready||!onBrowseRemote||!onValidateRemote} onClick={()=>setBrowsing(true)}>浏览…</button></div><span className="hint">{selectedRemote?.ready?'可以直接填写，也可以选择远端已有目录。':'请先选择可用的 Remote，再浏览远端目录。'}</span></label>
    <p className="caption">连接和凭据由下方「rclone 配置」统一管理；此目标只引用 Remote。</p><button type="button" className="link" onClick={onManage}>新建或导入 Remote</button>
   </>:<><label>后端 URL<RequiredMark/><input aria-label="后端 URL" required maxLength="1024" value={draft.url} onChange={e=>change({url:e.target.value})}/></label><p className="caption">s3://bucket/path、sftp://host/path、webdavs://host/path。不要在 URL 中填写账号或密码；未标星的凭据可选，按远端认证要求填写。</p>
    {!credentialsNeeded?<div className="note">凭据已配置，保留已保存凭据。<button type="button" className="link" onClick={()=>{setReplace(true);onDirty();}}>更换凭据</button></div>:(draft.url.startsWith('s3:')?['accessKey','secretKey','sessionToken']:['username','password',...(draft.url.startsWith('sftp:')?['knownHosts']:[])]).map(key=><label key={key}>{{accessKey:'Access Key',secretKey:'Secret Key',sessionToken:'Session Token（可选）',username:'用户名',password:'密码',knownHosts:'SSH known_hosts 主机密钥行'}[key]}{draft.url.startsWith('sftp:')&&['username','knownHosts'].includes(key)&&<RequiredMark/>}<input aria-label={key} type={['password','secretKey','sessionToken'].includes(key)?'password':'text'} autoComplete="new-password" spellCheck={false} required={draft.url.startsWith('sftp:')&&['username','knownHosts'].includes(key)} maxLength={key==='knownHosts'?16384:4096} value={draft.credentials[key]??''} onChange={e=>change({credentials:{...draft.credentials,[key]:e.target.value}})}/></label>)}
   </>}
-  <p className="caption">测试连接、备份和恢复复用已保存凭据。密钥不会回显。</p><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary">保存目标</button></div>
- </fieldset></form>;
+  <p className="caption">测试连接、备份和恢复复用已保存凭据。密钥不会回显。</p><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary" disabled={draft.kind==='rclone'&&!selectedRemote?.ready}>保存目标</button></div>
+ </fieldset></form>{browsing&&<RemoteDirectoryPicker remote={selectedRemote??{name:draft.remote,type:'rclone'}} initialPath={draft.path} revision={rcloneRevision} onBrowse={(body,signal)=>onBrowseRemote(draft.remote,body,signal)} onValidate={(expectedRevision,signal)=>onValidateRemote(draft.remote,expectedRevision,signal)} onClose={()=>{setBrowsing(false);browseButton.current?.focus();}} onSelect={path=>{change({path});setBrowsing(false);browseButton.current?.focus();}}/>}</>;
 }
 export function TaskForm({task,shares,targets,onSave,onCancel,onDirty,busy}){
  const [step,setStep]=useState(0),[error,setError]=useState(''),[draft,set]=useState(()=>({name:task?.name??'',shareId:shares.some(s=>s.id===task?.shareId&&s.readable)?task.shareId:shares.filter(s=>s.readable).length===1?shares.find(s=>s.readable).id:'',source:task?.source??'',targetId:targets.some(t=>t.id===task?.targetId)?task.targetId:targets.length===1?targets[0].id:'',options:{encryption:task?.options.encryption??false,compression:task?.options.compression??true,volumeSize:task?.options.volumeSize??200,fullIfOlderThan:task?.options.fullIfOlderThan??'1W',passphrase:''}}));
