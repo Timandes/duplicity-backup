@@ -5,6 +5,8 @@ import {RequiredMark,ErrorBox} from './backup-ui.jsx';
 import {RcloneLanDiscovery} from './backup-lan-discovery.jsx';
 import {RcloneRemoteForm} from './backup-rclone-remote-form.jsx';
 
+import {resolveImportSelection} from './backup-rclone-import-selection.mjs';
+
 const methods=[['paste','粘贴文本'],['upload','上传文件'],['personal','个人配置'],['nas','NAS 文件'],['discovery','局域网发现']];
 
 export function RcloneImportForm({request,shares=[],onDiscover,onPreview,onSave,onCancel,onDirty,busy,revision,existingNames=[],onCreateRemote,onIdentityError}){
@@ -36,10 +38,11 @@ export function RcloneImportForm({request,shares=[],onDiscover,onPreview,onSave,
   else if(tab==='nas'){body={source:{kind:'nas',shareId,path}};detail=(shares.find(s=>s.id===shareId)?.label??'')+' / '+path;}
   else{const content=tab==='upload'?uploaded?.config:config;if(!content||tab==='upload'&&reading)return;if(new TextEncoder().encode(content).length>65536){setPasteError('配置内容超过 64 KiB，请精简后再预览。');return;}body={config:content};detail=tab==='upload'?uploaded.name+' · '+uploaded.size+' 字节':'手动粘贴的配置文本';}
   const origin={method:methods.find(([id])=>id===tab)[1],detail};
-  onPreview(body,result=>{pending.current=body;setPreview({...result,origin});setNames(result.remotes.filter(r=>r.importable).map(r=>r.name));setReplace(false);onDirty();},e=>setSourceError(e.code??'transport_failed'));
+  onPreview(body,result=>{pending.current=body;setPreview({...result,origin});setNames(result.remotes.filter(r=>r.importable&&!r.cycle?.length).map(r=>r.name));setReplace(false);onDirty();},e=>setSourceError(e.code??'transport_failed'));
  }
  const disabledPreview=busy||(tab==='personal'?!personal:tab==='upload'?reading||!uploaded?.config:tab==='paste'?!config.trim():!shareId||!path.trim());
- const conflicts=preview?.remotes.filter(r=>names.includes(r.name)&&r.exists)??[];
+ const selection=preview?resolveImportSelection(preview,names):{names:[],requiredBy:{},missing:[]};
+ const conflicts=preview?.remotes.filter(r=>selection.names.includes(r.name)&&r.exists)??[];
  return <div className="rclone-import">
   <ol className="steps" aria-label="导入步骤"><li className={!preview&&!creating?'current':'done'}>1 · 选择配置来源</li><li className={preview||creating?'current':''}>2 · {tab==='discovery'?'补充连接信息':'确认 Remote'}</li></ol>
   <form aria-label="导入 rclone 配置" autoComplete="off" onSubmit={submit} hidden={!!preview||creating}>
@@ -74,10 +77,10 @@ export function RcloneImportForm({request,shares=[],onDiscover,onPreview,onSave,
   {preview&&<>
    <h3>确认导入 Remote</h3><p className="caption">仅复制勾选的配置，未勾选项和其他已有 Remote 保留。密码和 Token 不回显。</p>
    <div className="rclone-preview-source"><b>来源：{preview.origin.method}</b><span>{preview.origin.detail}</span></div>
-   {preview.remotes.map(r=><div className="rclone-import-remote" key={r.name}><label className="option-row"><input type="checkbox" aria-label={'导入 '+r.name} checked={names.includes(r.name)} disabled={!r.importable||busy} onChange={e=>{setNames(n=>e.target.checked?[...n,r.name]:n.filter(v=>v!==r.name));onDirty();}}/>{r.name} · {r.type}</label><span className={'pill '+(r.importable?'':'bad')}>{!r.importable?'不支持，不导入':r.exists?'同名 Remote':r.ready?'可导入':'可导入，需补充主机密钥/必填配置'}</span></div>)}
+   {preview.remotes.map(r=><div className="rclone-import-remote" key={r.name}><label className="option-row"><input type="checkbox" aria-label={'导入 '+r.name} checked={selection.names.includes(r.name)} disabled={!r.importable||busy||!!selection.requiredBy[r.name]?.length} onChange={e=>{setNames(n=>e.target.checked?[...n,r.name]:n.filter(v=>v!==r.name));onDirty();}}/>{r.name} · {r.type}</label>{selection.requiredBy[r.name]?.length>0&&<small className="caption">必需依赖：{selection.requiredBy[r.name].join('、')}</small>}<span className={'pill '+(r.importable?'':'bad')}>{!r.importable?'不支持，不导入':r.exists?'同名 Remote':r.ready?'可导入':'可导入，需补充主机密钥/必填配置'}</span></div>)}
    {conflicts.length>0&&<><div className="note warning">将替换 {conflicts.length} 个同名 Remote，影响关联目标和任务；位置变化保留旧仓库代次。</div><label className="option-row"><input aria-label="替换同名 Remote" type="checkbox" checked={replace} disabled={busy} onChange={e=>{setReplace(e.target.checked);onDirty();}}/>确认替换同名 Remote</label></>}
-   <p className="caption">已选择 {names.length} 个 Remote</p><ImportNote/>
-   <div className="panel-footer"><button type="button" disabled={busy} onClick={()=>{setPreview(null);setReplace(false);onDirty();}}>返回修改</button><button type="button" className="primary" disabled={busy||!names.length||conflicts.length>0&&!replace} onClick={()=>onSave({...(preview.sourceToken?{sourceToken:preview.sourceToken}:{config:pending.current.config}),names,replace,expectedRevision:preview.revision})}>确认导入</button></div>
+   {selection.missing.length>0&&<div className="note error" role="alert">缺少或无效的依赖：{selection.missing.join('、')}。请返回补齐配置或解除相关选择。</div>}<p className="caption">已选择 {selection.names.length} 个 Remote</p><ImportNote/>
+   <div className="panel-footer"><button type="button" disabled={busy} onClick={()=>{setPreview(null);setReplace(false);onDirty();}}>返回修改</button><button type="button" className="primary" disabled={busy||!selection.names.length||selection.missing.length>0||conflicts.length>0&&!replace} onClick={()=>onSave({...(preview.sourceToken?{sourceToken:preview.sourceToken}:{config:pending.current.config}),names:selection.names,replace,expectedRevision:preview.revision})}>确认导入</button></div>
   </>}
  </div>;
 }

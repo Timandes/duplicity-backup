@@ -61,6 +61,40 @@ async function finished(flow){
  }
  assert.fail('maintenance never completed');
 }
+test('configuration takeover preserves composite live drafts and historical crypt closures independently',async t=>{
+ const seen=[];
+ const platform=()=>({status:async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}}),stop:async()=>{},
+  run:async args=>{seen.push(await fs.readFile(args.rcloneConfigPath,'utf8'));return [{id:'20261212T010000Z',time:'2026-12-12T01:00:00.000Z',type:'full'}];}});
+ const shares={resolve:async()=>({path:'/synthetic',label:'synthetic',readable:true,writable:true}),authorize:async()=>true};
+ const original=await fixture(t,{engine:platform(),shares}),fresh=await fixture(t,{engine:platform(),shares});
+ const {flow,store}=original,exportTask=await configure(flow);
+ await flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas\nknown_hosts=PRIVATE-HOST\npass=PRIVATE-LOGIN\n[vault]\ntype=crypt\nremote=leaf:data\npassword=PRIVATE-CRYPT-OLD\n[root]\ntype=alias\nremote=vault:\n',names:['leaf','vault','root'],expectedRevision:(await flow.rcloneRemotes()).revision});
+ const source=await flow.createSource(1000,entity('directory',{shareId:'data',path:'photos'}));
+ const processor=await flow.createProcessor(1000,duplicity());
+ const target=await flow.createTarget(1000,entity('duplicity',{location:{kind:'rclone',remote:'root',path:'archive'}}));
+ const backup=await flow.createTask(1000,taskBody(source.id,processor.id,target.id));
+ await flow.importRclone(1000,{config:'[vault]\ntype=crypt\nremote=leaf:data\npassword=PRIVATE-CRYPT-NEW\n',names:['vault'],replace:true,expectedRevision:(await flow.rcloneRemotes()).revision});
+ await flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas\n',names:['leaf'],replace:true,expectedRevision:(await flow.rcloneRemotes()).revision});
+ const bytes=await exported(flow,exportTask),snapshot=await decodeConfigPackage(bytes,password);
+ assert.equal(snapshot.rcloneDefinitions.length,3);
+ assert.doesNotMatch(snapshot.rcloneDefinitions.find(r=>r.id==='leaf').config,/PRIVATE-HOST|PRIVATE-LOGIN/);
+ assert.match(snapshot.generations.find(g=>g.id===backup.generationId).remoteConfig,/PRIVATE-CRYPT-OLD/);
+ assert.equal((await store.generations(backup.id)).length,2);
+ const info=await preview(fresh.flow,bytes);await fresh.flow.applyConfig(1000,{token:info.token});
+ assert.equal((await finished(fresh.flow)).state,'succeeded');
+ const catalog=await fresh.flow.rcloneRemotes();
+ assert.deepEqual(catalog.remotes.map(r=>r.ready),[false,false,false]);
+ assert.doesNotMatch(JSON.stringify(catalog),/PRIVATE-/);
+ const current=(await fresh.flow.tasks()).find(t=>t.id===backup.id);
+ await assert.rejects(fresh.flow.submit(1000,current.id,{expectedRevision:current.revision}),{code:'rclone_not_ready'});
+ await fresh.flow.points(1000,current.id,{expectedRevision:current.revision,generationId:backup.generationId});
+ assert.match(seen.at(-1),/PRIVATE-CRYPT-OLD/);assert.match(seen.at(-1),/PRIVATE-LOGIN/);assert.match(seen.at(-1),/known_hosts_file/);
+ const restored=(await fresh.flow.tasks()).find(t=>t.id===exportTask.id);
+ const roundTrip=await decodeConfigPackage(await exported(fresh.flow,restored),password);
+ assert.deepEqual(roundTrip.rcloneDefinitions,snapshot.rcloneDefinitions);
+ assert.deepEqual(roundTrip.remoteConfigs,snapshot.remoteConfigs);
+ assert.deepEqual(roundTrip.generations,snapshot.generations);
+});
 test('fresh installations can export and import complete encrypted configuration without Duplicity or a prior backup',async t=>{
  const original=await fixture(t),fresh=await fixture(t);
  const {flow}=original,task=await configure(flow,true);
@@ -89,7 +123,7 @@ test('fresh installations can export and import complete encrypted configuration
  const [restored,scheduled]=await fresh.flow.tasks();
  assert.equal(restored.id,task.id);assert.equal(scheduled.schedule.enabled,false);assert.equal(scheduled.executionUid,undefined);assert.equal(scheduled.nextRunAt,null);
  assert.deepEqual(await fresh.flow.runs(task.id),[]);assert.deepEqual(await fresh.flow.settings(),{scheduledConcurrency:3});
- assert.deepEqual((await fresh.flow.rcloneRemotes()).remotes.map(r=>r.ready),[true,false]);
+ assert.deepEqual((await fresh.flow.rcloneRemotes()).remotes.map(r=>[r.name,r.ready]),[['incomplete',false],['ssh',true]]);
  const physical=await fs.readFile(join(fresh.stateDir,'rclone.conf'),'utf8');
  const hostFile=/known_hosts_file = (.+)/.exec(physical)[1];assert.ok(hostFile.startsWith(join(fresh.stateDir,'rclone-hosts')+'/'));
  assert.match(await fs.readFile(hostFile,'utf8'),/PRIVATE/);

@@ -109,3 +109,20 @@ test('a committed export survives restart while file retention is pending',async
  const reopened=createStore({stateDir:store.stateDir});t.after(()=>reopened.close());
  const [run]=await reopened.listRuns(task.id);assert.equal(run.state,'succeeded');assert.equal(run.retention.state,'warning');assert.deepEqual(run.result,result);
 });
+
+test('syncs transitive changes without duplicate generations and refreshes retired root leaves',async t=>{
+ const {store,root}=await fixture(t);const {parseRcloneFile}=await import('./backup-rclone-format.mjs');
+ const config='[entry]\ntype=alias\nremote=vault:old\n[vault]\ntype=crypt\nremote=leaf:data\npassword=OLD-CRYPT\npassword2=OLD-SALT\n[leaf]\ntype=smb\nhost=nas\npass=OLD-LOGIN';
+ await store.setRemoteConfigs(new Map([['entry',config]]));const {task:b}=await backupEntities(store,{target:entity('duplicity',{location:{kind:'rclone',remote:'entry',path:'backup'}})});
+ const changed=config.replace('host=nas','host=other');
+ await store.setRemoteConfigs(new Map([['entry',changed]]),{sections:parseRcloneFile(changed)});
+ assert.equal((await store.generations(b.id)).length,2);assert.match((await store.resolveGeneration(b.id,b.generationId)).remoteConfig,/host\s*=\s*nas/);
+ await store.setRemoteConfigs(new Map([['entry',changed]]),{sections:parseRcloneFile(changed)});assert.equal((await store.generations(b.id)).length,2);
+ // The current root no longer references the historical same-named leaf.
+ const remapped='[entry]\ntype=alias\nremote=second:\n[second]\ntype=s3';
+ const registry=parseRcloneFile(remapped+'\n[leaf]\ntype=smb\nhost=nas\npass=NEW-LOGIN');
+ await store.setRemoteConfigs(new Map([['entry',remapped]]),{sections:registry});
+ let old=(await store.resolveGeneration(b.id,b.generationId)).remoteConfig;assert.match(old,/pass = NEW-LOGIN/);assert.match(old,/password = OLD-CRYPT/);assert.match(old,/password2 = OLD-SALT/);assert.match(old,/vault:old/);
+ registry.get('leaf').pass='AFTER-ROOT-REMOVAL';registry.delete('entry');await store.setRemoteConfigs(new Map(),{sections:registry});assert.match((await store.resolveGeneration(b.id,b.generationId)).remoteConfig,/AFTER-ROOT-REMOVAL/);
+ const count=(await store.generations(b.id)).length;await store.close();const reopened=createStore({stateDir:join(root,'state')});t.after(()=>reopened.close());await reopened.init();await reopened.setRemoteConfigs(new Map([['entry',remapped]]),{sections:registry});assert.equal((await reopened.generations(b.id)).length,count);
+});

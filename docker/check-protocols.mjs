@@ -14,9 +14,10 @@ try{
  const shared=join(root,'shared');await fs.mkdir(shared);await fs.mkdir(join(shared,'source'));await fs.writeFile(join(shared,'source','fixture.txt'),'verified protocol fixture');const grant={id:'shared',path:shared,label:'合成共享',readable:true,writable:true};const shares={list:async()=>[grant],resolve:async()=>grant,authorize:async()=>true};const engine=createEngine({cliPath,workDir:join(root,'engine'),caFile:join(root,'cert.pem')});const store=createStore({stateDir:join(root,'state')});flow=createWorkflow({store,engine,shares,tempDir:join(root,'temp')});
  const obscured=await engine.obscure('fixture-pass');let config=`[s3fixture]\ntype=s3\nprovider=Other\naccess_key_id=fixture-key\nsecret_access_key=fixture-secret\nendpoint=https://127.0.0.1:${s3}\nregion=us-east-1\nforce_path_style=true\n[webdavfixture]\ntype=webdav\nurl=https://127.0.0.1:${webdav}\nvendor=other\nuser=fixture\npass=${obscured}\n`;
  const remotes=['s3fixture','webdavfixture'];if(process.env.DB_SMB_HOST){const pass=await engine.obscure('fixture-pass');config+=`[smbfixture]\ntype=smb\nhost=${process.env.DB_SMB_HOST}\nport=${process.env.DB_SMB_PORT??445}\nuser=fixture\npass=${pass}\n`;remotes.push('smbfixture');}
+ config+='[s3alias]\ntype=alias\nremote=s3fixture:bucket\n[davcrypt]\ntype=crypt\nremote=webdavfixture:encrypted\npassword='+await engine.obscure('protocol-crypt')+'\n[combined]\ntype=combine\nupstreams=s3=s3alias: dav=davcrypt:\n';remotes.push('s3alias','davcrypt','combined');
  await flow.importRclone(process.getuid(),{config,names:remotes,expectedRevision:(await flow.rcloneRemotes()).revision});
  const uid=process.getuid(),testRemote=async(name,path='')=>flow.testRclone(uid,name,{path,expectedRevision:(await flow.rcloneRemotes()).revision});
- await fs.mkdir(join(root,'s3','bucket'));await fs.mkdir(join(root,'webdav','empty'));
+ await fs.mkdir(join(root,'webdav','encrypted'));await fs.mkdir(join(root,'s3','bucket'));await fs.mkdir(join(root,'webdav','empty'));
  await fs.writeFile(join(root,'s3','bucket','ordinary-file.txt'),'fixture');await fs.writeFile(join(root,'webdav','ordinary-file.txt'),'fixture');
  if(remotes.includes('smbfixture'))execFileSync('/usr/bin/rclone',['copyto',join(shared,'source','fixture.txt'),'smbfixture:data/ordinary-file.txt','--config',join(root,'state','rclone.conf')],{timeout:30000,stdio:'ignore'});
  for(const name of remotes)await testRemote(name,name==='smbfixture'?'data':'');
@@ -31,7 +32,7 @@ try{
  try{await assert.rejects(untrustedProbe.testRclone({remote:'webdavfixture',path:'',config:serializeRclone(new Map([['webdavfixture',parseRcloneFile(config).get('webdavfixture')]]))}),{code:'cli_tls_failed'});}finally{await untrustedProbe.stop();}
  console.log('PASS standalone '+remotes.join('/')+' read-only tests before targets, empty prefix, missing directory, bad password and untrusted TLS');
  if(!process.argv.includes('--connection-only')){
- const pathFor=name=>name==='s3fixture'?'bucket/backups':name==='smbfixture'?'data/backups':'backups';
+ const pathFor=name=>name==='s3fixture'?'bucket/backups':name==='smbfixture'?'data/backups':name==='combined'?'dav/backups':'backups';
  for(const name of remotes){
   const target=await flow.createTarget(uid,entity('duplicity',{location:{kind:'rclone',remote:name,path:pathFor(name)}},name));
   const task=await backupTask(flow,uid,grant.id,target.id);

@@ -1,0 +1,321 @@
+TAP version 13
+# Subtest: browse uses a private selected config snapshot and cleans up after success and failure
+ok 1 - browse uses a private selected config snapshot and cleans up after success and failure
+  ---
+  duration_ms: 47.439666
+  type: 'test'
+  ...
+# Subtest: browse snapshots reject stale configuration and discard results when Remote changes during listing
+ok 2 - browse snapshots reject stale configuration and discard results when Remote changes during listing
+  ---
+  duration_ms: 38.474292
+  type: 'test'
+  ...
+# Subtest: imports standard config into one persistent private file and never returns secrets
+ok 3 - imports standard config into one persistent private file and never returns secrets
+  ---
+  duration_ms: 36.367625
+  type: 'test'
+  ...
+# Subtest: merge retains other remotes, rejects stale revisions and requires explicit conflict replacement
+ok 4 - merge retains other remotes, rejects stale revisions and requires explicit conflict replacement
+  ---
+  duration_ms: 52.773292
+  type: 'test'
+  ...
+# Subtest: UI saves preserve hidden secrets, replace passwords through stdin adapter and can clear secrets
+ok 5 - UI saves preserve hidden secrets, replace passwords through stdin adapter and can clear secrets
+  ---
+  duration_ms: 44.129875
+  type: 'test'
+  ...
+# Subtest: import previews unsupported backends and never reads user SSH paths
+ok 6 - import previews unsupported backends and never reads user SSH paths
+  ---
+  duration_ms: 52.277375
+  type: 'test'
+  ...
+# Subtest: failed atomic replacement leaves original bytes and rejects unsafe file permissions or links
+ok 7 - failed atomic replacement leaves original bytes and rejects unsafe file permissions or links
+  ---
+  duration_ms: 31.102583
+  type: 'test'
+  ...
+# Subtest: old location keeps a persistent history config and old same-name targets migrate idempotently
+ok 8 - old location keeps a persistent history config and old same-name targets migrate idempotently
+  ---
+  duration_ms: 53.726625
+  type: 'test'
+  ...
+# Subtest: encrypted, duplicate, injected and selected unsupported configurations fail without modifying file
+ok 9 - encrypted, duplicate, injected and selected unsupported configurations fail without modifying file
+  ---
+  duration_ms: 12.506917
+  type: 'test'
+  ...
+# Subtest: SFTP migration can resume after file creation even when known_hosts preceded other fields
+ok 10 - SFTP migration can resume after file creation even when known_hosts preceded other fields
+  ---
+  duration_ms: 36.747625
+  type: 'test'
+  ...
+# Subtest: managed SFTP disables shell/hash probes and safely replaces imported cached commands
+ok 11 - managed SFTP disables shell/hash probes and safely replaces imported cached commands
+  ---
+  duration_ms: 32.865875
+  type: 'test'
+  ...
+# Subtest: imports only explicitly selected dependencies against the current registry atomically
+ok 12 - imports only explicitly selected dependencies against the current registry atomically
+  ---
+  duration_ms: 32.9795
+  type: 'test'
+  ...
+# Subtest: freezes complete shared closures and all SFTP host keys without unrelated secrets
+ok 13 - freezes complete shared closures and all SFTP host keys without unrelated secrets
+  ---
+  duration_ms: 72.98275
+  type: 'test'
+  ...
+# Subtest: preserves crypt secrets on blank edits and never obscures imported values twice
+ok 14 - preserves crypt secrets on blank edits and never obscures imported values twice
+  ---
+  duration_ms: 54.898417
+  type: 'test'
+  ...
+# Subtest: flags wrapped S3 browse snapshots for nonempty existence evidence
+ok 15 - flags wrapped S3 browse snapshots for nonempty existence evidence
+  ---
+  duration_ms: 32.731625
+  type: 'test'
+  ...
+# Subtest: missing composite reference is unsupported and cannot be atomically imported
+ok 16 - missing composite reference is unsupported and cannot be atomically imported
+  ---
+  duration_ms: 21.413667
+  type: 'test'
+  ...
+# Subtest: logical closure size is checked before compact host-key files are committed
+not ok 17 - logical closure size is checked before compact host-key files are committed
+  ---
+  duration_ms: 79.309417
+  type: 'test'
+  location: '/Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-rclone.test.mjs:132:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    code: 'rclone_snapshot_too_large'
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-rclone.test.mjs:137:2)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# (node:39578) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: browsing works before target creation and validates revision and paths without creating records
+ok 18 - browsing works before target creation and validates revision and paths without creating records
+  ---
+  duration_ms: 63.785042
+  type: 'test'
+  ...
+# Subtest: browsing limits concurrency, cancels cleanly and does not lock Remote edits
+ok 19 - browsing limits concurrency, cancels cleanly and does not lock Remote edits
+  ---
+  duration_ms: 103.82525
+  type: 'test'
+  ...
+# Subtest: Remote changes discard pending browsing results and shutdown waits for snapshot cleanup
+ok 20 - Remote changes discard pending browsing results and shutdown waits for snapshot cleanup
+  ---
+  duration_ms: 93.614125
+  type: 'test'
+  ...
+# Subtest: server-side personal preview is redacted and import revalidates UID and source bytes
+ok 21 - server-side personal preview is redacted and import revalidates UID and source bytes
+  ---
+  duration_ms: 45.19725
+  type: 'test'
+  ...
+# Subtest: stale revisions are rejected before executing CLI
+ok 22 - stale revisions are rejected before executing CLI
+  ---
+  duration_ms: 37.6105
+  type: 'test'
+  ...
+# Subtest: source nesting into local repository is rejected before any backup
+ok 23 - source nesting into local repository is rejected before any backup
+  ---
+  duration_ms: 43.717583
+  type: 'test'
+  ...
+# Subtest: restoring unknown recovery point is rejected and failure is recorded
+ok 24 - restoring unknown recovery point is rejected and failure is recorded
+  ---
+  duration_ms: 51.278166
+  type: 'test'
+  ...
+# Subtest: no authorization prevents task creation
+ok 25 - no authorization prevents task creation
+  ---
+  duration_ms: 38.358834
+  type: 'test'
+  ...
+# Subtest: unnamed targets and tasks use the authorized share label on create and edit
+ok 26 - unnamed targets and tasks use the authorized share label on create and edit
+  ---
+  duration_ms: 49.086
+  type: 'test'
+  ...
+# Subtest: target connection test reads metadata without creating a task or writing backups
+ok 27 - target connection test reads metadata without creating a task or writing backups
+  ---
+  duration_ms: 34.611375
+  type: 'test'
+  ...
+# Subtest: dot-prefixed child names do not bypass source and repository nesting protection
+ok 28 - dot-prefixed child names do not bypass source and repository nesting protection
+  ---
+  duration_ms: 44.167833
+  type: 'test'
+  ...
+# Subtest: request cancellation covers source staging before any CLI write
+ok 29 - request cancellation covers source staging before any CLI write
+  ---
+  duration_ms: 113.742209
+  type: 'test'
+  ...
+# Subtest: restore target is checked before repository extraction
+ok 30 - restore target is checked before repository extraction
+  ---
+  duration_ms: 18.440083
+  type: 'test'
+  ...
+# Subtest: source authorization is rechecked after staging before remote writes
+ok 31 - source authorization is rechecked after staging before remote writes
+  ---
+  duration_ms: 15.532708
+  type: 'test'
+  ...
+# Subtest: managed rclone file edits synchronize targets and retain historical endpoints
+ok 32 - managed rclone file edits synchronize targets and retain historical endpoints
+  ---
+  duration_ms: 49.1825
+  type: 'test'
+  ...
+# Subtest: legacy same-name rclone targets migrate on startup without changing tasks or generations
+ok 33 - legacy same-name rclone targets migrate on startup without changing tasks or generations
+  ---
+  duration_ms: 23.336583
+  type: 'test'
+  ...
+# Subtest: password rotation follows the same managed Remote across historical paths but not independent remotes
+ok 34 - password rotation follows the same managed Remote across historical paths but not independent remotes
+  ---
+  duration_ms: 40.744167
+  type: 'test'
+  ...
+# Subtest: legacy alias migration keeps historical paths connected for future credential rotation
+ok 35 - legacy alias migration keeps historical paths connected for future credential rotation
+  ---
+  duration_ms: 29.168291
+  type: 'test'
+  ...
+# Subtest: accepted executions use their frozen deadline instead of the legacy query budget
+ok 36 - accepted executions use their frozen deadline instead of the legacy query budget
+  ---
+  duration_ms: 49.184875
+  type: 'test'
+  ...
+# Subtest: background restore executes its pinned backup generation and publishes to the requested new path
+ok 37 - background restore executes its pinned backup generation and publishes to the requested new path
+  ---
+  duration_ms: 28.78775
+  type: 'test'
+  ...
+# Subtest: background backup publishes one terminal state together with its retention result
+ok 38 - background backup publishes one terminal state together with its retention result
+  ---
+  duration_ms: 27.826125
+  type: 'test'
+  ...
+# Subtest: background backup publishes one terminal state together with its cleanup warning
+ok 39 - background backup publishes one terminal state together with its cleanup warning
+  ---
+  duration_ms: 27.719917
+  type: 'test'
+  ...
+# Subtest: reports indirect target impact and synchronizes transitive changes on startup exactly once
+ok 40 - reports indirect target impact and synchronizes transitive changes on startup exactly once
+  ---
+  duration_ms: 29.834375
+  type: 'test'
+  ...
+# Subtest: passes composite browse policy and complete snapshot through the engine boundary
+ok 41 - passes composite browse policy and complete snapshot through the engine boundary
+  ---
+  duration_ms: 34.533125
+  type: 'test'
+  ...
+# Subtest: composite execution URLs retain Target paths beneath combine mappings
+ok 42 - composite execution URLs retain Target paths beneath combine mappings
+  ---
+  duration_ms: 27.642625
+  type: 'test'
+  ...
+# Subtest: incomplete current dependencies block new backups while historical restore metadata remains usable
+ok 43 - incomplete current dependencies block new backups while historical restore metadata remains usable
+  ---
+  duration_ms: 53.781917
+  type: 'test'
+  ...
+# Subtest: retired historical closure is size-preflighted before leaf credentials are saved
+not ok 44 - retired historical closure is size-preflighted before leaf credentials are saved
+  ---
+  duration_ms: 100.766125
+  type: 'test'
+  location: '/Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-workflow.test.mjs:151:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    code: 'rclone_snapshot_too_large'
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-workflow.test.mjs:157:2)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: preexisting oversized private snapshots remain repairable through normal Remote edits
+not ok 45 - preexisting oversized private snapshots remain repairable through normal Remote edits
+  ---
+  duration_ms: 31.665667
+  type: 'test'
+  location: '/Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-workflow.test.mjs:160:1'
+  failureType: 'testCodeFailure'
+  error: 'invalid_rclone_config'
+  code: 'invalid_rclone_config'
+  stack: |-
+    fail (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-target-fields.mjs:2:59)
+    parseRclone (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-model.mjs:9:88)
+    parseTarget (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-model.mjs:23:26)
+    file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-store.mjs:91:18
+    tx (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-store.mjs:53:57)
+    file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-store.mjs:87:57
+    access (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-store.mjs:54:67)
+    async file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-workflow.mjs:34:3
+    async Object.init (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-workflow.mjs:100:37)
+    async TestContext.<anonymous> (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/backup-workflow.test.mjs:169:159)
+  ...
+1..45
+# tests 45
+# suites 0
+# pass 42
+# fail 3
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1359.375208

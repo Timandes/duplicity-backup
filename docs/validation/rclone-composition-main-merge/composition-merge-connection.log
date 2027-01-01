@@ -1,0 +1,134 @@
+TAP version 13
+# (node:50567) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: standalone test works with zero targets tasks and missing Duplicity
+ok 1 - standalone test works with zero targets tasks and missing Duplicity
+  ---
+  duration_ms: 32.424166
+  type: 'test'
+  ...
+# Subtest: standalone composite tests freeze the complete selected closure without unrelated secrets
+ok 2 - standalone composite tests freeze the complete selected closure without unrelated secrets
+  ---
+  duration_ms: 44.8875
+  type: 'test'
+  ...
+# Subtest: invalid requests and stale missing or incomplete remotes never launch a probe
+ok 3 - invalid requests and stale missing or incomplete remotes never launch a probe
+  ---
+  duration_ms: 17.30425
+  type: 'test'
+  ...
+# Subtest: config edits are excluded during testing and externally changed bytes invalidate the result
+ok 4 - config edits are excluded during testing and externally changed bytes invalidate the result
+  ---
+  duration_ms: 16.064416
+  type: 'test'
+  ...
+# Subtest: cancellation and service lifetime abort standalone tests
+ok 5 - cancellation and service lifetime abort standalone tests
+  ---
+  duration_ms: 38.186959
+  type: 'test'
+  ...
+# Subtest: unexpected probe diagnostics are reduced to a safe public error
+ok 6 - unexpected probe diagnostics are reduced to a safe public error
+  ---
+  duration_ms: 17.9995
+  type: 'test'
+  ...
+# Subtest: fnOS gateway and Docker proxy expose guarded standalone tests
+ok 7 - fnOS gateway and Docker proxy expose guarded standalone tests
+  ---
+  duration_ms: 42.915417
+  type: 'test'
+  ...
+# Subtest: root and nested paths use bounded read-only argv and isolated env
+ok 8 - root and nested paths use bounded read-only argv and isolated env
+  ---
+  duration_ms: 863.255958
+  type: 'test'
+  ...
+# Subtest: large output and failed exit never become success
+ok 9 - large output and failed exit never become success
+  ---
+  duration_ms: 323.337083
+  type: 'test'
+  ...
+# Subtest: probe errors are classified without exposing raw diagnostics
+ok 10 - probe errors are classified without exposing raw diagnostics
+  ---
+  duration_ms: 1949.263708
+  type: 'test'
+  ...
+# Subtest: timeout cancellation and stop reap children and clean private directories
+ok 11 - timeout cancellation and stop reap children and clean private directories
+  ---
+  duration_ms: 391.900041
+  type: 'test'
+  ...
+# Subtest: missing rclone and unsafe config fail before spawn
+ok 12 - missing rclone and unsafe config fail before spawn
+  ---
+  duration_ms: 4.449708
+  type: 'test'
+  ...
+# Subtest: HTTP unauthorized and SMB logon errors are reported as authentication failures
+ok 13 - HTTP unauthorized and SMB logon errors are reported as authentication failures
+  ---
+  duration_ms: 976.158667
+  type: 'test'
+  ...
+# Subtest: configuration bytes are pinned before asynchronous process setup
+ok 14 - configuration bytes are pinned before asynchronous process setup
+  ---
+  duration_ms: 747.636667
+  type: 'test'
+  ...
+# Subtest: private probe directories remain usable under the application restrictive umask
+ok 15 - private probe directories remain usable under the application restrictive umask
+  ---
+  duration_ms: 335.373792
+  type: 'test'
+  ...
+# Subtest: SSH host keys are materialized privately from the supplied logical snapshot
+ok 16 - SSH host keys are materialized privately from the supplied logical snapshot
+  ---
+  duration_ms: 328.56175
+  type: 'test'
+  ...
+# Subtest: composite probe materializes every selected SFTP host key in an isolated closure
+ok 17 - composite probe materializes every selected SFTP host key in an isolated closure
+  ---
+  duration_ms: 327.356
+  type: 'test'
+  ...
+# Subtest: a linked ancestor of the private engine directory uses canonical supervisor cwd
+ok 18 - a linked ancestor of the private engine directory uses canonical supervisor cwd # SKIP
+  ---
+  duration_ms: 0.056625
+  type: 'test'
+  ...
+# (node:50569) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: validated Remote bytes and host key reach the probe even if live files change before invocation
+ok 19 - validated Remote bytes and host key reach the probe even if live files change before invocation
+  ---
+  duration_ms: 36.202917
+  type: 'test'
+  ...
+# Subtest: host-key-only edits invalidate the checked revision and failed requests recheck it
+ok 20 - host-key-only edits invalidate the checked revision and failed requests recheck it
+  ---
+  duration_ms: 36.465333
+  type: 'test'
+  ...
+1..20
+# tests 20
+# suites 0
+# pass 19
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 6285.3755

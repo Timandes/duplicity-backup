@@ -6,7 +6,10 @@ import {join,isAbsolute,normalize} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {DatabaseSync} from 'node:sqlite';
-import {rcloneFields} from './backup-rclone-schema.mjs';
+import {inspectRcloneSection} from './backup-rclone-schema.mjs';
+import {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
+import {rcloneDataIdentity,refreshRcloneCredentials} from './backup-rclone-identity.mjs';
+import {selectRcloneClosure,analyzeRcloneDependencies} from './backup-rclone-dependencies.mjs';
 import {
  fail,keys,parseId,parseSource,parseProcessor,parseTarget,parseTask,parseBindings,parseRclone,
  publicSource,publicProcessor,publicTarget
@@ -25,21 +28,19 @@ function settings(value){
  if(!Number.isInteger(scheduledConcurrency)||scheduledConcurrency<1||scheduledConcurrency>8)fail('invalid_settings');
  return {scheduledConcurrency};
 }
-function readyRemote(fields){
- return Object.entries(rcloneFields[fields.type]).every(([key,spec])=>!spec.required||!!fields[key]);
-}
 function remoteFields(name,config){
  const {sections}=parseRclone(config,name);
- if(sections.size!==1)fail('invalid_rclone_config');
- const fields=sections.get(name);
- if(!readyRemote(fields))fail('invalid_rclone_config');
- return fields;
+ if(sections.size!==selectRcloneClosure(sections,name).size)fail('invalid_rclone_config');
+ return sections;
 }
-const remoteSecrets=['access_key_id','secret_access_key','session_token','pass','bearer_token','known_hosts'];
 function remoteConnection(name,config){
- const fields=remoteFields(name,config);
- for(const key of remoteSecrets)delete fields[key];
- return fields;
+ remoteFields(name,config);
+ return rcloneDataIdentity(config,name);
+}
+function refreshedRemote(name,config,sections){
+ const saved=remoteFields(name,config),updated=refreshRcloneCredentials(saved,sections);
+ selectRcloneClosure(updated,name);
+ return serializeRclone(updated);
 }
 function content(snapshot){
  const {sourcesSnapshot,processorSnapshot,targetSnapshot,remoteConfig}=snapshot;
@@ -263,20 +264,23 @@ export function createStore({stateDir,clock=Date.now}){
    old.credentials=loc.credentials;put('generations',g);
   }
  }
- function setRemoteConfigs(configs){
-  const changed=new Map();
+ function setRemoteConfigs(configs,{sections}={}){
+  const registry=sections??new Map([...configs.values()].flatMap(config=>[...parseRcloneFile(config)]));
   for(const [id,config] of configs){
+   remoteFields(id,config);
    if(find('remoteConfigs',id)?.config===config)continue;
-   changed.set(id,remoteConnection(id,config));
    put('remoteConfigs',{id,config});
   }
   const referenced=new Set(rows('targets').map(t=>t.ext.location?.remote));
-  for(const {id} of rows('remoteConfigs'))if(!configs.has(id)&&!referenced.has(id))remove('remoteConfigs',id);
-  if(!changed.size)return;
+  for(const {id,config} of rows('remoteConfigs'))if(!configs.has(id)){
+   if(!referenced.has(id))remove('remoteConfigs',id);
+   else put('remoteConfigs',{id,config:refreshedRemote(id,config,registry)});
+  }
   for(const g of rows('generations')){
    const loc=g.targetSnapshot.ext.location;
-   if(loc?.kind!=='rclone'||!changed.has(loc.remote))continue;
-   if(equal(changed.get(loc.remote),remoteConnection(loc.remote,g.remoteConfig)))put('generations',{...g,remoteConfig:configs.get(loc.remote)});
+   if(loc?.kind!=='rclone')continue;
+   const config=refreshedRemote(loc.remote,g.remoteConfig,registry);
+   if(config!==g.remoteConfig)put('generations',{...g,remoteConfig:config});
   }
   refresh();
  }
@@ -335,9 +339,10 @@ export function createStore({stateDir,clock=Date.now}){
  }
  function exportPrivate(){
   const data={schemaVersion,settings:getSettings(),...Object.fromEntries(tables.map(table=>[table,rows(table)]))};
-  // Workflow replaces this detached default with the live manager catalog,
-  // including drafts and omitting externally removed sections.
-  return {...data,rcloneDefinitions:structuredClone(data.remoteConfigs)};
+  // The store owns ready/historical closures, not the live registry. Those
+  // closures may disagree on retired leaf locations. Only workflow can add
+  // authoritative live definitions (including drafts) to a portable snapshot.
+  return {...data,rcloneDefinitions:[]};
  }
  function validateStored(){validatePrivateSnapshot(exportPrivate());}
  function importPrivate(data){
@@ -399,7 +404,11 @@ export function createStore({stateDir,clock=Date.now}){
   listSources:source.list,resolveSource:source.resolve,createSource:source.create,updateSource:source.update,deleteSource:source.delete,
   listProcessors:processor.list,resolveProcessor:processor.resolve,createProcessor:processor.create,updateProcessor:processor.update,deleteProcessor:processor.delete,
   listTargets:target.list,resolveTarget:target.resolve,createTarget:target.create,updateTarget:target.update,deleteTarget:target.delete,
-  setRemoteConfigs:configs=>write(()=>setRemoteConfigs(configs)),
+  validateRcloneSnapshots:sections=>access(()=>{
+   for(const g of rows('generations'))if(g.targetSnapshot.ext.location?.kind==='rclone')refreshedRemote(g.targetSnapshot.ext.location.remote,g.remoteConfig,sections);
+   for(const {id,config} of rows('remoteConfigs'))refreshedRemote(id,config,sections);
+  }),
+  setRemoteConfigs:(configs,options)=>write(()=>setRemoteConfigs(configs,options)),
   settings:()=>access(getSettings),saveSettings:body=>write(()=>setSettings(body)),
   listTasks:()=>access(()=>rows('tasks').map(taskPublic)),
   resolveTask:id=>access(()=>get('tasks',id)),
@@ -459,12 +468,20 @@ export function validatePrivateSnapshot(data){
    keys(remote,['id','config'],'invalid_snapshot');
    remoteFields(remote.id,remote.config);
   }
+  const definitions=new Map();
   for(const remote of data.rcloneDefinitions){
    keys(remote,['id','config'],'invalid_snapshot');
-   const {sections}=parseRclone(remote.config,remote.id,{allowIncomplete:true});
-   if(sections.size!==1)invalid();
+   if(typeof remote.config!=='string'||!remote.config.isWellFormed())invalid();
+   const sections=parseRcloneFile(remote.config);
+   if(sections.size!==1||!sections.has(remote.id))invalid();
    const fields=sections.get(remote.id);
-   if(readyRemote(fields)&&!equal(fields,remoteFields(remote.id,get('remoteConfigs',remote.id).config)))invalid();
+   if(!inspectRcloneSection(remote.id,fields).importable)invalid();
+   definitions.set(remote.id,fields);
+  }
+  const graph=analyzeRcloneDependencies(definitions);
+  for(const [name,node] of graph){
+   const closure=selectRcloneClosure(definitions,name,{requireReady:false,graph});
+   if(node.ready&&!equal(closure,remoteFields(name,get('remoteConfigs',name).config)))invalid();
   }
   for(const table of Object.keys(parse))for(const value of data[table])validateEntity(table,value);
   for(const source of data.sources)point(source);

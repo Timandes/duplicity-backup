@@ -90,11 +90,15 @@ test('selected rclone snapshots survive mutation, abort, deadline and engine shu
     await fs.writeFile(f.cloud+'.hang','');
     f.ctx.generation.remoteConfig='[cloud]\ntype=s3\nsecret_access_key=LOCKED';
     f.ctx.signal=controller.signal;
-    if(cause==='timeout')f.ctx.deadlineAt=Date.now()+500;
+    // Allow the managed launcher and Node fixture to start even when the
+    // full suite and Chromium contend for CPU; still exercise a live deadline.
+    if(cause==='timeout')f.ctx.deadlineAt=Date.now()+5000;
     const op=transport.list({kind:'rclone',remote:'cloud',path:'bucket'},f.ctx);
     f.ctx.generation.remoteConfig='[cloud]\ntype=s3\nsecret_access_key=NEW';
     const assertion=assert.rejects(op,{code:cause==='timeout'?'cli_timeout':'operation_interrupted'});
-    for(let i=0;i<100;i++){if(await f.log().catch(()=>null))break;await new Promise(r=>setTimeout(r,10));}
+    let started=false;
+    for(let i=0;i<500;i++){if(await f.log().catch(()=>null)){started=true;break;}await new Promise(r=>setTimeout(r,10));}
+    assert.equal(started,true,'fixture CLI must start before cancellation/deadline assertions');
     if(cause==='cancel')controller.abort();
     if(cause==='stop')await f.probe.stop();
     await assertion;

@@ -7,7 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
-import {generateKeyPairSync} from 'node:crypto';
+import {generateKeyPairSync,createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 const moduleRoot=process.env.DB_MODULE_ROOT??fileURLToPath(new URL('../',import.meta.url));
 const {createEngine,findSystemRclone}=await import(pathToFileURL(join(moduleRoot,'backup-engine.mjs')));
@@ -69,6 +69,28 @@ try{
  assert.equal((await fs.stat(persistent)).mode&0o777,0o600);assert.equal(await fs.readFile(userFile,'utf8'),input);
  const native=await flow.createTarget(uid,entity('duplicity',{location:{kind:'native',url:'sftp://127.0.0.1:'+first.port+'/native',credentials:{username:'synthetic',password:'test-password',knownHosts:first.knownHosts}}}));
  const nativeTask=await backupTask(flow,uid,grant.id,native.id);await execute(flow,uid,nativeTask);const nativePoints=await flow.points(uid,nativeTask.id,{expectedRevision:nativeTask.revision});assert.equal(nativePoints.points.length,1);await restorePoint(flow,uid,nativeTask,nativePoints.points[0].id,grant.id,'native-sftp-restored');assert.equal(await fs.readFile(join(shared,'native-sftp-restored','中文.txt'),'utf8'),'persistent config second');console.log('PASS native SFTP with pinned host key and exact restored contents');
+ // Four real composite backends, including a shared multi-level closure.
+ await fs.mkdir(join(shared,'composition-source'));await fs.chmod(join(shared,'composition-source'),0o700);const payload=Buffer.from('组合 Remote real restore\n\0binary fixture');await fs.writeFile(join(shared,'composition-source','组合.bin'),payload);const expectedHash=createHash('sha256').update(payload).digest('hex');
+ const extra='[second_leaf]\ntype=sftp\nhost=127.0.0.1\nuser=synthetic\nport='+first.port+'\npass='+obscured+'\nknown_hosts='+first.knownHosts+'\n[alias_case]\ntype=alias\nremote=archive:alias-storage\n[union_case]\ntype=union\nupstreams="archive:union 空间" "second_leaf:secondary:ro"\ncreate_policy=ff\naction_policy=all\n[crypt_case]\ntype=crypt\nremote=union_case:encrypted\npassword='+await connected.engine.obscure('crypt-first')+'\npassword2='+await connected.engine.obscure('salt-first')+'\n[deep_case]\ntype=alias\nremote=crypt_case:deep\n[combine_case]\ntype=combine\nupstreams=secure=deep_case: plain=alias_case:\n';
+ await flow.importRclone(uid,{config:extra,names:['second_leaf','alias_case','union_case','crypt_case','deep_case','combine_case'],expectedRevision:(await flow.rcloneRemotes()).revision});
+ const compositeTasks=new Map();
+ for(const [remote,path] of [['alias_case','backups'],['union_case','backups'],['crypt_case','backups'],['combine_case','secure/backups']]){
+  const selected=await flow.createTarget(uid,entity('duplicity',{location:{kind:'rclone',remote,path}}));const item=await backupTask(flow,uid,grant.id,selected.id,{path:'composition-source'});compositeTasks.set(remote,item);
+  await execute(flow,uid,item,{forceFull:true});const savedConfig=await fs.readFile(captures.at(-1),'utf8');assert.match(savedConfig,new RegExp('\\['+remote+'\\]'));if(remote==='combine_case'){assert.equal((savedConfig.match(/known_hosts_file = /g)||[]).length,2);assert.match(savedConfig,/\[crypt_case\]/);}
+  await flow.testRclone(uid,remote,{path,expectedRevision:(await flow.rcloneRemotes()).revision});console.log('PASS real '+remote+' standalone read-only connection test with complete closure');
+  const result=await flow.points(uid,item.id,{expectedRevision:item.revision});assert.equal(result.points.length,1);await restorePoint(flow,uid,item,result.points[0].id,grant.id,remote+'-restored');
+  assert.equal(createHash('sha256').update(await fs.readFile(join(shared,remote+'-restored','组合.bin'))).digest('hex'),expectedHash);console.log('PASS real '+remote+' full/points/restore SHA-256 '+expectedHash);
+ }
+ const original=compositeTasks.get('crypt_case'),historicalPoint=(await flow.points(uid,original.id,{expectedRevision:original.revision})).points[0].id;
+ await flow.saveRclone(uid,'archive',{fields:{port:String(first.port),known_hosts:first.knownHosts},expectedRevision:(await flow.rcloneRemotes()).revision});let latest=(await flow.tasks()).find(t=>t.id===original.id);assert.notEqual(latest.generationId,original.generationId);
+ await execute(flow,uid,latest,{forceFull:true});const locationGeneration=latest.generationId;
+ await flow.saveRclone(uid,'crypt_case',{fields:{password:'crypt-second',password2:'salt-second'},expectedRevision:(await flow.rcloneRemotes()).revision});latest=(await flow.tasks()).find(t=>t.id===original.id);assert.notEqual(latest.generationId,locationGeneration);await execute(flow,uid,latest,{forceFull:true});
+ await flow.saveRclone(uid,'second_leaf',{fields:{pass:'test-password'},expectedRevision:(await flow.rcloneRemotes()).revision});assert.equal((await flow.tasks()).find(t=>t.id===original.id).generationId,latest.generationId);
+ await flow.close();connected=connect();flow=connected.workflow;latest=(await flow.tasks()).find(t=>t.id===original.id);
+ const oldPoints=await flow.points(uid,original.id,{expectedRevision:latest.revision,generationId:original.generationId});assert.equal(oldPoints.points[0].id,historicalPoint);
+ await restorePoint(flow,uid,latest,historicalPoint,grant.id,'crypt-old-after-restart',original.generationId);assert.equal(createHash('sha256').update(await fs.readFile(join(shared,'crypt-old-after-restart','组合.bin'))).digest('hex'),expectedHash);
+ const locationPoints=await flow.points(uid,original.id,{expectedRevision:latest.revision,generationId:locationGeneration});await restorePoint(flow,uid,latest,locationPoints.points[0].id,grant.id,'crypt-location-after-restart',locationGeneration);assert.equal(createHash('sha256').update(await fs.readFile(join(shared,'crypt-location-after-restart','组合.bin'))).digest('hex'),expectedHash);
+ console.log('PASS real composite old endpoint and old crypt password/salt restore after restart');
  console.log('PASS: real system rclone + persistent config, import, SSH pinning, full/incremental, GPG, password rotation, endpoint history restoration and restart');
  }
 }finally{await flow?.close();for(const item of processes){item.child.kill('SIGTERM');await item.done;}await fs.rm(root,{recursive:true,force:true});}

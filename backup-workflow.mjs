@@ -18,6 +18,7 @@ import {createRcloneSources} from './backup-rclone-sources.mjs';
 import {validRemoteName} from './backup-rclone-schema.mjs';
 import {createLanDiscovery} from './backup-lan-discovery.mjs';
 import {rcloneTestPath} from './backup-rclone-probe.mjs';
+import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
 
 const within=(root,p)=>{const r=relative(root,p);return r===''||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
 const interrupted=()=>fail('operation_interrupted',409);
@@ -75,8 +76,8 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
  function editRemote(fn){if(probing)fail('operation_busy',409);return configuration(fn);}
  async function syncRclone(){
   const current=await rcloneConfig.read(),configs=new Map();
-  for(const {name,ready} of current.remotes)if(ready)configs.set(name,section(current,name));
-  await store.setRemoteConfigs(configs);
+  for(const {name,ready} of current.remotes)if(ready)configs.set(name,serializeRclone(selectRcloneClosure(current.sections,name)));
+  await store.setRemoteConfigs(configs,{sections:current.sections});
   return current;
  }
  async function snapshot(){
@@ -86,7 +87,13 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
  }
  async function remoteList(){
   const {revision,configPath,remotes}=await syncRclone(),targets=await store.listTargets();
-  return {revision,configPath,remotes:remotes.map(r=>({...r,targets:targets.filter(t=>remoteOf(t)===r.name).map(t=>({id:t.id,name:t.name,taskCount:t.taskCount}))}))};
+  const nodes=new Map(remotes.map(r=>[r.name,r])),reachable=new Map();
+  for(const target of targets.filter(remoteOf)){
+   const visited=new Set(),todo=[remoteOf(target)];
+   while(todo.length){const name=todo.pop();if(visited.has(name))continue;visited.add(name);for(const ref of nodes.get(name)?.dependencies??[])todo.push(ref.name);}
+   reachable.set(target.id,visited);
+  }
+  return {revision,configPath,remotes:remotes.map(r=>({...r,targets:targets.filter(t=>reachable.get(t.id)?.has(r.name)).map(t=>({id:t.id,name:t.name,taskCount:t.taskCount,via:remoteOf(t),direct:remoteOf(t)===r.name}))}))};
  }
  async function grant(uid,location,permission){
   if(location?.shareId)return shares.resolve(uid,location.shareId,permission);
@@ -294,7 +301,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   const loc=target.ext.location;if(!loc)fail('invalid_target');
   const current=loc.kind==='rclone'?await rcloneConfig.read():null;
   if(current&&!current.remotes.some(r=>r.ready&&r.name===loc.remote))fail('rclone_not_ready',409);
-  const config=current&&section(current,loc.remote);
+  const config=current&&serializeRclone(selectRcloneClosure(current.sections,loc.remote));
   let local,failure;
   try{
    let repository;
@@ -346,7 +353,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    const signal=AbortSignal.any([lifetime.signal,...(requestSignal?[requestSignal]:[])]);checkSignal(signal);
    const current=await rcloneConfig.read();if(current.revision!==body.expectedRevision)fail('rclone_changed',409);
    const remote=current.remotes.find(r=>r.name===name);if(!remote)fail('rclone_remote_missing',409);if(!remote.ready)fail('rclone_not_ready',409);
-   let failure;try{await engine.testRclone({remote:name,path,config:serializeRclone(new Map([[name,current.sections.get(name)]])),signal});}catch(e){failure=e;}
+   let failure;try{await engine.testRclone({remote:name,path,config:serializeRclone(selectRcloneClosure(current.sections,name)),signal});}catch(e){failure=e;}
    checkSignal(signal);if((await rcloneConfig.read()).revision!==body.expectedRevision)fail('rclone_changed',409);
    if(failure){const allowed=new Set(['cli_failed','cli_auth_failed','cli_permission_denied','cli_tls_failed','cli_timeout','rclone_path_missing','rclone_unavailable','storage_unavailable','operation_interrupted']);const code=allowed.has(failure.code)?failure.code:'cli_failed';fail(code,code==='operation_interrupted'?409:502);}
    return {state:'readable',remote:name,path,testedAt:new Date().toISOString()};
@@ -360,8 +367,8 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    const check=()=>{if(signal.aborted)fail(signal.reason?.name==='TimeoutError'?'cli_timeout':'operation_interrupted',409);};
    const operation=Promise.resolve().then(async()=>{
     check();keys(body,['path','expectedRevision']);if(!validRemoteName(remote))fail('invalid_target');const path=remoteDirectoryPath(body.path);
-    return rcloneConfig.withBrowseSnapshot(remote,body.expectedRevision,async({revision,configPath,type})=>{
-     check();const directories=await engine.browseRclone({remote,path,type,configPath,signal});check();return {remote,path,revision,directories};
+    return rcloneConfig.withBrowseSnapshot(remote,body.expectedRevision,async({revision,configPath,type,browsePolicy})=>{
+     check();const directories=await engine.browseRclone({remote,path,type,configPath,signal,browsePolicy});check();return {remote,path,revision,directories};
     });
    });
    browses.add(operation);try{return await operation;}finally{browses.delete(operation);}
@@ -425,15 +432,16 @@ export function createWorkflow(options){
  const {store,engine,shares,tempDir,storeFactory=createStore,rcloneFactory=createRcloneConfig,
   rcloneSources=createRcloneSources({shares}),clock}=options;
  const {stateDir}=store,pending=new Set();
- const manager=()=>rcloneFactory({directory:stateDir,obscure:value=>engine.obscure(value)});
- let live=runtime({...options,rcloneSources,rcloneConfig:options.rcloneConfig??manager()}),initializing,closing;
+ const manager=activeStore=>rcloneFactory({directory:stateDir,obscure:value=>engine.obscure(value),beforeWrite:sections=>activeStore.validateRcloneSnapshots(sections)});
+ let live=runtime({...options,rcloneSources,rcloneConfig:options.rcloneConfig??manager(store)}),initializing,closing;
  async function shutdown(){
   const old=live;if(!old)return;
   live=undefined;
   try{await old.stop();}finally{await Promise.allSettled([...pending]);await old.dispose();}
  }
  async function activate(){
-  const replacement=runtime({...options,lanDiscovery:undefined,rcloneSources,store:storeFactory({stateDir}),rcloneConfig:manager()});
+  const replacementStore=storeFactory({stateDir});
+  const replacement=runtime({...options,lanDiscovery:undefined,rcloneSources,store:replacementStore,rcloneConfig:manager(replacementStore)});
   try{await replacement.init();live=replacement;}
   catch(error){await replacement.stop();await replacement.dispose();throw error;}
  }

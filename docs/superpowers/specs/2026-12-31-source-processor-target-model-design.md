@@ -8,7 +8,7 @@ Task 通过 `ext.sources[]` 绑定有序来源，并引用一个 Processor 和�
 
 用户已明确：Processor 独立保存并供多个 Task 引用；类型专属字段统一命名为 `ext`；ProcessorChain 的节点与顺序存入 `Processor.ext.nodes[]`，删除先前提出的 ProcessorStep 实体。Task 的有序来源与 mountPath 同样存入 `Task.ext.sources[]`，删除 TaskSource 实体。Source、Target 均保留自己的职责，Processor 不持久引用 Source 或 Target。
 
-本图的“新增”表示新增逻辑实体，不要求每个实体都创建一张数据库表；列出的类型是目标模型，类型列举不等于所有扩展后端均在本次实现。Source/Processor 配置实体化及任务执行重构属于该模型；rclone crypt/chunker 等组合后端的实际支持仍属于后续扩展。
+本图的“新增”表示新增逻辑实体，不要求每个实体都创建一张数据库表；列出的类型是目标模型，类型列举不等于所有扩展后端均在本次实现。Source/Processor 配置实体化及任务执行重构属于该模型。合并主干时保留了 crypt、alias、union、combine 的实际支持；chunker 留待后续扩展。
 
 ## 方案取舍
 
@@ -93,7 +93,7 @@ ProcessorChain 是 `Processor.type = "chain"`，没有单独的链实体或节�
 
 Task 的 `ext.sources[]` 内每项是来源绑定值对象，不是独立实体。数组位置是唯一输入顺序，不存 taskId、position 或独立绑定 ID。同一 Source 可以多次绑定，必须有明确、不冲突的产物路径；顺序用于确定性组装和日志，不等于要求所有 Source 串行读取。本图共有 7 个逻辑实体。
 
-RcloneRemote 已存在于应用管理的 `rclone.conf` 中，图示是逻辑配置记录，不是要求新建 Remote 表。`ext` 是应用的规范化视图；由适配器与 rclone 原生配置格式转换。其多层依赖若后续开放，仍归位置适配侧，由 Target 引用最外层 Remote。
+RcloneRemote 已存在于应用管理的 `rclone.conf` 中，图示是逻辑配置记录，不是要求新建 Remote 表。`ext` 是应用的规范化视图；由适配器与 rclone 原生配置格式转换。多层依赖归位置适配侧，由 Target 引用最外层 Remote；组合配置、完整依赖闭包和依赖图沿用主干能力。
 
 ## 配置实体的抽象定义
 
@@ -361,7 +361,7 @@ interface TaskRunner {
 - 导出包本身加密由 Processor 完成，不以 Target 的 rclone crypt 包装代替。恢复口令以及首次取回远端文件需要的访问方式在应用之外保管，避免恢复依赖只存在于尚不能取得/解密的包内。
 - 配置导入是内置的一次性维护流程：上传 blob → 解密 → 解压 → 解包 → 校验 → ApplicationConfigTarget。应用配置时需要暂停调度并协调全部活动执行，不允许普通 Run 把正在使用的数据库直接覆盖。切换和结果记录需要独立维护上下文，不依赖将被替换的旧运行记录仍然可写；失败保留可恢复的原状态。导入后计划暂停，经挂载和连接检查后由用户启用。
 - 一次导出在同一配置互斥区读取规范化 Remote 定义，同步 SQLite 就绪缓存并提取私有快照。快照 schemaVersion 为 3，必填字段包括 sources、processors、targets、tasks、generations、settings、remoteConfigs 与 rcloneDefinitions。实体 ext.schemaVersion 固定为 1。快照不含运行记录、用户文件、缓存、临时下载、锁或进程。
-- `rcloneDefinitions` 是导出时应用管理的实时目录，包含尚未就绪的草稿。每项 `{id,config}` 保存 Remote 名称与单段规范 INI。`remoteConfigs` 是 SQLite 中的就绪缓存，供代次冻结及历史恢复使用。导入依据前者重建实体文件，不用旧缓存复活已经消失的 Remote。执行时从冻结配置物化独立单段文件，不把可能变化的主配置文件传给引擎。
+- `rcloneDefinitions` 是导出时应用管理的实时目录，包含尚未就绪的草稿。每项 `{id,config}` 保存 Remote 名称与单段规范 INI，校验时将所有段组合后检查依赖图。`remoteConfigs` 是 SQLite 中的就绪缓存，每项及代次快照保存根 Remote 的完整依赖闭包，供代次冻结及历史恢复使用。导入依据前者重建实体文件，不用旧缓存复活已经消失的 Remote。执行时从冻结闭包物化独立文件和全部 SSH 主机密钥，不把可能变化的主配置文件传给引擎。只有 workflow 可以提供权威实时目录，store 的内部快照默认目录为空；历史缓存不能反推已消失或变化的实时配置。
 - 上传与预览各有 5 分钟有效期，按 UID 校验。应用前重新核对配置摘要与目录身份。维护期间暂停调度并等待活动进程、直接操作和清理结束。服务在同一父目录构建新状态，持久化包含新旧目录身份的日志，再依次重命名、激活并提交。持久提交前中断按日志回滚，提交后中断继续清理。目录身份异常时停止切换。导入的计划一律禁用并移除执行 UID。
 
 ### 配置包与普通归档 v1

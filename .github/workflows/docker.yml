@@ -33,7 +33,7 @@ jobs:
           docker build --platform linux/amd64 -f docker/Dockerfile -t duplicity-backup:local .
       - name: Source and real-engine acceptance
         run: bash docker/check.sh
-      - name: Browser HTTP and HTTPS acceptance
+      - name: Browser HTTP and HTTPS acceptance including composite Remotes
         run: |
           npm ci --ignore-scripts
           npm ci --prefix scripts/browser-tools

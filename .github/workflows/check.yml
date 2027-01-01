@@ -25,18 +25,7 @@ jobs:
         run: |
           python3 -m scripts.build_runtime fetch --inputs inputs
           python3 -m scripts.build_runtime stage --inputs inputs --destination dist/runtime-stage
-      - name: Optional external rclone CLI integration (test infrastructure only)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends rclone
-          sh scripts/smoke-runtime.sh "$PWD/dist/runtime-stage/app/bin/duplicity"
-      - name: Real application backup and restore (non-root)
-        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-engine.mjs
-      - name: Independent encrypted configuration takeover
-        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-config.mjs
-      - name: Real managed rclone configuration and historical restore
-        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-rclone.mjs
-      - name: Real remote directory browsing
+      - name: Install hash-locked rclone for all source and FPK checks
         run: |
           python3 - <<'PY'
           import hashlib,json,pathlib,urllib.request
@@ -46,15 +35,29 @@ jobs:
           (pathlib.Path('inputs')/lock['filename']).write_bytes(data)
           PY
           sudo python3 docker/install-rclone.py
-          node scripts/check-real-directory-browser.mjs
+          /usr/bin/rclone version
+      - name: Optional external rclone CLI integration (test infrastructure only)
+        run: |
+          sh scripts/smoke-runtime.sh "$PWD/dist/runtime-stage/app/bin/duplicity"
+      - name: Real application backup and restore (non-root)
+        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-engine.mjs
+      - name: Independent encrypted configuration takeover
+        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-config.mjs
+      - name: Real managed rclone configuration and historical restore
+        run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-rclone.mjs
+      - name: Real remote directory browsing
+        run: node scripts/check-real-directory-browser.mjs
       - name: Browser configuration and HTTP integration
         run: |
           npm ci --prefix scripts/browser-tools
           scripts/browser-tools/node_modules/.bin/playwright install --with-deps chromium
           node scripts/check-browser.mjs
           node scripts/check-browser.mjs --https
+          node scripts/check-source-processor-ui.mjs
           node scripts/check-ui-parity.mjs
           node scripts/check-ui-parity.mjs --https
+          node scripts/check-rclone-imports.mjs
+          node scripts/check-rclone-imports.mjs --https
           node scripts/check-remote-directory-picker.mjs
           node scripts/check-remote-directory-picker.mjs --https
       - name: Obtain official fnpack with locked SHA-256
@@ -74,14 +77,17 @@ jobs:
           tar -xf dist/fpk/duplicity-backup.fpk -C dist/unpacked
           mkdir dist/payload
           tar -xf dist/unpacked/app.tgz -C dist/payload
-          node scripts/check-payload.mjs dist/payload/server
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-engine.mjs
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-config.mjs
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-rclone.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-directory-browser.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node --test backup-packaging.test.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs --https
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-ui-parity.mjs --https
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-rclone-imports.mjs
+          DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-rclone-imports.mjs --https
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-remote-directory-picker.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-remote-directory-picker.mjs --https
       # Unsigned FPKs remain local test artifacts and are never published.

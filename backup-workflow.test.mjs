@@ -382,3 +382,43 @@ test('workflow refuses enabling schedules on expiring browser downloads',async t
  await assert.rejects(flow.saveSchedule(1000,task.id,{expectedRevision:1,schedule:{mode:'cron',enabled:true,timeZone:'UTC',expression:'* * * * * *'}}),{code:'invalid_schedule'});
  assert.equal((await flow.tasks()).find(t=>t.id===task.id).schedule,null);
 });
+
+test('reports indirect target impact and synchronizes transitive changes on refresh exactly once',async t=>{
+ const f=await fixture(t);const config='[leaf]\ntype=smb\nhost=nas\npass=PRIVATE\n[vault]\ntype=crypt\nremote=leaf:data\npassword=CRYPT-PRIVATE\n[entry]\ntype=alias\nremote=vault:\n[other]\ntype=alias\nremote=leaf:other';
+ let list=await f.flow.rcloneRemotes();await f.flow.importRclone(1000,{config,names:['leaf','vault','entry','other'],expectedRevision:list.revision});
+ const target=await f.flow.createTarget(1000,cloud('backup','entry')),second=await f.flow.createTarget(1000,cloud('backup','other'));
+ const a=await f.flow.createTask(1000,{...f.body,targetId:target.id});
+ list=await f.flow.rcloneRemotes();const leaf=list.remotes.find(r=>r.name==='leaf');assert.deepEqual(leaf.targets.map(t=>[t.via,t.direct,t.taskCount]),[['entry',false,1],['other',false,0]]);
+ assert.equal(list.remotes.find(r=>r.name==='entry').targets[0].direct,true);assert.equal(JSON.stringify(list).includes('PRIVATE'),false);
+ await assert.rejects(f.flow.deleteRclone(1000,'leaf',{expectedRevision:list.revision}),{code:'rclone_in_use'});await assert.rejects(f.flow.deleteRclone(1000,'entry',{expectedRevision:list.revision}),{code:'rclone_in_use'});
+ // Simulate a crash after config atomic write but before workflow/store sync.
+ const file=join(f.root,'state','rclone.conf');await fs.writeFile(file,(await fs.readFile(file,'utf8')).replace('host = nas','host = moved'),{mode:0o600});
+ await f.flow.tasks();assert.equal((await f.store.generations(a.id)).length,2);await f.flow.tasks();assert.equal((await f.store.generations(a.id)).length,2);
+ assert.match((await f.store.resolveGeneration(a.id,a.generationId)).remoteConfig,/host = nas/);assert.match((await f.store.resolveGeneration(a.id)).remoteConfig,/host = moved/);assert.ok(second.id);
+});
+test('passes composite browse policy and complete snapshot through the engine boundary',async t=>{
+ const f=await browseFixture(t);await f.flow.importRclone(1000,{config:'[wrapper]\ntype=alias\nremote=cloud:bucket',names:['wrapper'],expectedRevision:f.revision});
+ f.engine.browseRclone=async({remote,path,browsePolicy,configPath})=>{assert.equal(remote,'wrapper');assert.equal(path,'logical');assert.equal(browsePolicy.requireNonemptyEvidence,true);const content=await fs.readFile(configPath,'utf8');assert.match(content,/\[wrapper\]/);assert.match(content,/\[cloud\]/);return [];};
+ await f.flow.browseRclone(1000,'wrapper',{path:'logical',expectedRevision:(await f.flow.rcloneRemotes()).revision});
+});
+test('composite execution URLs retain Target paths beneath combine mappings',async t=>{
+ const f=await fixture(t);f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});await f.flow.importRclone(1000,{config:'[leaf]\ntype=s3\n[root]\ntype=combine\nupstreams=pool=leaf:bucket',names:['leaf','root'],expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ const target=await f.flow.createTarget(1000,cloud('pool/backups','root'));await f.flow.testTarget(1000,target.id,{expectedRevision:target.revision});assert.equal(f.calls.at(-1).repository,'rclone://root:/pool/backups');
+});
+test('incomplete current dependencies block new backups while historical restore metadata remains usable',async t=>{
+ const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});
+ await f.flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas\nknown_hosts=TRUSTED\n[root]\ntype=alias\nremote=leaf:data',names:['leaf','root'],expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ const target=await f.flow.createTarget(1000,cloud('backup','root')),task=await f.flow.createTask(1000,{...f.body,targetId:target.id});
+ await f.flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas',names:['leaf'],replace:true,expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ await assert.rejects(f.flow.submit(1000,task.id,{expectedRevision:task.revision}),{code:'rclone_not_ready'});assert.equal(f.calls.length,0);
+ assert.equal((await f.flow.points(1000,task.id,{expectedRevision:task.revision,generationId:task.generationId})).points.length,1);
+});
+test('retired historical closure is size-preflighted before leaf credentials are saved',async t=>{
+ const f=await fixture(t);const names=['s0','s1','s2','s3','root'],input=names.slice(0,4).map(name=>'['+name+']\ntype=sftp\nhost='+name+'\nknown_hosts=TRUSTED\n').join('')+'[root]\ntype=union\nupstreams=s0: s1: s2: s3:\n';
+ await f.flow.importRclone(1000,{config:input,names,expectedRevision:(await f.flow.rcloneRemotes()).revision});const target=await f.flow.createTarget(1000,cloud('data','root')),task=await f.flow.createTask(1000,{...f.body,targetId:target.id});
+ await f.flow.importRclone(1000,{config:'[root]\ntype=alias\nremote=s0:data',names:['root'],replace:true,expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ for(let i=0;i<3;i++)await f.flow.saveRclone(1000,'s'+i,{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:(await f.flow.rcloneRemotes()).revision});
+ const file=join(f.root,'state','rclone.conf'),before=await fs.readFile(file,'utf8');
+ await assert.rejects(f.flow.saveRclone(1000,'s3',{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:(await f.flow.rcloneRemotes()).revision}),{code:'rclone_snapshot_too_large'});
+ assert.equal(await fs.readFile(file,'utf8'),before);await f.flow.init();assert.ok(Buffer.byteLength((await f.store.resolveGeneration(task.id,task.generationId)).remoteConfig)<=65536);
+});

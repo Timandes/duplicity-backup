@@ -78,3 +78,13 @@ export function createRestore(request,data,panel,{shareId,destination,point}){
 }
 
 export const rcloneConnectionMessage=code=>({invalid_path:'请输入有效的远端相对路径，留空测试根目录。',rclone_path_missing:'测试路径不存在或不是目录，请检查路径。',cli_failed:'连接测试失败，请检查配置、网络与权限。',cli_auth_failed:'远端认证失败，请检查已保存的凭据。',cli_permission_denied:'没有列举该路径的权限；可填写有权限的具体路径重试。',cli_tls_failed:'TLS 或 SSH 主机身份验证失败，请核对证书或主机密钥。',cli_timeout:'连接测试超时（最多 30 秒），请检查网络或缩小测试目录后重试。',operation_interrupted:'连接测试已取消。',rclone_unavailable:'rclone 程序不可用，无法测试连接。'}[code]??message(code));
+
+Object.assign(messages,{
+ rclone_snapshot_too_large:'完整 Remote 配置链或历史凭据更新超过 64 KiB，请缩减配置后重试。',
+ remote_directory_unverifiable:'无法确认此目录是否存在，请检查路径或手动填写。',
+ invalid_rclone_reference:'组合 Remote 引用无效，请使用应用管理的 Remote 名称和路径。',
+ rclone_dependency_missing:'组合 Remote 缺少依赖，请选择所需 Remote 一同导入或补齐配置。',
+ rclone_dependency_cycle:'Remote 之间存在循环引用，请修改引用关系。',
+ rclone_in_use:'Remote 仍被其他 Remote 或备份目标引用，无法删除。',
+ invalid_rclone_config:'rclone 配置不受支持：仅接受 S3、SFTP、WebDAV、SMB、crypt、alias、union、combine 及允许的字段。'
+});

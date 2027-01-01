@@ -7,10 +7,12 @@ import https from 'node:https';
 import {join} from 'node:path';
 import {spawn,execFileSync} from 'node:child_process';
 import {generateKeyPairSync} from 'node:crypto';
-import {createEngine,findSystemRclone} from '../backup-engine.mjs';
-import {createWorkflow} from '../backup-workflow.mjs';
 import {checkRemotePackages} from '../test-fixtures/remote-config-acceptance.mjs';
-import {createStore} from '../backup-store.mjs';
+import {pathToFileURL,fileURLToPath} from 'node:url';
+const moduleRoot=process.env.DB_MODULE_ROOT??fileURLToPath(new URL('../',import.meta.url));
+const {createEngine,findSystemRclone}=await import(pathToFileURL(join(moduleRoot,'backup-engine.mjs')));
+const {createWorkflow}=await import(pathToFileURL(join(moduleRoot,'backup-workflow.mjs')));
+const {createStore}=await import(pathToFileURL(join(moduleRoot,'backup-store.mjs')));
 assert.equal(process.platform,'linux');assert.notEqual(process.getuid(),0);
 const binary=await findSystemRclone();assert.ok(binary,'system rclone required');
 const root=await fs.mkdtemp(join(os.tmpdir(),'db-real-directory-')),processes=[];let flow,deniedServer;
@@ -38,8 +40,9 @@ try{
  flow=createWorkflow({engine,store,shares:{list:async()=>[]},tempDir:join(root,'tmp')});
  let config=`[ssh]\ntype=sftp\nhost=127.0.0.1\nport=${ssh}\nuser=fixture\npass=${password}\nknown_hosts=[127.0.0.1]:${ssh} ${sshPublic}\n[s3]\ntype=s3\nprovider=Other\nendpoint=https://127.0.0.1:${s3}\naccess_key_id=fixture-key\nsecret_access_key=fixture-secret\nregion=us-east-1\nforce_path_style=true\n[dav]\ntype=webdav\nurl=https://127.0.0.1:${dav}\nuser=fixture\npass=${password}\n`;
  config+=`[forbidden]\ntype=webdav\nurl=https://127.0.0.1:${deniedServer.address().port}\n`;const names=['ssh','s3','dav','forbidden'];if(process.env.DB_SMB_HOST){config+=`[smb]\ntype=smb\nhost=${process.env.DB_SMB_HOST}\nport=${process.env.DB_SMB_PORT??445}\nuser=fixture\npass=${password}\n`;names.push('smb');}
+ config+='[alias]\ntype=alias\nremote=ssh:home/user\n[pool]\ntype=union\nupstreams=ssh:home/user ssh:absolute-root:ro\ncreate_policy=ff\n[crypt]\ntype=crypt\nremote=ssh:encrypted\npassword='+await engine.obscure('directory-key')+'\n[combine]\ntype=combine\nupstreams=docs=alias: empty=ssh:empty encrypted=crypt:\n[s3alias]\ntype=alias\nremote=s3:bucket\n';names.push('alias','pool','crypt','combine','s3alias');
  await flow.importRclone(process.getuid(),{config,names,expectedRevision:(await flow.rcloneRemotes()).revision});const revision=(await flow.rcloneRemotes()).revision;
- const browse=(remote,path)=>flow.browseRclone(process.getuid(),remote,{path,expectedRevision:revision});
+ const browse=async(remote,path)=>{try{return await flow.browseRclone(process.getuid(),remote,{path,expectedRevision:revision});}catch(error){if(error.code==='cli_failed'){console.error('Synthetic browse failed:',remote,path);try{execFileSync(binary,['lsjson',remote+':/'+path,'--config',join(root,'state','rclone.conf'),'--dirs-only','--max-depth','1','--ca-cert',cert],{stdio:'inherit',timeout:30000});}catch{}}throw error;}};
  assert.ok((await browse('ssh','')).directories.some(d=>d.name==='absolute-root'));assert.deepEqual((await browse('ssh','home/user')).directories.map(d=>d.name),['docs']);assert.deepEqual((await browse('ssh','empty')).directories,[]);
  await assert.rejects(browse('ssh','missing'),{code:'remote_directory_missing'});console.log('PASS real SFTP root/known subpath/empty/missing checks');
  assert.deepEqual((await browse('s3','')).directories.map(d=>d.name),['bucket']);assert.deepEqual((await browse('s3','bucket/backups')).directories.map(d=>d.name),['photos']);assert.deepEqual((await browse('s3','bucket/backups/photos')).directories,[]);
@@ -47,6 +50,10 @@ try{
  assert.deepEqual((await browse('dav','backups')).directories.map(d=>d.name),['photos']);await assert.rejects(browse('dav','not-created'),{code:'remote_directory_missing'});console.log('PASS real HTTPS WebDAV directories and missing path');
  await assert.rejects(browse('forbidden',''),{code:'cli_permission_denied'});console.log('PASS real HTTPS permission denial');
  if(names.includes('smb')){assert.ok((await browse('smb','')).directories.some(d=>d.name==='data'));await browse('smb','data');console.log('PASS real SMB share root and directory browsing');}else console.log('SKIP real SMB: DB_SMB_HOST is not set');
+ // Use real rclone to create a crypt-visible directory and verify logical browsing.
+ const {execFileSync:cli}=await import('node:child_process');cli(binary,['mkdir','crypt:visible','--config',join(root,'state','rclone.conf')],{env:{PATH:'/usr/bin:/bin',HOME:root},timeout:30000});
+ assert.deepEqual((await browse('alias','')).directories.map(d=>d.name),['docs']);assert.ok((await browse('pool','')).directories.some(d=>d.name==='docs'));assert.deepEqual((await browse('crypt','')).directories.map(d=>d.name),['visible']);assert.deepEqual((await browse('combine','')).directories.map(d=>d.name),['docs','empty','encrypted']);assert.deepEqual((await browse('combine','docs')).directories.map(d=>d.name),['docs']);
+ assert.deepEqual((await browse('s3alias','backups')).directories.map(d=>d.name),['photos']);await assert.rejects(browse('s3alias','not-created'),{code:'remote_directory_unverifiable'});console.log('PASS real four composite directory paths and wrapped S3 missing-prefix protection');
  assert.deepEqual(await flow.targets(),[]);assert.deepEqual(await flow.tasks(),[]);assert.equal((await fs.readdir(join(root,'state'))).some(n=>n.startsWith('rclone-browse-')),false);
  for(const [remote,path] of [['ssh','home/user/docs/file.txt'],['s3','bucket/backups/photos/file.txt'],['dav','backups/photos/file.txt']])await assert.rejects(browse(remote,path),{code:'remote_directory_missing'});console.log('PASS real SFTP/S3/WebDAV existing files cannot be selected as directories');
  console.log('PASS real remote browsing creates no targets/tasks and removes snapshots');

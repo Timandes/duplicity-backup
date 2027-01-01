@@ -1,0 +1,16 @@
+(node:11512) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS actual s3fixture full/points/restore with verified transport
+PASS actual webdavfixture full/points/restore with verified transport
+PASS actual smbfixture full/points/restore with verified transport
+PASS actual s3alias full/points/restore with verified transport
+PASS actual davcrypt full/points/restore with verified transport
+PASS actual combined full/points/restore with verified transport
+PASS native HTTPS WebDAV full/points/restore
+PASS actual s3fixture root and backup directory browsing
+PASS actual webdavfixture root and backup directory browsing
+PASS actual smbfixture root and backup directory browsing
+PASS actual s3alias root and backup directory browsing
+PASS actual davcrypt root and backup directory browsing
+PASS actual combined root and backup directory browsing
+PASS untrusted TLS certificate rejected

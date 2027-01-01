@@ -1,0 +1,10 @@
+(node:14855) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS real SFTP root/known subpath/empty/missing checks
+PASS real S3 bucket/prefix/file-only leaf/missing prefix with verified TLS
+PASS real HTTPS WebDAV directories and missing path
+PASS real HTTPS permission denial
+PASS real SMB share root and directory browsing
+PASS real four composite directory paths and wrapped S3 missing-prefix protection
+PASS real SFTP/S3/WebDAV existing files cannot be selected as directories
+PASS real remote browsing creates no targets/tasks and removes snapshots

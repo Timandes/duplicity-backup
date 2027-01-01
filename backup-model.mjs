@@ -1,31 +1,15 @@
 import {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings} from './backup-entity-validation.mjs';
 export {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings};
 import {parseSchedule} from './backup-schedule.mjs';
-import {rcloneSftpFixed} from './backup-rclone-schema.mjs';
-const remoteFields={
- s3:['provider','env_auth','access_key_id','secret_access_key','session_token','region','endpoint','location_constraint','acl','storage_class','force_path_style','no_check_bucket','server_side_encryption'],
- webdav:['url','vendor','user','pass','bearer_token'],
- smb:['host','user','pass','domain','port'],
- sftp:['host','user','pass','port','known_hosts',...Object.keys(rcloneSftpFixed)],
-};
+import {inspectRcloneSection} from './backup-rclone-schema.mjs';
+import {parseRcloneFile} from './backup-rclone-format.mjs';
+import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
 export function parseRclone(config,remote,{allowIncomplete=false}={}){
  if(typeof config!=='string'||Buffer.byteLength(config)>65536||!config.isWellFormed()||/[\x00\r]/.test(config))fail('invalid_rclone_config');
- const sections=new Map();let fields;
- for(const raw of config.split('\n')){
-  const line=raw.trim();if(!line||line.startsWith('#')||line.startsWith(';'))continue;
-  const section=/^\[([A-Za-z][A-Za-z0-9_-]{0,63})\]$/.exec(line);
-  if(section){if(sections.has(section[1]))fail('invalid_rclone_config');fields={};sections.set(section[1],fields);continue;}
-  const field=/^([a-z][a-z0-9_]*)\s*=\s*(.*)$/.exec(line);if(!fields||!field||Object.hasOwn(fields,field[1])||/[\x00-\x1f\x7f]/.test(field[2]))fail('invalid_rclone_config');fields[field[1]]=field[2];
- }
+ const sections=parseRcloneFile(config);
  if(!sections.size||!sections.has(remote))fail('invalid_rclone_config');
- for(const fields of sections.values()){
-  const allowed=remoteFields[fields.type];if(!Array.isArray(allowed)||Object.keys(fields).some(k=>k!=='type'&&!allowed.includes(k)))fail('invalid_rclone_config');
-  if(fields.env_auth&&fields.env_auth!=='false')fail('invalid_rclone_config');
-  for(const key of ['url','endpoint'])if(fields[key]){let u;try{u=new URL(fields[key]);}catch{fail('invalid_rclone_config');}if(u.protocol!=='https:'||u.username||u.password)fail('invalid_rclone_config');}
-  if(fields.type==='sftp'&&(!allowIncomplete&&!fields.known_hosts||fields.known_hosts?.includes('\n')))fail('invalid_rclone_config');
-  if(fields.type==='sftp'&&Object.entries(rcloneSftpFixed).some(([k,v])=>fields[k]!==undefined&&fields[k]!==v))fail('invalid_rclone_config');
-  if(['sftp','smb'].includes(fields.type)&&(!fields.host||!/^[A-Za-z0-9.:[\]-]+$/.test(fields.host)))fail('invalid_rclone_config');
- }
+ for(const [name,fields] of sections){const status=inspectRcloneSection(name,fields);if(!status.importable||!allowIncomplete&&!status.ready)fail('invalid_rclone_config');}
+ selectRcloneClosure(sections,remote,{requireReady:!allowIncomplete});
  return {config,remotes:[...sections.keys()],sections};
 }
 export function parseRetention(value={mode:'all'}){

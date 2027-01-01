@@ -78,6 +78,13 @@ test('encrypted, duplicate, injected and selected unsupported configurations fai
 test('managed SFTP disables shell/hash probes and safely replaces imported cached commands',async t=>{
  const {directory,manager}=await fixture(t);const config='[ssh]\ntype=sftp\nhost=backup.example\nknown_hosts=backup.example ssh-ed25519 KEY\nshell_type=unix\nmd5sum_command=untrusted-command\nsha1sum_command=sha1sum';const preview=await manager.preview(config);assert.equal(preview.remotes[0].importable,true);await manager.importConfig({config,names:['ssh'],expectedRevision:preview.revision});const saved=await fs.readFile(join(directory,'rclone.conf'),'utf8');assert.match(saved,/shell_type = none/);assert.match(saved,/disable_hashcheck = true/);assert.match(saved,/md5sum_command = none/);assert.equal(saved.includes('untrusted-command'),false);
 });
+test('registry import rejects malformed Unicode before replacing live secrets',async t=>{
+ const {manager,directory}=await fixture(t);await imported(manager);
+ const before=await fs.readFile(join(directory,'rclone.conf'),'utf8'),revision=(await manager.list()).revision;
+ await assert.rejects(manager.importConfig({config:'[cloud]\ntype=s3\nsecret_access_key=bad\ud800',names:['cloud'],replace:true,expectedRevision:revision}),{code:'invalid_rclone_config'});
+ assert.equal(await fs.readFile(join(directory,'rclone.conf'),'utf8'),before);
+ assert.equal((await manager.list()).revision,revision);
+});
 test('private snapshot restoration keeps incomplete Remotes and references only the final host-key directory',async t=>{
  const {directory}=await fixture(t),stage=join(directory,'stage'),final=join(directory,'final');
  const staged=createRcloneConfig({directory:stage,referenceDirectory:final});
@@ -85,7 +92,7 @@ test('private snapshot restoration keeps incomplete Remotes and references only 
   await staged.restorePrivate([{id:'ssh',config:'[ssh]\ntype=sftp\nhost=backup.example\nknown_hosts=backup.example ssh-ed25519 SYNTHETIC\n'},
     {id:'incomplete',config:'[incomplete]\ntype=sftp\nhost=incomplete.example\n'}]);
   const before=await staged.list();
-  assert.deepEqual(before.remotes.map(r=>r.ready),[true,false]);
+  assert.deepEqual(before.remotes.map(r=>[r.name,r.ready]),[['incomplete',false],['ssh',true]]);
   const physical=await fs.readFile(join(stage,'rclone.conf'),'utf8');
   assert.ok(physical.includes('known_hosts_file = '+join(final,'rclone-hosts')+'/'));
   await assert.rejects(staged.restorePrivate([]),{code:'rclone_conflict'});
@@ -93,4 +100,66 @@ test('private snapshot restoration keeps incomplete Remotes and references only 
  await fs.rename(stage,final);
  const active=createRcloneConfig({directory:final});t.after(()=>active.close());
  assert.match((await active.selected('ssh')).config,/SYNTHETIC/);
+});
+
+
+test('imports only explicitly selected dependencies against the current registry atomically',async t=>{
+ const {manager,directory}=await fixture(t);await imported(manager);let list=await manager.list();
+ const source='[entry]\ntype=alias\nremote=cloud:bucket\n[cloud]\ntype=s3\nendpoint=https://source.test\n';
+ const preview=await manager.preview(source);assert.ok(preview.existingRemotes.some(r=>r.name==='cloud'));
+ await manager.importConfig({config:source,names:['entry'],expectedRevision:list.revision});
+ assert.match((await manager.selected('entry')).config,/old.example.test/);assert.doesNotMatch((await manager.selected('entry')).config,/source.test/);
+ list=await manager.list();const bytes=await fs.readFile(join(directory,'rclone.conf'),'utf8');
+ for(const input of ['[missing]\ntype=alias\nremote=not_selected:\n[not_selected]\ntype=s3','[cloud]\ntype=alias\nremote=entry:']){
+  await assert.rejects(manager.importConfig({config:input,names:[input.includes('[missing]')?'missing':'cloud'],replace:true,expectedRevision:list.revision}));
+  assert.equal(await fs.readFile(join(directory,'rclone.conf'),'utf8'),bytes);
+ }
+ await assert.rejects(manager.deleteRemote('cloud',list.revision),{code:'rclone_in_use'});
+ assert.deepEqual((await manager.list()).remotes.find(r=>r.name==='cloud').dependents,['entry']);
+});
+test('freezes complete shared closures and all SFTP host keys without unrelated secrets',async t=>{
+ const {manager}=await fixture(t);const config='[a]\ntype=sftp\nhost=a.test\nknown_hosts=a.test ssh-ed25519 KEYA\n[b]\ntype=sftp\nhost=b.test\nknown_hosts=b.test ssh-ed25519 KEYB\n[pool]\ntype=union\nupstreams=a: b:\n[vault]\ntype=crypt\nremote=pool:archive\npassword=CRYPT-SECRET\n[entry]\ntype=alias\nremote=vault:\n[other]\ntype=s3\nsecret_access_key=UNRELATED-SECRET\n';
+ let list=await manager.list();await manager.importConfig({config,names:['a','b','pool','vault','entry','other'],expectedRevision:list.revision});list=await manager.list();
+ const target={kind:'rclone',remote:'entry',config:(await manager.selected('entry')).config};
+ assert.equal((target.config.match(/^\[/gm)||[]).length,5);assert.doesNotMatch(target.config,/UNRELATED/);
+ const runtime=await manager.runtimePath(target),original=await fs.readFile(runtime,'utf8');
+ assert.equal((original.match(/known_hosts_file = /g)||[]).length,2);assert.match(original,/CRYPT-SECRET/);
+ assert.equal(await manager.runtimePath(target),runtime);
+ await manager.withBrowseSnapshot('entry',list.revision,async({configPath,browsePolicy})=>{assert.equal(browsePolicy.requireNonemptyEvidence,false);assert.equal(await fs.readFile(configPath,'utf8'),original);});
+ await manager.saveRemote('a',{fields:{host:'changed.test'},expectedRevision:list.revision});assert.equal(await fs.readFile(runtime,'utf8'),original);
+ assert.equal((await fs.stat(runtime)).mode&0o777,0o600);
+});
+test('preserves crypt secrets on blank edits and never obscures imported values twice',async t=>{
+ const {manager}=await fixture(t);let list=await manager.list();
+ await manager.importConfig({config:'[base]\ntype=s3\n[vault]\ntype=crypt\nremote=base:bucket\npassword=IMPORTED-ENCODED\npassword2=IMPORTED-SALT',names:['base','vault'],expectedRevision:list.revision});
+ list=await manager.list();assert.equal(JSON.stringify(list).includes('IMPORTED'),false);
+ await manager.saveRemote('vault',{fields:{password:'',strict_names:'true'},expectedRevision:list.revision});
+ assert.match((await manager.selected('vault')).config,/password = IMPORTED-ENCODED/);
+ list=await manager.list();await assert.rejects(manager.saveRemote('vault',{fields:{},clearFields:['password'],expectedRevision:list.revision}),{code:'rclone_not_ready'});
+ await manager.saveRemote('vault',{fields:{password:'fresh'},expectedRevision:list.revision});assert.match((await manager.selected('vault')).config,/password = OBSCURED-fresh/);
+ const preview=await manager.preview('[incomplete]\ntype=crypt\nremote=base:bucket');assert.equal(preview.remotes[0].importable,true);assert.equal(preview.remotes[0].ready,false);
+ await manager.importConfig({config:'[incomplete]\ntype=crypt\nremote=base:bucket',names:['incomplete'],expectedRevision:(await manager.list()).revision});
+ await assert.rejects(manager.selected('incomplete'),{code:'rclone_not_ready'});
+});
+test('flags wrapped S3 browse snapshots for nonempty existence evidence',async t=>{
+ const {manager}=await fixture(t);await imported(manager);let list=await manager.list();
+ await manager.importConfig({config:'[entry]\ntype=alias\nremote=cloud:bucket',names:['entry'],expectedRevision:list.revision});list=await manager.list();
+ await manager.withBrowseSnapshot('entry',list.revision,async({browsePolicy})=>assert.equal(browsePolicy.requireNonemptyEvidence,true));
+});
+test('missing composite reference is unsupported and cannot be atomically imported',async t=>{
+ const {manager,directory}=await fixture(t);await imported(manager);const list=await manager.list(),before=await fs.readFile(join(directory,'rclone.conf'),'utf8');
+ for(const type of ['alias','crypt','union','combine']){
+  const input='[empty]\ntype='+type;const preview=await manager.preview(input);assert.equal(preview.remotes[0].importable,false);
+  await assert.rejects(manager.importConfig({config:input,names:['empty'],expectedRevision:list.revision}),{code:'invalid_rclone_reference'});
+  assert.equal(await fs.readFile(join(directory,'rclone.conf'),'utf8'),before);
+ }
+ await assert.rejects(manager.saveRemote('blank',{create:true,fields:{type:'combine',upstreams:' '},expectedRevision:list.revision}),{code:'invalid_rclone_reference'});
+});
+test('logical closure size is checked before compact host-key files are committed',async t=>{
+ const {manager,directory}=await fixture(t);const names=['s0','s1','s2','s3','root'];const input=names.slice(0,4).map(name=>'['+name+']\ntype=sftp\nhost='+name+'\nknown_hosts=TRUSTED\n').join('')+'[root]\ntype=union\nupstreams=s0: s1: s2: s3:\n';
+ await manager.importConfig({config:input,names,expectedRevision:(await manager.list()).revision});
+ for(let i=0;i<3;i++)await manager.saveRemote('s'+i,{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:(await manager.list()).revision});
+ const before=await fs.readFile(join(directory,'rclone.conf'),'utf8'),revision=(await manager.list()).revision;
+ await assert.rejects(manager.saveRemote('s3',{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:revision}),{code:'rclone_snapshot_too_large'});
+ assert.equal(await fs.readFile(join(directory,'rclone.conf'),'utf8'),before);assert.equal((await manager.list()).revision,revision);assert.ok(Buffer.byteLength((await manager.selected('root')).config)<=65536);
 });
