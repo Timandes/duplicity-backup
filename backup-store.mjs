@@ -77,7 +77,9 @@ const runFields={
  kind:oneOf('backup','points','restore','test','clean','export-config','import-config'),
  trigger:oneOf('manual','schedule'),executionUid:unsigned,executionRevision:unsigned,scheduleRevision:unsigned,
  requestedAt:timestamp,startedAt:timestamp,finishedAt:timestamp,backupSucceededAt:timestamp,deadlineAt:timestamp,
- scheduledAt:timestamp,triggeredAt:timestamp,triggerKey:plain,targetName:plain,detail:identifier,forceFull:boolean,
+ scheduledAt:timestamp,triggeredAt:timestamp,nextScheduledAt:timestamp,
+ localKey:value=>typeof value==='string'&&timestamp(value+'Z'),triggerKey:plain,
+ targetName:plain,detail:identifier,forceFull:boolean,
  result:value=>checkFields(value,receiptFields),retention:value=>checkFields(value,retentionFields)
 };
 

@@ -298,3 +298,29 @@ test('resaving an admitted public run preserves its own execution snapshot witho
  await assert.rejects(store.saveRun({...admitted,executionSnapshot:{...admitted.executionSnapshot,accessKey:'PRIVATE'}}),{code:'invalid_run'});
  assert.equal((await store.listRuns(task.id))[0].state,'running');
 });
+
+test('scheduled admission stores the complete real cron occurrence and rejects invalid time fields',async t=>{
+ const {createCronAdapter}=await import('./backup-cron-adapter.mjs');
+ const store=await fixture(t),{task,target}=await backupEntities(store);
+ const schedule={enabled:true,mode:'cron',expression:'0 * 2 * * *',timeZone:'Europe/Berlin'};
+ const scheduled=await store.saveSchedule(task.id,schedule,task.revision,1000);
+ const adapter=createCronAdapter(),occurrences=[];
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.parse('2030-10-26T23:59:59Z')});
+ try{
+  adapter.register(schedule,occurrence=>occurrences.push(occurrence));
+  t.mock.timers.tick(1000);
+  for(let i=0;i<20;i++)await Promise.resolve();
+ }finally{adapter.close();t.mock.timers.reset();}
+ assert.equal(occurrences.length,1);
+ const run={id:'scheduled',taskId:task.id,generationId:task.generationId,kind:'backup',state:'queued',trigger:'schedule',
+  requestedAt:'2030-10-27T00:00:00.000Z',deadlineAt:'2030-10-27T06:00:00.000Z',executionUid:1000,
+  executionRevision:scheduled.executionRevision,scheduleRevision:scheduled.scheduleRevision,targetName:target.name,forceFull:false,...occurrences[0]};
+ await store.saveRun(run);
+ for(const patch of [{nextScheduledAt:'bad'},{nextScheduledAt:42},{localKey:{}},{localKey:'2030-10-27T02:00:00.000Z'},{unknownField:'bad'}]){
+  await assert.rejects(store.saveRun({...run,...patch}),{code:'invalid_run'});
+ }
+ const [saved]=await store.listRuns(task.id);
+ assert.equal(saved.localKey,'2030-10-27T02:00:00.000');
+ assert.equal(saved.nextScheduledAt,'2030-10-27T00:01:00.000Z');
+ assert.equal(saved.triggerKey,'Europe/Berlin|2030-10-27T02:00:00.000');
+});
