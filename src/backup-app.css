@@ -87,3 +87,5 @@
 .db-app .panel-footer{flex-wrap:wrap}
 .db-app .panel input,.db-app .panel select{max-width:100%}
 @media(max-width:650px){.db-app nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.db-app .steps{gap:3px}.db-app .steps li{flex:auto}}
+
+.db-app nav .target .caption{display:block;margin-top:6px}

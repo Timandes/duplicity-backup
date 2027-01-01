@@ -18,8 +18,9 @@ export function BackupApp(){
  const [data,setData]=useState({tasks:[],targets:[],sources:[],processors:[],shares:[],status:null}),[page,setPage]=useState('tasks'),[selected,setSelected]=useState(''),[selectedTarget,setSelectedTarget]=useState(''),[selectedRemote,setSelectedRemote]=useState('');
  const [panel,setPanel]=useState(null),[dirty,setDirty]=useState(false),[discard,setDiscard]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[denied,setDenied]=useState(''),[shareError,setShareError]=useState(''),[error,setError]=useState(''),[panelError,setPanelError]=useState(''),[notice,setNotice]=useState('');
  const [tab,setTab]=useState('overview'),[runs,setRuns]=useState([]),[historyLoading,setHistoryLoading]=useState(false),[historyError,setHistoryError]=useState(''),[generations,setGenerations]=useState([]),[generation,setGeneration]=useState(''),[points,setPoints]=useState(null),[detailsVersion,setDetailsVersion]=useState(0);
- const pending=useRef(null),alive=useRef(true),sequence=useRef(0),lock=useRef(false),state=useRef({});state.current={data,selected,panel,dirty};
+ const pending=useRef(null),alive=useRef(true),sequence=useRef(0),lock=useRef(false),state=useRef({});state.current={data,selected,panel,dirty,filter,page,maintenance};
  const narrow=useNarrow(),task=data.tasks.find(t=>t.id===selected),target=data.targets.find(t=>t.id===task?.targetId),panelTask=panel?.task??task;
+ const visibleTasks=data.tasks.filter(t=>filter==='all'||t.type===filter);
  const running=data.tasks.some(t=>t.activeRuns?.length);
  const processor=data.processors.find(p=>p.id===task?.processorId);
  const historyTarget=generations.find(g=>g.id===generation)?.targetSnapshot??target;
@@ -29,12 +30,21 @@ export function BackupApp(){
  const canList=t=>['file','duplicity'].includes(t?.type);
  const remoteDisabled=disabled||!task||!canList(historyTarget)||historyLoading||!!historyError;
  function identityError(code){if(!adminErrors.has(code))return false;sequence.current++;setDenied(code);setMaintenance(null);setData({tasks:[],targets:[],sources:[],processors:[],shares:[],status:null});setSelected('');setPanel(null);setDirty(false);setPoints(null);setRuns([]);setGenerations([]);setNotice('');setDiscard(false);pending.current=null;setLoading(false);return true;}
- async function refresh({announce=false,ownChange=false}={}){
+ function observeMaintenance(){
+  // Drop confirmations and queued transitions, but keep the dirty React tree
+  // (including uncontrolled fields) mounted until the new catalog is available.
+  pending.current=null;setDiscard(false);setNotice('');
+  if(!state.current.dirty||state.current.panel?.kind==='backup'){
+   setPanel(null);setDirty(false);setPanelError('');
+  }
+  setMaintenance(previous=>previous??pendingImport()??'observing');
+ }
+ async function refresh({announce=false,ownChange=false,resuming=false}={}){
   const token=++sequence.current;
   try{
    const status=await request('status');
    if(!alive.current||token!==sequence.current)return null;
-   if(status.maintenance){setMaintenance(pendingImport()??'observing');return null;}
+   if(status.maintenance){observeMaintenance();return null;}
    const result=await Promise.allSettled(['tasks','targets','shares','rclone/remotes','sources','processors','settings'].map(path=>request(path)));
    if(!alive.current||token!==sequence.current)return null;
    for(const r of result)if(r.status==='rejected'&&identityError(r.reason.code))return null;
@@ -46,11 +56,12 @@ export function BackupApp(){
    const oldTarget=previous.data.targets.find(t=>t.id===previous.panel?.target?.id),freshTarget=targets.find(t=>t.id===previous.panel?.target?.id);
    if(!ownChange&&(oldTask&&oldTask.revision!==freshTask?.revision||oldTarget&&oldTarget.revision!==freshTarget?.revision||previous.panel?.kind.startsWith('remote-')&&previous.data.rclone?.revision!==fresh.rclone.revision)){
     if(previous.dirty){setNotice('配置已更新；未保存草稿保留，提交时仍校验原版本。');}else{setPanel(null);setDirty(false);setDiscard(false);pending.current=null;setPoints(null);setGeneration('');setNotice(previous.panel?.kind.startsWith('remote-')?'rclone 配置已更新，请重新打开操作。':'任务配置已更新，请重新打开操作。');}
-   }else if(previous.panel?.kind==='backup'&&readiness(freshTask,fresh)){
+   }else if(previous.panel?.kind==='backup'&&(previous.panel.task.id!==freshTask?.id||previous.panel.task.revision!==freshTask?.revision||readiness(freshTask,fresh))){
     setPanel(null);setDirty(false);setPoints(null);setNotice('所选任务当前无法执行，操作已关闭。');
    }else if(announce)setNotice('已刷新共享授权与任务状态。');
-   setData(fresh);setDetailsVersion(v=>v+1);setSelected(old=>tasks.some(t=>t.id===old)?old:tasks[0]?.id??'');setSelectedTarget(old=>targets.some(t=>t.id===old)?old:targets[0]?.id??'');setShareError(result[2].status==='rejected'?result[2].reason.code:'');setLoadError('');setDenied('');setError('');return fresh;
-  }catch(e){if(alive.current&&token===sequence.current&&!identityError(e.code)){if(e.code==='maintenance_active'){setMaintenance(pendingImport()??'observing');}else if(state.current.dirty){setNotice('状态刷新失败，未保存草稿保留。'+message(e.code??'transport_failed'));}else{setLoadError(e.code??'transport_failed');setPanel(null);setDirty(false);setPoints(null);}}return null;}
+   const choices=previous.page==='tasks'&&previous.filter!=='all'?tasks.filter(t=>t.type===previous.filter):previous.page==='points'?tasks.filter(t=>t.type!=='restore'):tasks;
+   setData(fresh);setDetailsVersion(v=>v+1);setSelected(old=>choices.some(t=>t.id===old)?old:choices[0]?.id??'');setSelectedTarget(old=>targets.some(t=>t.id===old)?old:targets[0]?.id??'');setShareError(result[2].status==='rejected'?result[2].reason.code:'');setLoadError('');setDenied('');setError('');return fresh;
+  }catch(e){if(alive.current&&token===sequence.current&&!identityError(e.code)){if(e.code==='maintenance_active'){observeMaintenance();}else if(resuming){throw e;}else if(state.current.dirty){setNotice('状态刷新失败，未保存草稿保留。'+message(e.code??'transport_failed'));}else{setLoadError(e.code??'transport_failed');setPanel(null);setDirty(false);setPoints(null);}}return null;}
   finally{if(alive.current&&token===sequence.current)setLoading(false);}
  }
  useEffect(()=>{
@@ -74,16 +85,19 @@ export function BackupApp(){
      return;
     }
     if(!current)return;
+    const fresh=await refresh({ownChange:true,resuming:true});
+    if(!current)return;
+    if(!fresh){timer=setTimeout(poll,750);return;}
     rememberImport(null);setMaintenance(null);setPoints(null);setGeneration('');
-    const fresh=await refresh({ownChange:true});
-    if(!fresh)return;
-    if(operation?.operationId===maintenance){
+    if(state.current.dirty){
+     setPanel(value=>value&&{...value,reviewAfterImport:true});
+    }else if(operation?.operationId===maintenance){
      if(operation.state==='succeeded')setNotice('配置已导入，请核对后重新启用计划。');
      else setError(operation.detail??'configuration_restore_failed');
     }else setNotice('已重新读取当前配置，请核对导入结果。');
    }catch(e){
     if(!current||identityError(e.code))return;
-    if(e.code==='storage_unavailable'){setMaintenance(null);rememberImport(null);setLoadError(e.code);setLoading(false);return;}
+    if(e.code==='storage_unavailable'&&!state.current.dirty){setMaintenance(null);rememberImport(null);setLoadError(e.code);setLoading(false);return;}
     timer=setTimeout(poll,1500);
    }
   }
@@ -101,12 +115,26 @@ export function BackupApp(){
  function open(kind,extra={}){transition(()=>{setPanel({kind,rcloneRevision:data.rclone?.revision,...(['schedule','execution','retention'].includes(kind)?{task,generationId:generation||task?.generationId}:{}),...extra});setDirty(false);setPanelError('');setNotice('');});}
  function choose(id,nextPage){transition(()=>{setSelected(id);setPoints(null);setGeneration('');setPanel(null);setDirty(false);setTab('overview');setPanelError('');setNotice('');if(nextPage){setFilter('all');setPage(nextPage);}});}
  async function action(path,method,body,done,{onError}={}){
-  if(lock.current)return;lock.current=true;setBusy(true);setPanelError('');setError('');setNotice('');
+  if(lock.current||state.current.maintenance)return;lock.current=true;setBusy(true);setPanelError('');setError('');setNotice('');
   try{const result=typeof path==='function'?await path():await request(path,{method,body});if(!alive.current)return;setDirty(false);const fresh=await refresh({ownChange:true});if(fresh)done?.(result,fresh);}
   catch(e){if(alive.current&&!identityError(e.code)){if(['task_changed','target_changed','task_not_found','target_not_found','rclone_changed'].includes(e.code))await refresh();else await refresh({ownChange:true});if(onError)onError(e);else if(state.current.panel)setPanelError(e.code??'transport_failed');else setError(e.code??'transport_failed');}}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
- const operation=(kind,body={})=>action('tasks/'+task.id+'/'+(kind==='backup'?'execute':kind),'POST',{expectedRevision:task.revision,...body},result=>{if(kind==='points'){setPanel(null);setPoints(result.points);setNotice(result.points.length?'已读取恢复点':'查询成功，此仓库代次暂无恢复点。');}else {setPanel(null);setNotice('执行已受理，可离开页面；请在运行记录查看最终结果。');setTab('runs');}});
+ function operation(subject,kind,body={}){
+  const current=state.current;
+  const latest=current.data.tasks.find(t=>t.id===current.selected);
+  if(current.maintenance||!latest||latest.id!==subject.id||latest.revision!==subject.revision||latest.generationId!==subject.generationId){
+   setPanel(null);setNotice('任务配置已更新，请重新确认。');return;
+  }
+  action('tasks/'+subject.id+'/'+kind,'POST',{expectedRevision:subject.revision,...body},result=>{
+   setPanel(null);
+   if(kind==='points'){
+    setPoints(result.points);setNotice(result.points.length?'已读取恢复点':'查询成功，此仓库代次暂无恢复点。');
+   }else{
+    setNotice('执行已受理，可离开页面；请在运行记录查看最终结果。');setTab('runs');
+   }
+  });
+ }
  async function browseRemote(remote,body,signal){
   try{return await request('rclone/remotes/'+encodeURIComponent(remote)+'/directories',{method:'POST',body,signal});}
   catch(error){if(!signal.aborted&&alive.current){identityError(error.code);if(error.code==='rclone_changed'){try{const config=await request('rclone/remotes',{signal});if(alive.current&&!signal.aborted)setData(data=>({...data,rclone:config}));}catch(refreshError){identityError(refreshError.code);}}}throw error;}
@@ -173,10 +201,10 @@ export function BackupApp(){
      else if(!task)setSelected(data.tasks[0]?.id??'');
     });
    }}><option value="all">全部任务</option><option value="backup">备份任务</option><option value="restore">恢复任务</option><option value="export-config">导出配置</option></select>
-   <span className="count">{data.tasks.length} 个任务</span><button className="quiet small" disabled={interactionDisabled} onClick={()=>refresh({announce:true})}>刷新共享与任务</button></div>
-   {!data.tasks.length?<Empty title="创建第一个备份任务" text="先保存来源、处理器和备份目标，再创建任务。也可前往设置导出或导入配置。"/>:<>
+   <span className="count">{visibleTasks.length} 个任务</span><button className="quiet small" disabled={interactionDisabled} onClick={()=>refresh({announce:true})}>刷新共享与任务</button></div>
+   {!data.tasks.length?<Empty title="创建第一个备份任务" text="先保存来源、处理器和备份目标，再创建任务。也可前往设置导出或导入配置。"/>:!visibleTasks.length?<Empty title="没有符合筛选条件的任务" text="可选择其他任务类型查看。"/>:<>
    <section className="card"><table className="table" aria-label="备份任务列表"><thead><tr><th>任务 / 来源</th><th className="target-col">备份目标</th><th>计划</th><th>最近结果</th></tr></thead>
-   <tbody>{data.tasks.filter(t=>filter==='all'||t.type===filter).map(t=>{
+   <tbody>{visibleTasks.map(t=>{
     const destination=data.targets.find(a=>a.id===t.targetId);
     return <tr key={t.id} className={'selectable-row '+(selected===t.id?'selected':'')} aria-selected={selected===t.id} aria-disabled={interactionDisabled} onClick={()=>choose(t.id)}>
      <td><button className="task-link" onClick={e=>{e.stopPropagation();choose(t.id);}} disabled={interactionDisabled}>{t.name}</button><small>{taskKind(t.type)} · {sourceLabel(t,data.sources)}</small></td>
@@ -188,7 +216,7 @@ export function BackupApp(){
  }
  function pointsPage(){
   if(!task||task.type==='restore')return <Empty title="还没有备份任务" text="先创建任务并完成备份，再查看恢复点。"><button onClick={()=>navigate('tasks')}>前往备份任务</button></Empty>;
-  const read=()=>transition(()=>{setDirty(false);setPanel({kind:'points-reading'});setPoints(null);operation('points',{generationId:generation||task.generationId});});
+  const read=()=>transition(()=>{setDirty(false);setPanel({kind:'points-reading'});setPoints(null);operation(task,'points',{generationId:generation||task.generationId});});
   const files=historyTarget?.type==='file';
   return <><div className="snapshot-title"><label>备份任务<select aria-label="恢复点任务" value={selected} disabled={disabled} onChange={e=>choose(e.target.value)}>{pointTasks.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
    <button disabled={remoteDisabled} onClick={read}>{points===null?'读取恢复点':'刷新恢复点'}</button></div>
@@ -223,12 +251,12 @@ export function BackupApp(){
   if(['remote-new','remote-edit'].includes(panel.kind))return <RcloneRemoteForm remote={panel.kind==='remote-edit'?currentRemote:undefined} existingNames={remoteConfig.remotes.map(r=>r.name)} revision={panel.rcloneRevision??remoteConfig.revision} onDirty={()=>setDirty(true)} busy={busy} onCancel={close} onSave={(name,body)=>action('rclone/remotes'+(panel.kind==='remote-edit'?'/'+encodeURIComponent(name):''),panel.kind==='remote-edit'?'PUT':'POST',panel.kind==='remote-edit'?body:{...body,name},()=>{setSelectedRemote(name);setPanel(null);setNotice('Remote 已保存到应用专用配置。');})}/>;
   if(panel.kind==='remote-import')return <RcloneImportForm revision={remoteConfig.revision} existingNames={remoteConfig.remotes.map(r=>r.name)} onIdentityError={identityError} onCreateRemote={(name,body)=>action('rclone/remotes','POST',{...body,name},()=>{setSelectedRemote(name);setPanel(null);setNotice('Remote 已保存到应用专用配置。');})} shares={data.shares} onDiscover={async()=>{try{return await request('rclone/personal');}catch(e){identityError(e.code);throw e;}}} busy={busy} onCancel={close} onDirty={()=>setDirty(true)} onPreview={(body,done,onError)=>action('rclone/import/preview','POST',body,result=>{done(result);setDirty(true);},{onError})} onSave={body=>action('rclone/import','POST',body,result=>{setSelectedRemote(body.names[0]);setPanel(null);setNotice('所选 Remote 已导入应用专用配置。');})}/>;
   if(panel.kind==='remote-delete')return <RcloneDelete remote={currentRemote} revision={panel.rcloneRevision??remoteConfig.revision} busy={busy} onCancel={close} onDelete={body=>action('rclone/remotes/'+encodeURIComponent(currentRemote.name),'DELETE',body,()=>{setPanel(null);setNotice('Remote 已从应用配置删除。');})}/>;
-  if(['target-new','target-edit'].includes(panel.kind))return <TargetForm target={panel.target} tasks={data.tasks} shares={data.shares} remotes={data.rclone?.remotes??[]} rcloneRevision={data.rclone?.revision} onBrowseRemote={browseRemote} onValidateRemote={validateRemote} onManage={()=>open('remote-new')} busy={busy} onDirty={()=>{setDirty(true);setPanelError('');}} onCancel={close} onSave={body=>action('targets'+(panel.target?'/'+panel.target.id:''),panel.target?'PUT':'POST',body,result=>{setSelectedTarget(result.id);setPanel(null);setNotice('备份目标已保存。');})}/>;
+  if(['target-new','target-edit'].includes(panel.kind))return <TargetForm suspended={!!maintenance} target={panel.target} tasks={data.tasks} shares={data.shares} remotes={data.rclone?.remotes??[]} rcloneRevision={data.rclone?.revision} onBrowseRemote={browseRemote} onValidateRemote={validateRemote} onManage={()=>open('remote-new')} busy={busy} onDirty={()=>{setDirty(true);setPanelError('');}} onCancel={close} onSave={body=>action('targets'+(panel.target?'/'+panel.target.id:''),panel.target?'PUT':'POST',body,result=>{setSelectedTarget(result.id);setPanel(null);setNotice('备份目标已保存。');})}/>;
   if(['task-new','task-edit'].includes(panel.kind))return <TaskForm task={panel.task} data={data} busy={busy} onDirty={()=>{setDirty(true);setPanelError('');}} onCancel={close} onSave={body=>action('tasks'+(panel.task?'/'+panel.task.id:''),panel.task?'PUT':'POST',body,result=>{setSelected(result.id);setFilter('all');setTab('overview');setPoints(null);setGeneration('');setPanel(null);setNotice(panel.task?'任务修改已保存，运行时将重新检查授权。':'任务已保存，尚未执行。');})}/>;
   if(panel.kind==='backup'){
-   const force=panelTask.type==='backup'&&target?.type==='duplicity';
+   const force=panel.task.type==='backup'&&data.targets.some(t=>t.id===panel.task.targetId&&t.type==='duplicity');
    return <><TaskSummary task={panelTask} data={data}/>
-    <form onSubmit={e=>{e.preventDefault();operation('backup',force?{forceFull:e.currentTarget.elements.full.checked}:{});}}><fieldset disabled={busy}>
+    <form onSubmit={e=>{e.preventDefault();operation(panel.task,'execute',force?{forceFull:e.currentTarget.elements.full.checked}:{});}}><fieldset disabled={busy}>
      {force&&<label className="option-row"><input name="full" type="checkbox"/>本次强制全量</label>}
      {panelTask.type!=='export-config'&&<Limits restore={panelTask.type==='restore'}/>}
      <div className="panel-footer"><button type="button" onClick={close}>取消</button><button className="primary">开始{panelTask.type==='export-config'?'导出':taskKind(panelTask.type)}</button></div>
@@ -251,9 +279,9 @@ export function BackupApp(){
  }
  const panelTitle=panel?({
   'sources-new':'新建来源','sources-edit':'编辑来源','processors-new':'新建处理器','processors-edit':'编辑处理器','definition-delete':panel.collection==='sources'?'删除来源':'删除处理器',
-  'config-export':'导出配置','config-import':'导入配置','remote-test':'测试 rclone 连接','remote-new':'新建 Remote','remote-edit':'编辑 Remote','remote-import':'导入 rclone 配置','remote-delete':'删除 Remote','target-new':'新建目标','target-edit':'编辑目标','task-new':'新建任务','task-edit':'编辑任务',backup:task?.type==='restore'?'立即恢复':task?.type==='export-config'?'立即导出':'立即备份',restore:'恢复到新目录',result:'操作结果','delete-task':'删除任务','delete-target':'删除目标','delete-run':'删除运行记录','points-reading':'读取恢复点','target-testing':'测试连接','target-test-result':'测试连接',run:'运行详情',schedule:'执行计划',execution:'执行设置',retention:'保留策略'}[panel.kind]):'';
+  'config-export':'导出配置','config-import':'导入配置','remote-test':'测试 rclone 连接','remote-new':'新建 Remote','remote-edit':'编辑 Remote','remote-import':'导入 rclone 配置','remote-delete':'删除 Remote','target-new':'新建目标','target-edit':'编辑目标','task-new':'新建任务','task-edit':'编辑任务',backup:panel.task?.type==='restore'?'立即恢复':panel.task?.type==='export-config'?'立即导出':'立即备份',restore:'恢复到新目录',result:'操作结果','delete-task':'删除任务','delete-target':'删除目标','delete-run':'删除运行记录','points-reading':'读取恢复点','target-testing':'测试连接','target-test-result':'测试连接',run:'运行详情',schedule:'执行计划',execution:'执行设置',retention:'保留策略'}[panel.kind]):'';
  const subtitles={tasks:'管理备份、恢复与配置导出任务，查看最近运行与恢复点。',sources:'管理可复用的共享目录、文件、应用配置和恢复点。',processors:'管理备份方式和处理链，按顺序组合已保存的处理器。',targets:'统一管理本地、原生远端与 rclone 目标。',points:'查看恢复点，恢复到授权共享中的新目录。',status:'检查运行环境和共享授权，管理应用配置与调度。'};
- return <div className="db-app window"><header inert={narrow&&!!panel||undefined}><b className="logo">D</b><strong>Duplicity Backup</strong><span className="sub">/ 文件备份与恢复</span><HeaderLinks/></header><div className={'grid '+(panel?'open':'')}><nav aria-label="主导航" inert={narrow&&!!panel||undefined}>{Object.entries(titles).map(([id,label])=><button key={id} className={page===id?'active':''} aria-current={page===id?'page':undefined} disabled={interactionDisabled} onClick={()=>navigate(id)}>{label}</button>)}{!restricted&&!loading&&<div className="target"><div className="eyebrow">所选任务的备份目标</div><b>{target?.name??'尚未配置'}</b>{target?.name!==targetLocation(target,data.shares)&&<p>{targetLocation(target,data.shares)}</p>}<span className="caption">{task?'任务：'+task.name:'在备份目标中保存配置'}</span></div>}</nav><main inert={narrow&&!!panel||undefined}><h1 id="main-title" tabIndex="-1">{denied?'无法访问工作区':titles[page]}</h1><p className="subtitle">{subtitles[page]}</p>
+ return <div className="db-app window"><header inert={narrow&&!!panel&&!maintenance||undefined}><b className="logo">D</b><strong>Duplicity Backup</strong><span className="sub">/ 文件备份与恢复</span><HeaderLinks/></header><div className={'grid '+(panel&&!maintenance?'open':'')}><nav aria-label="主导航" inert={narrow&&!!panel&&!maintenance||undefined}>{Object.entries(titles).map(([id,label])=><button key={id} className={page===id?'active':''} aria-current={page===id?'page':undefined} disabled={interactionDisabled} onClick={()=>navigate(id)}>{label}</button>)}{!restricted&&!loading&&<div className="target"><div className="eyebrow">所选任务的备份目标</div><b>{target?.name??'尚未配置'}</b>{target?.name!==targetLocation(target,data.shares)&&<p>{targetLocation(target,data.shares)}</p>}<span className="caption">{task?'任务：'+task.name:'在备份目标中保存配置'}</span></div>}</nav><main inert={narrow&&!!panel&&!maintenance||undefined}><h1 id="main-title" tabIndex="-1">{denied?'无法访问工作区':titles[page]}</h1><p className="subtitle">{subtitles[page]}</p>
  {maintenance?<section className="card detail" role="status"><h3>正在核对导入状态</h3><p>正在等待服务完成配置切换。连接中断后将自动重新检查。</p><div className="progress"/></section>:denied?<Empty title="需要当前飞牛管理员授权" text={message(denied)}><button onClick={()=>{setLoading(true);refresh();}}>重新检查</button></Empty>:loadError?<Empty title="任务加载失败" text={message(loadError)}><button onClick={()=>{setLoading(true);refresh();}}>重试</button></Empty>:loading?<div className="card detail" role="status" aria-busy="true"><p>正在读取任务与共享授权…</p>{[1,2,3].map(n=><div className="skeleton" key={n}/>)}</div>:<><ErrorBox code={error}/>{data.status?.readOnly&&<div className="note">当前为只读预览，请从飞牛桌面打开应用执行备份。</div>}{['sources','points'].includes(page)&&(!data.shares.some(s=>s.readable)||shareError)&&<div className="note warning" role="alert">{shareError?message(shareError):'暂无可用共享授权。请在飞牛应用设置中授权目录，再刷新。'}</div>}{page==='tasks'?tasksPage():['sources','processors'].includes(page)?
   <DefinitionWorkspace collection={page} data={data} selectedId={selection[page]} onSelect={id=>transition(()=>{setSelection({...selection,[page]:id});setPanel(null);setDirty(false);})}
    onTask={id=>choose(id,'tasks')} open={open} disabled={disabled}/>:page==='targets'?<><TargetWorkspace sources={data.sources} targets={data.targets} tasks={data.tasks} shares={data.shares} selectedId={selectedTarget} onSelect={id=>transition(()=>{setSelectedTarget(id);setPanel(null);setDirty(false);})} onTask={id=>choose(id,'tasks')} onCreate={()=>open('target-new')} onEdit={target=>open('target-edit',{target})} onTest={testTarget} onDelete={target=>open('delete-target',{target})} disabled={disabled}/><RcloneWorkspace config={data.rclone} selected={selectedRemote} onSelect={name=>transition(()=>{setSelectedRemote(name);setPanel(null);setDirty(false);})} onCreate={()=>open('remote-new')} onImport={()=>open('remote-import')} onTest={remote=>open('remote-test',{remote})} onEdit={remote=>open('remote-edit',{remote})} onDelete={remote=>open('remote-delete',{remote})} onRefresh={()=>transition(()=>refresh({announce:true}))} disabled={disabled}/></>:page==='points'?pointsPage():<>
@@ -261,5 +289,5 @@ export function BackupApp(){
    <button disabled={disabled} onClick={()=>open('config-export')}>导出配置</button>
    <button disabled={disabled} onClick={()=>open('config-import')}>导入配置</button>
   </div></div></section>
-  <StatusWorkspace status={data.status} shares={data.shares} shareError={shareError} busy={interactionDisabled} onRefresh={()=>refresh({announce:true})}/><section className="card detail"><h3>调度设置</h3><ConcurrencyForm key={settings.scheduledConcurrency} settings={settings} busy={disabled||!!panel} onSave={body=>action('settings','PUT',body,()=>setNotice('调度并发已保存。'))}/></section></>}</>}{notice&&<p className="notice" role="status">{notice}</p>}</main>{panel&&!restricted&&!maintenance&&<Panel key={panel.kind+(panel.item?.id??panel.target?.id??panel.task?.id??panel.remote?.name??'')} title={panelTitle} subtitle={panel.item?.name??panel.target?.name??panel.task?.name??panel.remote?.name??subtitles[page]} narrow={narrow} busy={busy} onClose={close}>{busy&&<><div className="busy-line" role="status"><span className="spinner"/>正在执行，请稍候…</div><div className="progress"/><p className="caption">正在提交请求；已受理的执行在后台继续，可在运行记录查看最终结果。</p></>}<ErrorBox code={panelError}/><div hidden={busy}>{panelBody()}</div></Panel>}</div><footer inert={narrow&&!!panel||undefined}><span>凭据保存在应用私有存储 · 不保存在浏览器</span><span className="footer-copyright">Copyright 2026 Timandes White</span><span className="footer-timezone">时间：{Intl.DateTimeFormat().resolvedOptions().timeZone}</span></footer>{discard&&<DiscardDialog onKeep={()=>{pending.current=null;setDiscard(false);}} onDiscard={()=>{const fn=pending.current;pending.current=null;setDiscard(false);setDirty(false);fn?.();}}/>}</div>;
+  <StatusWorkspace status={data.status} shares={data.shares} shareError={shareError} busy={interactionDisabled} onRefresh={()=>refresh({announce:true})}/><section className="card detail"><h3>调度设置</h3><ConcurrencyForm key={settings.scheduledConcurrency} settings={settings} busy={disabled||!!panel} onSave={body=>action('settings','PUT',body,()=>setNotice('调度并发已保存。'))}/></section></>}</>}{notice&&<p className="notice" role="status">{notice}</p>}</main>{panel&&!restricted&&<Panel suspended={!!maintenance} key={panel.kind+(panel.item?.id??panel.target?.id??panel.task?.id??panel.remote?.name??'')} title={panelTitle} subtitle={panel.item?.name??panel.target?.name??panel.task?.name??panel.remote?.name??subtitles[page]} narrow={narrow} busy={busy} onClose={close}>{busy&&<><div className="busy-line" role="status"><span className="spinner"/>正在执行，请稍候…</div><div className="progress"/><p className="caption">正在提交请求；已受理的执行在后台继续，可在运行记录查看最终结果。</p></>}{panel.reviewAfterImport&&<p className="note warning" role="status">配置已重新读取，未保存的草稿已保留。请核对来源、处理器和目标后再提交。</p>}<ErrorBox code={panelError}/><div hidden={busy}>{panelBody()}</div></Panel>}</div><footer inert={narrow&&!!panel&&!maintenance||undefined}><span>凭据保存在应用私有存储 · 不保存在浏览器</span><span className="footer-copyright">Copyright 2026 Timandes White</span><span className="footer-timezone">时间：{Intl.DateTimeFormat().resolvedOptions().timeZone}</span></footer>{discard&&<DiscardDialog onKeep={()=>{pending.current=null;setDiscard(false);}} onDiscard={()=>{const fn=pending.current;pending.current=null;setDiscard(false);setDirty(false);fn?.();}}/>}</div>;
 }

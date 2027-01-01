@@ -9,12 +9,14 @@ import {decodeConfigPackage} from '../backup-config-package.mjs';
 
 const root=await fs.mkdtemp(join(os.tmpdir(),'db-model-ui-'));
 const share={id:'data',label:'数据',path:root,readable:true,writable:true};
-let ready=false,browser;
+let ready=false,browser,pointGate;
 const shares={list:async()=>ready?[share]:[],resolve:async()=>share,authorize:async()=>true};
 const point={id:'20261229T010000Z',time:'2026-12-29T01:00:00.000Z',type:'full',chain:'20261229T010000Z'};
 const engine={
  status:async()=>({duplicity:{state:ready?'ready':'missing'},rclone:{state:'missing'}}),
- stop:async()=>{},run:async({operation})=>{assert.equal(operation,'points');return [point];}
+ stop:async()=>{},run:async({operation})=>{assert.equal(operation,'points');
+  if(pointGate){pointGate.started.resolve();await pointGate.release.promise;}
+  return [point];}
 };
 const app=createGatewayApp({stateDir:join(root,'state'),tempDir:join(root,'tmp'),shares,engine,personalImport:false});
 const flow=app.locals.workflow;
@@ -31,7 +33,8 @@ try{
   ready=true;console.log(url);await new Promise(resolve=>process.once('SIGINT',resolve));
  }else{
   browser=await chromium.launch();
-  const page=await browser.newPage({viewport:{width:1440,height:1050}});
+  const context=await browser.newContext({viewport:{width:1440,height:1050}});
+  const page=await context.newPage();
   page.setDefaultTimeout(7000);
   const errors=[],requests=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -193,8 +196,74 @@ try{
   const downloadId=(await flow.targets()).find(t=>t.type==='download').id;
   assert.equal(await field('备份目标').locator('option[value="'+downloadId+'"]:enabled').count(),0,
    'scheduled exports must not switch to a browser download without disabling the schedule first');
-  assert.deepEqual(errors,[]);console.log('PASS canonical UI: empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile');
+  // Keep a real points Run active at the test engine boundary. Other
+  // windows must notice an import through their normal background refresh.
+  await click('关闭操作面板');
+  await page.setViewportSize({width:1440,height:1050});
+  const gate=pointGate={started:Promise.withResolvers(),release:Promise.withResolvers()};
+  const current=(await flow.tasks()).find(t=>t.id===backup.id);
+  const original=(await flow.tasks()).find(t=>t.id===task.id);
+  const renamed=await flow.updateTask(1000,original.id,{
+   type:original.type,expectedRevision:original.revision,name:'导入前名称',
+   ext:original.ext,processorId:original.processorId,targetId:original.targetId
+  });
+  const reading=flow.points(1000,backup.id,{expectedRevision:current.revision}).catch(error=>{
+   if(error.code!=='operation_interrupted')throw error;
+  });
+  const editor=await page.context().newPage(),runner=await context.newPage(),revised=await context.newPage();
+  for(const tab of [editor,runner,revised]){
+   tab.setDefaultTimeout(7000);tab.on('pageerror',e=>errors.push(e.message));
+  }
+  const press=(tab,name)=>tab.getByRole('button',{name,exact:true}).click();
+  let draftHidden,sidebarSeparated;
+  try{
+   await Promise.race([gate.started.promise,reading.then(()=>{throw Error('points did not reach engine');})]);
+   await Promise.all([editor.goto(url),runner.goto(url),revised.goto(url)]);
+   await press(revised,renamed.name);await press(revised,'立即导出');
+   await revised.getByRole('button',{name:'开始导出'}).waitFor();
+   await press(editor,'处理器');await press(editor,'新建处理器');
+   await editor.getByLabel('处理器名称',{exact:true}).fill('保留未提交的处理器');
+   await editor.getByLabel('备份方式').selectOption('full-only');
+   await press(runner,current.name);await press(runner,'立即备份');
+   await runner.getByRole('button',{name:'开始备份'}).waitFor();
+   const sidebar=runner.locator('nav .target');
+   sidebarSeparated=await sidebar.evaluate(el=>el.querySelector('.caption').getBoundingClientRect().top>=el.querySelector('b').getBoundingClientRect().bottom);
+   await click('设置');await click('导入配置');
+   await field('配置包').setInputFiles({name:download.suggestedFilename(),mimeType:'application/octet-stream',buffer:bytes});
+   await field('解密口令').fill(password);await click('预览配置');await click('确认替换配置');
+   for(const tab of [runner,editor,revised])await tab.getByText('正在核对导入状态',{exact:true}).waitFor();
+   const draft=editor.locator('.panel');
+   draftHidden=!(await draft.isVisible())&&await draft.evaluate(node=>node.inert);
+  }finally{gate.release.resolve();pointGate=null;await reading;}
+  await shown('配置已导入，请核对后重新启用计划。');
+  await runner.getByRole('button',{name:'配置快照',exact:true}).waitFor();
+  await editor.getByLabel('处理器名称',{exact:true}).waitFor();
+  await revised.getByRole('button',{name:'配置快照',exact:true}).waitFor();
+  const staleRevision=await revised.getByRole('button',{name:'开始导出'}).isVisible();
+  const staleConfirmation=await runner.getByRole('button',{name:'开始备份'}).isVisible();
+  const recorded={
+   draftHidden,sidebarSeparated,staleConfirmation,staleRevision,
+   name:await editor.getByLabel('处理器名称',{exact:true}).inputValue(),
+   mode:await editor.getByLabel('备份方式').inputValue(),
+   review:await editor.getByText(/草稿.*核对/).first().isVisible()
+  };
+  await click('备份任务');await field('任务类型筛选').selectOption('backup');await click('刷新共享与任务');
+  await shown('已刷新共享授权与任务状态。');
+  recorded.otherDetails=await button('编辑任务').isVisible();
+  recorded.otherExecution=await button('立即导出').isVisible();
+  assert.deepEqual(recorded,{draftHidden:true,sidebarSeparated:true,staleConfirmation:false,staleRevision:false,name:'保留未提交的处理器',mode:'full-only',review:true,otherDetails:false,otherExecution:false});
+  assert.ok(await button('立即备份').isDisabled());
+  await press(editor,'关闭操作面板');await press(editor,'继续编辑');
+  assert.equal(await editor.getByLabel('处理器名称',{exact:true}).inputValue(),'保留未提交的处理器');
+  await press(runner,'立即导出');
+  const execute=runner.waitForRequest(req=>req.url().endsWith('/execute'));
+  await press(runner,'开始导出');
+  const submitted=await execute;
+  assert.equal(submitted.url(),url+'api/tasks/'+task.id+'/execute');
+  assert.deepEqual(submitted.postDataJSON(),{expectedRevision:task.revision});
+  await runner.getByRole('button',{name:'下载文件'}).waitFor();
+  assert.deepEqual(errors,[]);console.log('PASS canonical UI: empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile, concurrent import, filtered empty state');
  }
 }finally{
- await browser?.close();await new Promise(resolve=>server.close(resolve));await flow.close();await fs.rm(root,{recursive:true,force:true});
+ pointGate?.release.resolve();await browser?.close();await new Promise(resolve=>server.close(resolve));await flow.close();await fs.rm(root,{recursive:true,force:true});
 }
