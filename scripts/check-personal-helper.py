@@ -84,11 +84,11 @@ try:
   def connect(self):self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);self.sock.settimeout(5);self.sock.connect(str(sock))
  def api(path,body=None,csrf=None):
   c=Connection('synthetic.test');headers={'X-Trim-Userid':str(a.pw_uid),'X-Trim-Isadmin':'true','Host':'synthetic.test'}
-  if body is not None:headers.update({'Origin':'http://synthetic.test','X-DB-CSRF':csrf,'Content-Type':'application/json'})
+  if body is not None:headers.update({'Origin':'http://synthetic.test','X-DB-CSRF':csrf,'X-DB-Instance':status['configurationInstance'],'Content-Type':'application/json'})
   c.request('POST' if body is not None else 'GET','/app/duplicity-backup/api/'+path,body=json.dumps(body) if body is not None else None,headers=headers)
   r=c.getresponse();data=r.read();assert r.status==200,(path,r.status,data);token=r.getheader('X-DB-CSRF');c.close();return json.loads(data),token
  metadata,_=api('rclone/personal');assert metadata['sources'][0]['state']=='ready';assert b'synthetic-only' not in json.dumps(metadata).encode()
- _,csrf=api('status');preview,_=api('rclone/import/preview',{'source':{'kind':'personal','id':'standard'}},csrf);assert b'synthetic-only' not in json.dumps(preview).encode()
+ status,csrf=api('status');preview,_=api('rclone/import/preview',{'source':{'kind':'personal','id':'standard'}},csrf);assert b'synthetic-only' not in json.dumps(preview).encode()
  api('rclone/import',{'sourceToken':preview['sourceToken'],'names':['fixture'],'expectedRevision':preview['revision']},csrf)
  saved=application/'var/workflow/rclone.conf';assert b'synthetic-only' in saved.read_bytes();assert file.read_bytes()==payload;assert file.stat().st_mode&0o777==0o600
  service('status');service('stop');running=False

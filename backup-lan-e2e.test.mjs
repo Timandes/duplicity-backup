@@ -8,8 +8,8 @@ import {startDiscoveryUiFixture} from './scripts/check-lan-discovery-ui.mjs';
 test('real loopback SMB discovery can create a credentialed Remote without a target or backup',async t=>{
  const fixture=await startDiscoveryUiFixture();t.after(()=>fixture.close());
  const origin=new URL(fixture.url).origin,base=fixture.url+'api/';
- const status=await fetch(base+'status'),csrf=status.headers.get('X-DB-CSRF');
- const post=(path,body)=>fetch(base+path,{method:'POST',headers:{Origin:origin,'X-DB-CSRF':csrf,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const status=await fetch(base+'status'),csrf=status.headers.get('X-DB-CSRF'),instance=(await status.json()).configurationInstance;
+ const post=(path,body)=>fetch(base+path,{method:'POST',headers:{Origin:origin,'X-DB-CSRF':csrf,'X-DB-Instance':instance,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await (await fetch(base+'rclone/discovery')).json()).job,null);
  const accepted=await post('rclone/discovery',{cidr:'127.0.0.1/32',port:fixture.smbPort});assert.equal(accepted.status,200);
  let snapshot;const deadline=Date.now()+10000;

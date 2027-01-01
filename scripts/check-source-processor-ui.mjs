@@ -4,8 +4,10 @@ import os from 'node:os';
 import {join} from 'node:path';
 import http from 'node:http';
 import {chromium} from './browser-tools/node_modules/playwright/index.mjs';
+import {execute as runTask} from '../test-fixtures/acceptance.mjs';
+import {entity,taskBody} from '../test-fixtures/entities.mjs';
 import {createGatewayApp,PREFIX} from '../backup-gateway.mjs';
-import {decodeConfigPackage} from '../backup-config-package.mjs';
+import {decodeConfigPackage,encodeConfigPackage} from '../backup-config-package.mjs';
 
 const root=await fs.mkdtemp(join(os.tmpdir(),'db-model-ui-'));
 const share={id:'data',label:'数据',path:root,readable:true,writable:true};
@@ -111,9 +113,16 @@ try{
   const dup=(await flow.processors()).find(p=>p.type==='duplicity');
   assert.deepEqual(dup.ext.encryption,{enabled:true,credentialConfigured:true});
   await click('备份目标');await click('新建目标');await field('目标类型').selectOption('duplicity');
-  await field('存储位置').selectOption('native');await field('后端 URL').fill('s3://fixture/backups');await saved('保存目标');
+  await field('存储位置').selectOption('native');await field('后端 URL').fill('s3://fixture/backups');
+  await field('sessionToken').fill('temporary-value');await saved('保存目标');
   const repository=(await flow.targets()).find(t=>t.type==='duplicity');
   assert.equal(repository.ext.location.kind,'native');
+  await click('编辑目标');await click('更换凭据');await field('accessKey').fill('fixture');
+  await field('secretKey').fill('fixture-secret');
+  await field('清除已保存的 Session Token').check();assert.ok(await field('sessionToken').isDisabled());
+  await saved('保存目标');
+  const rotated=requests.find(req=>req.url().endsWith('/targets/'+repository.id)&&req.method()==='PUT');
+  assert.deepEqual(rotated.postDataJSON().ext.location.credentials,{accessKey:'fixture',secretKey:'fixture-secret',sessionToken:null});
   await click('备份任务');await click('新建任务');await field('任务名称').fill('家庭资料');
   await field('来源 1').selectOption(photos.id);await field('挂载路径 1').fill('photos');
   await click('添加来源');await field('来源 2').selectOption(list.id);await field('挂载路径 2').fill('photos/data');
@@ -121,7 +130,15 @@ try{
   await field('挂载路径 2').fill('list.txt');await click('上移来源 2');
   await screenshot('task-sources');
   await click('下一步');await field('处理器').selectOption(dup.id);await click('下一步');
-  await field('备份目标').selectOption(repository.id);await click('下一步');await saved('保存任务');
+  await field('备份目标').selectOption(repository.id);await click('下一步');
+  assert.doesNotMatch(await page.locator('.limits').textContent(),/64 MiB/);
+  await saved('保存任务');
+  await click('新建任务');await field('任务名称').fill('归档限制');await field('来源 1').selectOption(photos.id);
+  await click('下一步');await field('处理器').selectOption(chain.id);await click('下一步');
+  const downloadTarget=(await flow.targets()).find(t=>t.type==='download');
+  await field('备份目标').selectOption(downloadTarget.id);await click('下一步');
+  assert.match(await page.locator('.limits').textContent(),/64 MiB.*65536.*128/);
+  await click('关闭操作面板');await click('放弃修改');
   const backup=(await flow.tasks()).find(t=>t.type==='backup');
   assert.deepEqual(backup.ext.sources,[{sourceId:list.id,mountPath:'list.txt'},{sourceId:photos.id,mountPath:'photos'}]);
   assert.equal(backup.processorId,dup.id);
@@ -262,7 +279,62 @@ try{
   assert.equal(submitted.url(),url+'api/tasks/'+task.id+'/execute');
   assert.deepEqual(submitted.postDataJSON(),{expectedRevision:task.revision});
   await runner.getByRole('button',{name:'下载文件'}).waitFor();
-  assert.deepEqual(errors,[]);console.log('PASS canonical UI: empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile, concurrent import, filtered empty state');
+  const durable=await flow.createTarget(1000,entity('file',{location:{kind:'native',url:'s3://fixture/schedule'}}));
+  const repeat=await flow.createTask(1000,taskBody(task.ext.sources[0].sourceId,task.processorId,durable.id,{type:'export-config',name:'旧窗口定时导出'}));
+  await flow.saveSchedule(1000,repeat.id,{schedule:{mode:'cron',timeZone:'UTC',expression:'0 0 * * *',enabled:true},expectedRevision:repeat.revision});
+  const packageRun=await runTask(flow,1000,task);
+  const {file:stored}=await flow.readDownload(1000,packageRun.result.downloadToken);
+  const fork=await decodeConfigPackage(await stored.readFile(),password).finally(()=>stored.close());
+  // Idle windows miss the entire maintenance interval. The imported
+  // fork deliberately collides on ID, revision and generation.
+  const idle=await context.newPage(),draft=await context.newPage(),mixed=await context.newPage(),planner=await context.newPage();
+  for(const tab of [idle,draft,mixed,planner]){
+   tab.setDefaultTimeout(7000);tab.on('pageerror',e=>errors.push(e.message));
+   await tab.goto(url);await tab.getByRole('button',{name:'配置快照',exact:true}).waitFor();
+  }
+  await press(idle,'立即导出');
+  await press(planner,repeat.name);await press(planner,'定时设置');
+  assert.ok(await planner.getByLabel('启用定时执行').isChecked());
+  await press(draft,'编辑任务');await draft.getByLabel('任务名称',{exact:true}).fill('未保存的旧草稿');
+  const resume=Promise.withResolvers();
+  await press(mixed,'设置');await mixed.getByLabel('定时执行并发',{exact:true}).fill('7');
+  await mixed.route('**/api/settings',async route=>{await resume.promise;await route.continue();},{times:1});
+  const partial=mixed.waitForResponse(r=>r.url().endsWith('/settings'));
+  const split=mixed.waitForRequest(r=>r.url().endsWith('/settings'));
+  await press(mixed,'刷新共享授权');await split;
+  fork.tasks[0].name='完全相同版本的新配置';
+  const {uploadId}=await flow.uploadConfig(1000,await encodeConfigPackage(fork,password));
+  const {token}=await flow.previewConfig(1000,{uploadId,password});
+  await flow.applyConfig(1000,{token});
+  for(let i=0;i<200&&(await flow.configImportStatus(1000)).operation.state==='running';i++)await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal((await flow.configImportStatus(1000)).operation.state,'succeeded');
+  resume.resolve();
+  assert.equal((await partial).status(),409,'split catalog refresh must be conditional');
+  await mixed.getByRole('button',{name:'放弃旧并发设置'}).waitFor();
+  assert.equal(await mixed.getByLabel('定时执行并发',{exact:true}).inputValue(),'7');
+  assert.ok(await mixed.getByRole('button',{name:'保存调度设置'}).isDisabled());
+  await press(mixed,'放弃旧并发设置');
+  assert.equal(await mixed.getByLabel('定时执行并发',{exact:true}).inputValue(),String(fork.settings.scheduledConcurrency));
+  const staleSchedule=planner.waitForResponse(r=>r.url().endsWith('/schedule'));
+  await press(planner,'保存定时设置');assert.equal((await staleSchedule).status(),409);
+  assert.equal((await flow.tasks()).find(row=>row.id===repeat.id).schedule.enabled,false);
+  const rejected=idle.waitForResponse(r=>r.url().endsWith('/execute'));
+  await press(idle,'开始导出');assert.equal((await rejected).status(),409);
+  await idle.getByRole('button',{name:fork.tasks[0].name,exact:true}).waitFor();
+  assert.ok(!(await idle.getByRole('button',{name:'开始导出'}).isVisible()));
+  assert.deepEqual(await flow.runs(task.id),[]);
+  await press(draft,'刷新共享与任务');
+  await draft.locator('.panel').getByText(/草稿.*重新打开/).first().waitFor();
+  assert.equal(await draft.getByLabel('任务名称',{exact:true}).inputValue(),'未保存的旧草稿');
+  assert.ok(await draft.getByRole('button',{name:'下一步',exact:true}).isDisabled());
+  // Reopen directly over the old panel. Reusing its React state after
+  // discarding would re-authorize an old draft under a fresh instance.
+  await press(draft,'编辑任务');await press(draft,'放弃修改');
+  assert.equal(await draft.getByLabel('任务名称',{exact:true}).inputValue(),fork.tasks[0].name);
+  await press(idle,'立即导出');await press(idle,'开始导出');
+  await idle.getByRole('button',{name:'下载文件'}).waitFor();
+  assert.equal((await flow.runs(task.id)).length,1);
+  assert.deepEqual(errors,[]);console.log('PASS canonical UI: empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile, concurrent import, filtered empty state, archive bounds, S3 token removal, idle execute/schedule conflicts, coherent refresh and stale drafts');
  }
 }finally{
  pointGate?.release.resolve();await browser?.close();await new Promise(resolve=>server.close(resolve));await flow.close();await fs.rm(root,{recursive:true,force:true});

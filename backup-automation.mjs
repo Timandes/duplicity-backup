@@ -56,9 +56,18 @@ export function createAutomation({store,execute,admission=fn=>fn(),cron=createCr
      if(scheduleRevision!==undefined&&task.scheduleRevision!==scheduleRevision)fail('task_changed',409);
      if(occurrence&&(await store.listRuns(id)).some(r=>r.triggerKey===occurrence.triggerKey&&r.scheduleRevision===task.scheduleRevision))fail('operation_busy',409);
     }else if(task.revision!==body.expectedRevision)fail('task_changed',409);
-    validate?.(generation);
     const repository=sourceGeneration??generation,same=[...active.values(),...queue].filter(j=>j.task.id===id),run={id:randomUUID(),taskId:id,generationId:generation.id,kind:task.type,trigger,state:'queued',requestedAt:iso(),deadlineAt:new Date(Date.now()+task.execution.timeoutSeconds*1000).toISOString(),executionUid:user,executionRevision:task.executionRevision,scheduleRevision:task.scheduleRevision,targetName:generation.targetSnapshot.name,...occurrence};
+    if(trigger==='manual')validate?.(generation);
     if(same.length&&task.execution.overlapPolicy==='skip'){await store.saveRun({...run,state:'skipped',detail:'operation_busy',finishedAt:iso()});return {...run,state:'skipped'};}
+    // A scheduled occurrence that cannot use the current connection is
+    // terminal. Record it under the same lock as duplicate detection,
+    // without admitting a job or canceling a running replacement.
+    if(trigger==='schedule')try{validate?.(generation);}
+    catch(error){
+     const failure={...run,state:'failed',detail:details.has(error.code)?error.code:'cli_failed',finishedAt:iso()};
+     await store.saveRun(failure);
+     return failure;
+    }
     for(const old of same){if(active.has(old.run.id)){abort(old,'operation_interrupted');await persist(old,{state:'stopping'});}else{queue.splice(queue.indexOf(old),1);await persist(old,{state:'canceled',detail:'operation_interrupted',finishedAt:iso()});}}
     const job={uid:user,task,generation,sourceGeneration,run,key:repository.taskId+':'+repository.id,controller:new AbortController()};
     run.forceFull=body.forceFull===true;

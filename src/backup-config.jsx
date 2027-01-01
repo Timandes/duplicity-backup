@@ -1,10 +1,10 @@
 import React,{useState} from 'react';
-import {request,createWithDefinitions} from './backup-api.mjs';
+import {createWithDefinitions} from './backup-api.mjs';
 import {CredentialFields} from './backup-definitions.jsx';
 import {Time,ErrorBox} from './backup-ui.jsx';
 
-export function createExport(data,{name,credential,targetId}){
- return createWithDefinitions(async add=>{
+export function createExport(request,data,{name,credential,targetId}){
+ return createWithDefinitions(request,async add=>{
   const source=data.sources.find(s=>s.type==='self-config')??await add('sources','应用配置','self-config',{scope:'complete-takeover'});
   const archive=data.processors.find(p=>p.type==='archive'&&p.ext.direction==='pack')
    ??await add('processors','配置归档','archive',{format:'json',direction:'pack'});
@@ -44,7 +44,7 @@ export function ImportForm({onDirty,onCancel,onPreview,onApply}){
   const {file,password}=event.currentTarget.elements;
   if(oversize||!file.files.length)return;
   const body=file.files[0],secret=password.value;password.value='';
-  onPreview(async()=>{
+  onPreview(async request=>{
    const {uploadId}=await request('config/import/upload',{method:'POST',body,upload:true});
    return request('config/import/preview',{method:'POST',body:{uploadId,password:secret}});
   },setPreview);
@@ -69,7 +69,7 @@ export function ImportForm({onDirty,onCancel,onPreview,onApply}){
 const key='duplicity-backup.importOperation';
 export function pendingImport(){try{return sessionStorage.getItem(key);}catch{return null;}}
 export function rememberImport(id){try{if(id)sessionStorage.setItem(key,id);else sessionStorage.removeItem(key);}catch{}}
-export async function applyImport(token){
+export async function applyImport(request,token){
  rememberImport('pending');
  try{
   const {operationId}=await request('config/import/apply',{method:'POST',body:{token}});

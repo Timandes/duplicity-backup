@@ -33,4 +33,14 @@ export function RetentionForm({task,generationId,file=false,onSave,onPreview,onC
   </section>}
  </>;
 }
-export function ConcurrencyForm({settings,onSave,busy}){const [value,setValue]=useState(settings?.scheduledConcurrency??2);return <form onSubmit={e=>{e.preventDefault();onSave({scheduledConcurrency:value});}}><label>定时执行并发<input aria-label="定时执行并发" type="number" min="1" max="8" required value={value} onChange={e=>setValue(Number(e.target.value))}/></label><p>默认 2，允许 1–8。手动执行不占此配额；同仓库仍互斥。</p><button disabled={busy}>保存调度设置</button></form>;}
+export function ConcurrencyForm({settings,instance,draft,onChange,onSave,busy}){
+ const stale=!!draft&&draft.instance!==instance;
+ const value=draft?.value??settings.scheduledConcurrency;
+ return <form onSubmit={e=>{e.preventDefault();if(!busy&&!stale)onSave({scheduledConcurrency:value});}}>
+  <label>定时执行并发<input aria-label="定时执行并发" type="number" min="1" max="8" required disabled={busy||stale} value={value}
+   onChange={e=>onChange({value:Number(e.target.value),instance})}/></label>
+  <p>默认 2，允许 1–8。手动执行不占此配额，同仓库仍互斥。</p>
+  {stale&&<p className="note warning">配置已切换，请重新核对并发设置。<button type="button" disabled={busy} onClick={()=>onChange(null)}>放弃旧并发设置</button></p>}
+  <button disabled={busy||stale}>保存调度设置</button>
+ </form>;
+}

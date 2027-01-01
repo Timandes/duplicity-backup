@@ -217,11 +217,15 @@ export function createConfigRestore({stateDir,current,shutdown,activate,clock=Da
    last.result={...last.result,state:'failed',detail:'configuration_restore_failed',finishedAt:now()};
   }finally{await targets.close();inProgress=undefined;}
  }
- function applyConfig(uid,body){
+ function applyConfig(uid,body,instance){
   keys(body,['token'],'invalid_package');
   const token=body.token;
-  if(last?.uid===uid&&last.token===token)return {...last.result};
-  if(accepted?.uid===uid&&accepted.token===token)return accepted.promise;
+  const matches=record=>record?.uid===uid&&record.token===token;
+  // A lost response may be retried after activation, but only the original
+  // UID, token and instance identify that accepted operation.
+  const prior=matches(last)?last:matches(accepted)?accepted:null;
+  if(instance!==undefined&&instance!==(prior?prior.instance:current()?.configurationInstance))fail('configuration_instance_changed',409);
+  if(prior)return prior.promise??{...prior.result};
   check();validate(uid,'token',token);
   if(accepted)fail('operation_busy',409);
   const live=current();
@@ -231,13 +235,13 @@ export function createConfigRestore({stateDir,current,shutdown,activate,clock=Da
    check();validate(uid,'token',token);
    if(pending.expected!==expected)fail('configuration_changed',409);
    const {snapshot}=pending;clear();
-   last={uid,token,result:{operationId:randomUUID(),state:'running',startedAt:now()}};
+   last={uid,token,instance:live.configurationInstance,result:{operationId:randomUUID(),state:'running',startedAt:now()}};
    // Signal admission closure synchronously inside the mutation gate.
    // The switch itself is owned by the service, never an HTTP AbortSignal.
    inProgress=perform(snapshot,expectedDirectory);
    return {...last.result};
   }).finally(()=>{accepted=undefined;});
-  accepted={uid,token,promise};return promise;
+  accepted={uid,token,instance:live.configurationInstance,promise};return promise;
  }
  return {
   uploadConfig,previewConfig,applyConfig,

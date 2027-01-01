@@ -325,3 +325,62 @@ test('scheduled admission stores the complete real cron occurrence and rejects i
  assert.equal(saved.nextScheduledAt,'2030-10-27T00:01:00.000Z');
  assert.equal(saved.triggerKey,'Europe/Berlin|2030-10-27T02:00:00.000');
 });
+
+const everyDay={enabled:true,mode:'cron',timeZone:'UTC',expression:'0 0 * * *'};
+async function exportRecipe(store){
+ const source=await store.createSource(entity('self-config',{scope:'complete-takeover'}));
+ const archive=await store.createProcessor(entity('archive',{format:'json',direction:'pack'}));
+ const seal=await store.createProcessor(entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential:'private'}));
+ const recipe=await store.createProcessor(chain(archive.id,seal.id));
+ const target=await store.createTarget(entity('download',{fileName:'export.bin'}));
+ return taskBody(source.id,recipe.id,target.id,{type:'export-config'});
+}
+test('enabled schedules cannot publish expiring downloads through create, schedule, edit or import',async t=>{
+ const store=await fixture(t),body=await exportRecipe(store);
+ await assert.rejects(store.createTask({...body,schedule:everyDay}),{code:'invalid_schedule'});
+ const task=await store.createTask(body);
+ await assert.rejects(store.saveSchedule(task.id,everyDay,1,1000),{code:'invalid_schedule'});
+ const invalid=await store.exportPrivate();invalid.tasks[0].schedule=everyDay;
+ await assert.rejects(store.importPrivate(invalid),{code:'invalid_snapshot'});
+ const file=await store.createTarget(entity('file',local().ext));
+ const next=await store.updateTask(task.id,{...body,targetId:file.id,expectedRevision:1});
+ const current=await store.saveSchedule(task.id,everyDay,next.revision,1000);
+ await assert.rejects(store.updateTask(task.id,{...body,expectedRevision:current.revision}),{code:'invalid_schedule'});
+ await assert.rejects(store.updateTarget(file.id,{...entity('download',{fileName:'expired'}),expectedRevision:1}),{code:'invalid_schedule'});
+ const copy=await fixture(t);
+ await copy.importPrivate(await store.exportPrivate());
+ assert.equal((await copy.resolveGeneration(task.id,task.generationId)).targetSnapshot.type,'download');
+ assert.equal((await copy.resolveGeneration(task.id)).targetSnapshot.type,'file');
+});
+test('special-source tasks reject ignored non-root mounts at save time',async t=>{
+ const store=await fixture(t),body=await exportRecipe(store);
+ const {task}=await backupEntities(store);
+ const point=await store.createSource(entity('duplicity-point',{sourceTaskId:task.id,generationId:task.generationId,point:'20261212T010000Z'}));
+ const nop=await store.createProcessor(entity('nop'));
+ const directory=await store.createTarget(entity('directory',{shareId:'share-a',path:'out',mode:'create-new'}));
+ for(const record of [body,taskBody(point.id,nop.id,directory.id,{type:'restore'})]){
+  record.ext.sources[0].mountPath='ignored';
+  await assert.rejects(store.createTask(record),{code:'invalid_task'});
+ }
+});
+test('clearing an S3 session token strips current and matching historical credentials only',async t=>{
+ const store=await fixture(t);
+ const s3=(host,credentials)=>entity('duplicity',{location:{kind:'native',url:'s3://'+host+'/archive',credentials}});
+ const old={accessKey:'TEMP',secretKey:'HIDDEN',sessionToken:'TEMPORARY'};
+ const {task,target}=await backupEntities(store,{target:s3('bucket',old)});
+ const update=(host,credentials,expectedRevision)=>store.updateTarget(target.id,{...s3(host,credentials),expectedRevision});
+ const historical=async id=>(await store.resolveGeneration(task.id,id)).targetSnapshot.ext.location.credentials;
+ await update('other',{...old,sessionToken:'INDEPENDENT'},1);
+ const other=(await store.resolveTask(task.id)).generationId;
+ await update('bucket',old,2);
+ await update('bucket',{secretKey:'NEXT'},3);
+ assert.equal((await historical(task.generationId)).sessionToken,'TEMPORARY');
+ const permanent={accessKey:'PERMANENT',secretKey:'REPLACED'};
+ const saved=await update('bucket',{...permanent,sessionToken:null},4);
+ assert.deepEqual((await store.resolveTarget(target.id)).ext.location.credentials,permanent);
+ assert.deepEqual(await historical(),permanent);
+ assert.deepEqual(await historical(task.generationId),permanent);
+ assert.equal((await historical(other)).sessionToken,'INDEPENDENT');
+ assert.doesNotMatch(JSON.stringify([saved,await store.listTargets(),await store.generations(task.id)]),/TEMPORARY|PERMANENT|REPLACED|INDEPENDENT|sessionToken/);
+ await assert.rejects(store.createTarget(s3('bucket',{sessionToken:null})),{code:'invalid_target'});
+});

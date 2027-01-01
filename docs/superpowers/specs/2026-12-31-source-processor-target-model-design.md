@@ -345,10 +345,18 @@ interface TaskRunner {
 
 运行顺序：受理并冻结配置 → 排队 → 锁与执行槽 → read/组装 → process → write → 核验结果 → 在版本目标上执行适用的保留策略 → 记录最终结果 → 清理。本次定义不重新实现现有受理队列与进程监管。
 
+### 来源、计划和自动清理边界
+
+- `self-config` 和 `duplicity-point` 必须单独使用且 `mountPath` 为空字符串。保存任务、校验快照和运行时读取均拒绝其他挂载路径。
+- 浏览器下载有效期 15 分钟。当前目标为 `download` 时禁止启用计划。创建、编辑任务或目标、保存计划和导入快照共用此校验。导入先校验再暂停计划。历史代次只检查其当时的输入、配方与目标能力，不套用当前计划或当前保留策略。
+- 计划触发时重新读取当前 Remote。手动受理失败直接拒绝。定时执行核实当前任务、启用状态、计划版本和触发标识后，在原受理锁内记录失败的 Run，包含安全错误码、触发时刻、triggerKey 和计划版本。相同计划版本同一触发不重复入队。Remote 缺失或仍为草稿时不会退回旧凭据，也不会立即重试。重叠跳过和取消规则保持有效。
+- 自动清理前，独立文件的 `receipt.artifactId` 必须出现在通过完整性校验的预览版本中，且不在待删集合内。时间回拨或同毫秒排序使该条件不成立时，保留写入成功结果并报告 `retention_uncertain`，不执行删除。Duplicity 继续要求先确认新增恢复点，并在清理预览中再次见到已确认的点。
+
 ## 新模型历史代次与配置导入
 
 - 本稿补充的建模决定：目录恢复统一定义为 DuplicityPointSource → NOPProcessor → DirectoryTarget；DirectoryTarget 是 Target 的子类型，不新增顶层实体。DuplicityProcessor 显式区分 full-only 与 full-and-incremental，前者每次全量，后者应用全量周期。
 - 配置代次固定输出身份。处理器或嵌套子处理器的有效内容配置变化在下一次受理前建立对应的新代次；只改名称/计划等元数据继续沿用既有规则。运行中使用其已受理快照。
+- 编辑原生 S3 同一地址时，界面留空的凭据字段在请求中省略并沿用原值。明确清除令牌时向 `ext.location.credentials.sessionToken` 写入 `null`。服务只在匹配的 S3 更新中消费此命令，当前定义和同一目标同一地址的历史代次删除该字段。其他端点不变，公开定义仍只返回配置标志。私有快照不存清除命令。
 - 读取历史时使用保存的来源/处理/目标定义，不依赖已删除或已修改的当前实体。配置包必须携带这些定义及所需秘密；恢复处理器配方只能调用本应用已注册支持的实现。
 - 导出包本身加密由 Processor 完成，不以 Target 的 rclone crypt 包装代替。恢复口令以及首次取回远端文件需要的访问方式在应用之外保管，避免恢复依赖只存在于尚不能取得/解密的包内。
 - 配置导入是内置的一次性维护流程：上传 blob → 解密 → 解压 → 解包 → 校验 → ApplicationConfigTarget。应用配置时需要暂停调度并协调全部活动执行，不允许普通 Run 把正在使用的数据库直接覆盖。切换和结果记录需要独立维护上下文，不依赖将被替换的旧运行记录仍然可写；失败保留可恢复的原状态。导入后计划暂停，经挂载和连接检查后由用户启用。
@@ -370,6 +378,14 @@ SQLite 只接受当前格式。服务检测到不支持的数据库、实体结�
 
 React 界面保留任务表、概览和运行记录页签、侧栏、草稿保护与调度控制。来源、处理器、目标独立管理。四步任务向导依次选择来源、处理器、目标并确认。恢复点页确认后创建恢复任务。设置中的手动导出提交可见的 export-config 任务，运行记录提供 15 分钟内按 UID 检查的下载。定时导出选用独立文件目标。目标区保留 Remote 编辑、导入、连接测试、局域网发现及目录浏览。
 
-API 以 `/app/duplicity-backup/api/` 为前缀。来源、处理器、目标和任务分别使用 `sources`、`processors`、`targets` 和 `tasks`。修改和删除校验 expectedRevision。任务执行由 `POST tasks/:id/execute` 受理，定时配置单独使用 `PUT tasks/:id/schedule`。下载通过 `POST download` 提交令牌。导入依次调用 `POST config/import/upload`（二进制）、`preview`（uploadId、password）、`apply`（token），再用 `GET config/import/status` 按 operationId 核对结果。响应丢失可用同一 token 重试。状态保存在进程内，重启后需重新读取实际配置。
+API 以 `/app/duplicity-backup/api/` 为前缀。来源、处理器、目标和任务分别使用 `sources`、`processors`、`targets` 和 `tasks`。修改和删除校验 expectedRevision。任务执行由 `POST tasks/:id/execute` 受理，定时配置单独使用 `PUT tasks/:id/schedule`。下载通过 `POST download` 提交令牌。导入依次调用 `POST config/import/upload`（二进制）、`preview`（uploadId、password）、`apply`（token），再用 `GET config/import/status` 按 operationId 核对结果。响应丢失可用原用户、原配置实例和同一 token 重试。状态保存在进程内，重启后需重新读取实际配置。
 
 [验证记录](../../validation/2027-01-01-source-processor-target.md) 列出实际运行命令、环境和待验项。原型与测试夹具不随制品发布。
+
+### 配置实例与 HTTP 请求
+
+服务每次打开运行实例（含新启动、成功替换和失败后的回滚重开）都为该实例分配新 UUID。非维护期间的 `GET status` 将其作为 `configurationInstance` 返回。该标识仅用于并发校验，不参与授权，也不写入数据库或可移植快照。
+
+- HTTP 非 GET 请求必须携带唯一的 `X-DB-Instance: <configurationInstance>`，同时保留管理员、同源、CSRF 和实体版本检查。缺少、重复或不匹配的实例条件返回 `409 configuration_instance_changed`。普通 GET 可携带相同条件。`GET status` 和 `GET config/import/status` 可独立读取。维护期间普通操作暂停。
+- 客户端用一个实例条件请求整个目录、共享、设置和对应的任务详情。条件冲突时丢弃本批数据并整体重读。所有草稿、确认、向导的分步请求和回退操作沿用原数据的实例。状态轮询不能改写该条件。配置切换后关闭旧确认，保留并禁用脏草稿。用户须明确放弃并重新打开，即使实体 ID、revision 与 generationId 完全相同。
+- 网关通过 `workflow.forInstance(id)` 建立请求专用接口。读完请求体后，服务在分派调用时核对当前实例。调度器与服务内直接调用属于可信入口，不传 HTTP 头。进入配置互斥区后再次检查实例生命周期，关闭时终止旧队列并等待旧操作退出，旧调用不会转移到新实例。已受理的 apply 仅用原 UID、原实例和同一 token 返回已有操作，不重复执行。

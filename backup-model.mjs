@@ -162,7 +162,9 @@ function location(input,previous){
  const reuse=previous?.url===raw&&(!supplied.username||supplied.username===previous.credentials.username);
  const credentials={};
  for(const key of allowed){
-  const value=supplied[key]??(reuse?previous.credentials[key]:undefined);
+  // Null is a command on a matching S3 edit, never a stored credential.
+  if(key==='sessionToken'&&reuse&&supplied[key]===null)continue;
+  const value=supplied[key]===undefined&&reuse?previous.credentials[key]:supplied[key];
   if(value!==undefined)credentials[key]=text(value,{max:key==='knownHosts'?16384:4096});
  }
  if(url.protocol==='sftp:'&&(!credentials.knownHosts||!credentials.username))fail('invalid_target');

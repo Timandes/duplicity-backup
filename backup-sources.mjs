@@ -87,6 +87,7 @@ export function createSources({shares,fileOps={stageSource,stageFile}}){
       if(!source||source.id!==binding.sourceId)fail('invalid_source');
       const {id,revision,...body}=source;
       parseSource(body);
+      if(['self-config','duplicity-point'].includes(source.type)&&binding.mountPath)fail('invalid_source');
       return binding;
     }));
     let root;

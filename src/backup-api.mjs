@@ -6,6 +6,7 @@ Object.assign(messages,{remote_directory_missing:'找不到这个目录，请返
 export const message=code=>messages[code]??'操作未完成，请刷新后重试。';
 export const stateName=state=>({idle:'尚未运行',running:'正在运行',queued:'等待执行',stopping:'正在停止',canceled:'已取消',skipped:'已跳过',succeeded:'成功',failed:'失败',interrupted:'已中断'}[state]??'状态未知');
 Object.assign(messages,{
+ configuration_instance_changed:'应用配置已切换，请核对当前配置并重新打开操作。',
  invalid_source:'请检查来源名称、共享和路径。',source_in_use:'来源仍被任务引用，请先解除关联。',source_changed:'来源已变化，请核对后重新编辑。',source_not_found:'来源不存在，请重新选择。',
  invalid_processor:'请检查处理器名称和各项设置。',processor_in_use:'处理器仍被任务或处理链引用，请先解除关联。',processor_changed:'处理器已变化，请核对后重新编辑。',processor_not_found:'找不到引用的处理器，请重新选择。',
  processor_cycle:'处理链不能直接或间接引用自身。',processor_limit:'处理链最多展开 64 个节点，嵌套最多 12 层。',incompatible_processor:'输入与输出不匹配，请检查处理顺序和目标类型。',path_conflict:'挂载路径不能重复或互相包含。',
@@ -13,11 +14,19 @@ Object.assign(messages,{
  task_in_use:'恢复点来源或历史恢复任务代次仍引用此任务，请先检查关联的来源和恢复任务。',invalid_retention:'请检查完整链、文件数量或清理年龄。'
 });
 let csrf='';
-export async function request(path,{method='GET',body,signal,upload=false,download=false}={}){
+// The CSRF proof belongs to the session. The configuration precondition
+// belongs to the snapshot that opened this operation, including all retries.
+export function requestFor(instance){
+ return (path,options)=>request(path,{...options,instance});
+}
+async function request(path,{method='GET',body,signal,upload=false,download=false,instance}={}){
+ const bootstrap=method==='GET'&&['status','config/import/status'].includes(path);
+ if(!bootstrap&&!instance)throw Object.assign(Error(),{code:'configuration_instance_changed'});
  let response,result;
  try{
   response=await fetch('./api/'+path,{method,signal,mode:'same-origin',redirect:'error',cache:'no-store',
-   headers:method==='GET'?undefined:{'Content-Type':upload?'application/octet-stream':'application/json','X-DB-CSRF':csrf},
+   headers:bootstrap?undefined:{'X-DB-Instance':instance,...(method==='GET'?{}:{
+    'Content-Type':upload?'application/octet-stream':'application/json','X-DB-CSRF':csrf})},
    body:method==='GET'?undefined:upload?body:JSON.stringify(body)});
   if(download&&response.ok){
    if(response.headers.get('Content-Type')?.split(';')[0]!=='application/octet-stream')throw Error();
@@ -29,7 +38,7 @@ export async function request(path,{method='GET',body,signal,upload=false,downlo
  if(path==='status')csrf=response.headers.get('X-DB-CSRF')??'';
  return result;
 }
-export async function downloadArtifact({downloadToken,fileName}){
+export async function downloadArtifact(request,{downloadToken,fileName}){
  const blob=await request('download',{method:'POST',body:{token:downloadToken},download:true});
  const anchor=document.createElement('a');
  anchor.href=URL.createObjectURL(blob);anchor.download=fileName;anchor.click();
@@ -38,7 +47,7 @@ export async function downloadArtifact({downloadToken,fileName}){
 
 // Each helper is an ordinary independent definition. Only roll back definitions
 // whose creation this request observed. The server also checks revision and references.
-export async function createWithDefinitions(build){
+export async function createWithDefinitions(request,build){
  const created=[];
  const add=async(path,name,type,ext={})=>{
   const item=await request(path,{method:'POST',body:{name,type,ext:{schemaVersion:1,...ext}}});
@@ -56,9 +65,9 @@ export async function createWithDefinitions(build){
   throw error;
  }
 }
-export function createRestore(data,panel,{shareId,destination,point}){
+export function createRestore(request,data,panel,{shareId,destination,point}){
  const {taskId:sourceTaskId,generationId}=panel;
- return createWithDefinitions(async add=>{
+ return createWithDefinitions(request,async add=>{
   const source=data.sources.find(s=>s.type==='duplicity-point'&&s.ext.sourceTaskId===sourceTaskId&&s.ext.generationId===generationId&&s.ext.point===point)
    ??await add('sources','恢复点 '+point,'duplicity-point',{sourceTaskId,generationId,point});
   const processor=data.processors.find(p=>p.type==='nop')??await add('processors','直接传递','nop');

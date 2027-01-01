@@ -118,3 +118,11 @@ test('workspace creation and mounting errors do not expose private paths',async 
   await assert.rejects(sources.read(bindings,ctx),safe);
   await assert.rejects(sources.read([bind('a',file,'x'.repeat(512)+'/file')],ctx),{code:'invalid_path',message:'invalid_path'});
 });
+
+test('special sources reject ignored mounts before reading private data',async t=>{
+ const {ctx,sources}=await fixture(t);
+ ctx.readConfigSnapshot=ctx.restorePoint=()=>assert.fail('must reject before reading');
+ for(const source of [entity('self-config',{scope:'complete-takeover'}),entity('duplicity-point',{sourceTaskId:'archive',generationId:'gen',point:'20270101T000000Z'})]){
+  await assert.rejects(sources.read([bind('single',source,'ignored')],ctx),{code:'invalid_source'});
+ }
+});

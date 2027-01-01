@@ -342,3 +342,43 @@ for(const unrelated of [false,true])test('automatic cleanup requires a confirmed
  assert.deepEqual(operations,['points','backup','points','points','retention-preview']);
  assert.deepEqual(visible,unrelated?[a,b,d]:[a,b]);
 });
+
+for(const kind of ['draft','missing'])test('real Cron records failed admission for a '+kind+' Remote without using cached credentials',async t=>{
+ const f=await fixture(t),{flow,engine,body}=f;
+ engine.status=async()=>({rclone:{state:'ready'},duplicity:{state:'ready'}});
+ const config='[cloud]\ntype=sftp\nhost=nas.test\nknown_hosts=nas.test ssh-ed25519 OLD-KEY\npass=PRIVATE\n';
+ const {revision}=await flow.importRclone(1000,{config,names:['cloud'],expectedRevision:(await flow.rcloneRemotes()).revision});
+ const target=await flow.createTarget(1000,cloud('private'));
+ const task=await flow.createTask(1000,{...body,targetId:target.id});
+ if(kind==='draft')await flow.importRclone(1000,{config:'[cloud]\ntype=sftp\nhost=nas.test\n',names:['cloud'],replace:true,expectedRevision:revision});
+ else await fs.writeFile(join(f.root,'state','rclone.conf'),'');
+ await assert.rejects(submit(flow,task),{code:'rclone_not_ready'});
+ assert.deepEqual(await flow.runs(task.id),[]);
+ const schedule={mode:'cron',enabled:true,timeZone:'UTC',expression:'* * * * * *'};
+ const saved=await flow.saveSchedule(1001,task.id,{expectedRevision:1,schedule});
+ let runs=[];
+ for(let i=0;i<160&&!runs.length;i++){await pause(20);runs=await flow.runs(task.id);}
+ assert.ok(runs.length,'the scheduled occurrence disappeared');
+ const current=(await flow.tasks()).find(item=>item.id===task.id);
+ assert.equal(current.state,'failed');
+ await flow.saveSchedule(1001,task.id,{expectedRevision:saved.revision,schedule:null});
+ runs=await flow.runs(task.id);
+ for(const run of runs){
+  assert.equal(run.state,'failed');assert.equal(run.detail,'rclone_not_ready');
+  assert.equal(run.trigger,'schedule');assert.equal(run.executionUid,1001);
+  assert.equal(run.triggerKey,'UTC|'+run.localKey);assert.ok(run.finishedAt&&run.scheduledAt);
+  assert.equal(run.scheduleRevision,saved.scheduleRevision);
+  assert.equal(run.generationId,task.generationId);assert.equal(run.startedAt,undefined);
+ }
+ assert.equal(new Set(runs.map(run=>run.triggerKey)).size,runs.length);
+ assert.doesNotMatch(JSON.stringify(runs),/OLD-KEY|PRIVATE/);
+ assert.deepEqual(f.calls,[]);
+});
+test('workflow refuses enabling schedules on expiring browser downloads',async t=>{
+ const {flow,body}=await fixture(t);
+ const processor=await flow.createProcessor(1000,{name:'archive',type:'archive',ext:{schemaVersion:1,direction:'pack',format:'json'}});
+ const target=await flow.createTarget(1000,{type:'download',ext:{schemaVersion:1,fileName:'archive.bin'}});
+ const task=await flow.createTask(1000,{...body,processorId:processor.id,targetId:target.id});
+ await assert.rejects(flow.saveSchedule(1000,task.id,{expectedRevision:1,schedule:{mode:'cron',enabled:true,timeZone:'UTC',expression:'* * * * * *'}}),{code:'invalid_schedule'});
+ assert.equal((await flow.tasks()).find(t=>t.id===task.id).schedule,null);
+});

@@ -52,6 +52,7 @@ async function prepareTemp(tempDir){
 }
 
 function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps={},operationTimeout=6*60*60*1000,personalImport=true,lanDiscovery,lanNetwork}){
+ const configurationInstance=randomUUID();
  const lifetime=new AbortController(),leases=new Map(),browses=new Set(),previews=new Map();
  const targets=createTargets({store,engine,shares,rcloneConfig,fileOps,downloadDir:join(tempDir,'downloads')});
  const processors=createProcessors({store});
@@ -244,14 +245,22 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
     const plan=await destinations.preview(target,task.retention,budget);
     // A stale repository view must never authorize removing older chains.
     if(confirmedPointIds&&!plan.points.some(p=>confirmedPointIds.has(p.id)))fail('retention_changed',409);
+    // Wall clocks can move backwards or tie across writers. Never expire
+    // the package this run just verified, even if it sorts as an old file.
+    if(target.type==='file'){
+     const published=p=>p.artifactId===receipt.artifactId;
+     if(!plan.points.some(published)||plan.files.some(published))fail('retention_changed',409);
+    }
     return {receipt,retention:await destinations.clean(target,plan,budget)};
    }catch{return {receipt,retention:{state:'warning',detail:'retention_uncertain'}};}
   }));
  }
  const automation=createAutomation({store,execute,admission:fn=>configuration(async()=>{
-  const {remotes}=await syncRclone();
+  let current;
+  try{current=await syncRclone();}
+  catch(error){return fn(()=>{throw error;});}
   return fn(generation=>{
-   const name=remoteOf(generation.targetSnapshot);
+   const {remotes}=current,name=remoteOf(generation.targetSnapshot);
    if(name&&!remotes.some(r=>r.name===name&&r.ready))fail('rclone_not_ready',409);
   });
  })});
@@ -324,7 +333,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   previewSchedule:(_uid,body)=>automation.previewSchedule(body.schedule),
   saveTaskSettings:(_uid,id,body)=>configuration(()=>store.saveTaskSettings(id,body)),
   settings:()=>store.settings(),saveSettings:(_uid,body)=>configuration(()=>store.saveSettings(body)),
-  status:async()=>{await configuration(syncRclone);return {...await engine.status(),busy:false,scheduling:automation.status(),capabilities:{personalImport}};},
+  status:async()=>{await configuration(syncRclone);return {...await engine.status(),configurationInstance,busy:false,scheduling:automation.status(),capabilities:{personalImport}};},
   sources:()=>store.listSources(),processors:()=>store.listProcessors(),
   targets:()=>configuration(async()=>{
    const {remotes}=await syncRclone();
@@ -402,7 +411,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   }
  };
  return {
-  api,configuration,snapshot,targets,
+  api,configurationInstance,configuration,snapshot,targets,
   async init(){await store.init();await syncRclone();await automation.init();},
   async stop(){lifetime.abort();await Promise.all([automation.close(),discovery?.close()]);await serial;},
   async dispose(){
@@ -435,14 +444,19 @@ export function createWorkflow(options){
   await prepareTemp(tempDir);
   await live.init();
  })();
- async function call(name,args){
+ async function call(name,args,instance){
   if(closing)interrupted();await init();if(closing)interrupted();
-  if(name==='configImportStatus'||name==='applyConfig')return restore[name](...args);
+  if(name==='configImportStatus')return restore.configImportStatus(...args);
+  if(name==='applyConfig')return restore.applyConfig(...args,instance);
   if(restore.busy){
    if(name==='status')return {busy:true,maintenance:true,scheduling:{available:false,state:'paused'}};
    fail('maintenance_active',409);
   }
   if(restore.unavailable||!live)fail('storage_unavailable',503);
+  // Pin the runtime after initialization and body parsing. Its admission
+  // and mutation gate checks its lifetime again after waiting. Shutdown
+  // drains this runtime's pending operations before a replacement can open.
+  if(instance!==undefined&&instance!==live.configurationInstance)fail('configuration_instance_changed',409);
   const api=name==='uploadConfig'||name==='previewConfig'?restore:live.api;
   const promise=Promise.resolve().then(()=>api[name](...args));
   pending.add(promise);
@@ -455,5 +469,12 @@ export function createWorkflow(options){
   })();
  }
  const methods=[...Object.keys(live.api),'uploadConfig','previewConfig','applyConfig','configImportStatus'];
- return {init,close,...Object.fromEntries(methods.map(name=>[name,(...args)=>call(name,args)]))};
+ const bind=instance=>Object.fromEntries(methods.map(name=>[name,(...args)=>call(name,args,instance)]));
+ // Direct calls are trusted service operations. HTTP requests use only a
+ // bound facade, except for the bootstrap and maintenance status endpoints.
+ function forInstance(instance){
+  if(typeof instance!=='string'||!instance)fail('configuration_instance_changed',409);
+  return bind(instance);
+ }
+ return {init,close,forInstance,...bind()};
 }

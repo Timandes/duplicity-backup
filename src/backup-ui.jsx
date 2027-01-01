@@ -53,7 +53,9 @@ export function Time({value}){const date=new Date(value);return value&&Number.is
 export const Badge=({state})=><span className={'pill '+({succeeded:'ok',failed:'bad',interrupted:'bad',running:'busy'}[state]??'')}>{stateName(state)}</span>;
 export function ErrorBox({code}){return code?<div className="note error" role="alert"><p>{message(code)}</p><details><summary>查看错误详情</summary><p>诊断代码：<code>{code}</code></p><p>只展示脱敏分类，不包含原始命令和日志。</p></details></div>:null;}
 export function Empty({title,text,children}){return <section className="card empty"><div className="symbol">▤</div><h3>{title}</h3><p>{text}</p>{children}</section>;}
-export function Limits({restore=false}){return <details className="limits"><summary>{restore?'恢复':'备份'}说明</summary><p>不设固定备份大小或文件数量上限。暂存和恢复时检查可用空间，空间不足会中止；拒绝链接和特殊文件。来源暂存不是文件系统一致性快照。</p>{restore&&<p>支持跨文件系统恢复，只发布到尚不存在的新目录，不覆盖已有内容；提交前重新检查共享授权、远端完整备份链和精确恢复点。不承诺所有权、ACL 或完整元数据保真。</p>}</details>;}
+export function Limits({restore=false,steps=[]}){
+ const archive=steps.some(p=>p.type==='archive'&&p.ext.direction==='pack');
+ return <details className="limits"><summary>{restore?'恢复':'备份'}说明</summary><p>{archive?'普通归档含编码开销最多 64 MiB，最多 65536 项，目录深度最多 128 层。':'不设固定备份大小或文件数量上限。'}暂存和恢复时检查可用空间，空间不足会中止。拒绝链接和特殊文件。暂存期间源文件仍可能变化。</p>{restore&&<p>支持跨文件系统恢复，只发布到尚不存在的新目录，不覆盖已有内容；提交前重新检查共享授权、远端完整备份链和精确恢复点。不承诺所有权、ACL 或完整元数据保真。</p>}</details>;}
 export function TaskSummary({task,data}){
  const target=data.targets.find(t=>t.id===task.targetId),processor=data.processors.find(p=>p.id===task.processorId);
  return <div className="summary"><b>{task.name||taskKind(task.type)}</b><dl className="kv">

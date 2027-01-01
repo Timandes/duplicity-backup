@@ -1,7 +1,7 @@
 import React,{useState,useRef} from 'react';
-import {request as workflowRequest,message as workflowMessage} from './backup-api.mjs';
+import {message as workflowMessage} from './backup-api.mjs';
 import {Time} from './backup-ui.jsx';
-export function ScheduleForm({task,disabled=false,onSave,onCancel,onDirty=()=>{},secure=true}){
+export function ScheduleForm({request,task,disabled=false,onSave,onCancel,onDirty=()=>{},secure=true}){
  const expectedRevision=useRef(task.revision);
  const [draft,setDraft]=useState(()=>structuredClone(task.schedule??{enabled:false,mode:'simple',timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',simple:{frequency:'daily',time:'02:00'}}));
  const [preview,setPreview]=useState(null),[error,setError]=useState(''),[previewing,setPreviewing]=useState(false);
@@ -9,7 +9,7 @@ export function ScheduleForm({task,disabled=false,onSave,onCancel,onDirty=()=>{}
  const simple=draft.simple??{frequency:'daily',time:'02:00'};
  function rule(patch){change({simple:{...simple,...patch}});}
  function schedule(){return draft.mode==='cron'?{enabled:draft.enabled,mode:'cron',timeZone:draft.timeZone,expression:draft.expression??''}:{enabled:draft.enabled,mode:'simple',timeZone:draft.timeZone,simple:{frequency:simple.frequency,time:simple.time,...(simple.frequency==='weekly'?{weekDays:simple.weekDays??[1]}:simple.frequency==='monthly'?{monthDay:simple.monthDay??'last'}:{})}};}
- async function showPreview(){setPreviewing(true);setError('');try{const result=await workflowRequest('schedule/preview',{method:'POST',secure,body:{schedule:schedule()}});setPreview(result.occurrences);}catch(e){setError(e.code);}finally{setPreviewing(false);}}
+ async function showPreview(){setPreviewing(true);setError('');try{const result=await request('schedule/preview',{method:'POST',secure,body:{schedule:schedule()}});setPreview(result.occurrences);}catch(e){setError(e.code);}finally{setPreviewing(false);}}
  return <form aria-label="定时设置" onSubmit={e=>{e.preventDefault();onSave(schedule(),expectedRevision.current);}}><fieldset disabled={disabled}>
  <label className="check"><input name="enabled" type="checkbox" checked={draft.enabled} onChange={e=>change({enabled:e.target.checked})}/>启用定时执行</label>
  <div className="schedule-modes">{[['simple','简单配置'],['cron','高级 Cron']].map(([mode,label])=><button key={mode} type="button" aria-pressed={draft.mode===mode} onClick={()=>change({mode})}>{label}</button>)}</div>

@@ -15,11 +15,12 @@ const empty={schemaVersion:3,sources:[],processors:[],targets:[],tasks:[],genera
 const engine=()=>({status:async()=>({duplicity:{state:'missing'},rclone:{state:'missing'}}),stop:async()=>{}});
 async function fixture(t,options={}){
  const root=await fs.mkdtemp(join(os.tmpdir(),'db-restore-')),stateDir=join(root,'state'),tempDir=join(root,'tmp');
- const flow=createWorkflow({store:createStore({stateDir}),engine:engine(),shares:{},tempDir,...options});
+ const store=createStore({stateDir});
+ const flow=createWorkflow({store,engine:engine(),shares:{},tempDir,...options});
  t.after(async()=>{await flow.close();await fs.rm(root,{recursive:true,force:true});});
- return {root,flow,stateDir,tempDir};
+ return {root,flow,store,stateDir,tempDir};
 }
-async function configure(flow){
+async function configure(flow,withSchedule=false){
  const source=await flow.createSource(1000,entity('self-config',{scope:'complete-takeover'}));
  const archive=await flow.createProcessor(1000,entity('archive',{direction:'pack',format:'json'}));
  const gzip=await flow.createProcessor(1000,entity('compression',{direction:'compress',algorithm:'gzip'}));
@@ -27,7 +28,11 @@ async function configure(flow){
  const processor=await flow.createProcessor(1000,chain(archive.id,gzip.id,seal.id));
  const target=await flow.createTarget(1000,entity('download',{fileName:'配置.bin'}));
  const task=await flow.createTask(1000,taskBody(source.id,processor.id,target.id,{name:'export',type:'export-config'}));
- return flow.saveSchedule(1000,task.id,{schedule,expectedRevision:task.revision});
+ if(!withSchedule)return task;
+ const file=await flow.createTarget(1000,entity('file',{location:{kind:'native',url:'s3://bucket/settings'}}));
+ const durable=await flow.createTask(1000,taskBody(source.id,processor.id,file.id,{name:'scheduled',type:'export-config'}));
+ await flow.saveSchedule(1000,durable.id,{schedule,expectedRevision:durable.revision});
+ return task;
 }
 async function exported(flow,task){
  const request=await flow.submit(1000,task.id,{expectedRevision:task.revision});
@@ -58,7 +63,7 @@ async function finished(flow){
 }
 test('fresh installations can export and import complete encrypted configuration without Duplicity or a prior backup',async t=>{
  const original=await fixture(t),fresh=await fixture(t);
- const {flow}=original,task=await configure(flow);
+ const {flow}=original,task=await configure(flow,true);
  const revision=(await flow.rcloneRemotes()).revision;
  await flow.importRclone(1000,{config:'[ssh]\ntype=sftp\nhost=nas.test\nknown_hosts=nas.test ssh-ed25519 PRIVATE\npass=OBSCURED\n[incomplete]\ntype=sftp\nhost=incomplete.test\n',names:['ssh','incomplete'],expectedRevision:revision});
  await flow.saveSettings(1000,{scheduledConcurrency:3});
@@ -66,11 +71,11 @@ test('fresh installations can export and import complete encrypted configuration
  assert.deepEqual(await fs.readdir(join(original.tempDir,'operations')),[]);
  assert.equal(bytes.includes(password),false);
  const data=await decodeConfigPackage(bytes,password);
- assert.equal(data.tasks.length,1);assert.equal(data.generations.length,1);assert.equal(data.remoteConfigs.length,1);assert.equal(data.rcloneDefinitions.length,2);
+ assert.equal(data.tasks.length,2);assert.equal(data.generations.length,2);assert.equal(data.remoteConfigs.length,1);assert.equal(data.rcloneDefinitions.length,2);
  assert.equal(data.processors.find(p=>p.type==='encryption').ext.credential,password);
  assert.match(data.remoteConfigs[0].config,/PRIVATE/);assert.equal(data.runs,undefined);
  const info=await preview(fresh.flow,bytes);
- assert.equal(info.counts.tasks,1);assert.equal(info.counts.generations,1);assert.deepEqual(info.names.tasks,['export']);assert.equal(info.pausedSchedules,1);
+ assert.equal(info.counts.tasks,2);assert.equal(info.counts.generations,2);assert.deepEqual(info.names.tasks,['export','scheduled']);assert.equal(info.pausedSchedules,1);
  assert.doesNotMatch(JSON.stringify(info),/PRIVATE|OBSCURED|synthetic-package-secret/);
  assert.deepEqual(await fresh.flow.tasks(),[]);
  const body={token:info.token};
@@ -81,8 +86,8 @@ test('fresh installations can export and import complete encrypted configuration
  assert.deepEqual(await fresh.flow.configImportStatus(1001),{operation:null});
  const complete=await finished(fresh.flow);assert.equal(complete.state,'succeeded',JSON.stringify(complete));
  assert.equal((await fresh.flow.applyConfig(1000,body)).operationId,started.operationId);
- const [restored]=await fresh.flow.tasks();
- assert.equal(restored.id,task.id);assert.equal(restored.schedule.enabled,false);assert.equal(restored.executionUid,undefined);assert.equal(restored.nextRunAt,null);
+ const [restored,scheduled]=await fresh.flow.tasks();
+ assert.equal(restored.id,task.id);assert.equal(scheduled.schedule.enabled,false);assert.equal(scheduled.executionUid,undefined);assert.equal(scheduled.nextRunAt,null);
  assert.deepEqual(await fresh.flow.runs(task.id),[]);assert.deepEqual(await fresh.flow.settings(),{scheduledConcurrency:3});
  assert.deepEqual((await fresh.flow.rcloneRemotes()).remotes.map(r=>r.ready),[true,false]);
  const physical=await fs.readFile(join(fresh.stateDir,'rclone.conf'),'utf8');
@@ -115,14 +120,16 @@ test('activation failure rolls back database, Remotes and enabled schedules behi
   if(++attempts===1)store.init=async()=>{throw Error('PRIVATE activation error');};
   return store;
  }});
- const task=await configure(flow);
+ await configure(flow,true);const [,task]=await flow.tasks();
+ const prior=flow.forInstance((await flow.status()).configurationInstance);
  await flow.importRclone(1000,{config:'[old]\ntype=s3\nsecret_access_key=PRIVATE',names:['old'],expectedRevision:(await flow.rcloneRemotes()).revision});
  const {token}=await preview(flow,await encodeConfigPackage(empty,password));
  await flow.applyConfig(1000,{token});const result=await finished(flow);
  assert.equal(result.state,'failed');assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
  assert.equal((await flow.rcloneRemotes()).remotes[0].name,'old');
- const [restored]=await flow.tasks();assert.equal(restored.id,task.id);assert.equal(restored.schedule.enabled,true);assert.equal(restored.executionUid,1000);
+ const [,restored]=await flow.tasks();assert.equal(restored.id,task.id);assert.equal(restored.schedule.enabled,true);assert.equal(restored.executionUid,1000);
  assert.equal((await flow.scheduling()).available,true);assert.equal(attempts,2);
+ await assert.rejects(prior.tasks(),{code:'configuration_instance_changed'});
  assert.deepEqual((await fs.readdir(root)).sort(),['state','tmp']);
 });
 test('maintenance cancels active and queued runs and a direct probe, then waits for cleanup before closing the database',async t=>{
@@ -315,4 +322,73 @@ test('local file exports publish complete encrypted versions and retain only the
  const cleaned=await flow.cleanRetention(1000,task.id,{expectedRevision:task.revision,token:approved.token});
  assert.equal(cleaned.deleted,1);assert.equal(files.size,1);assert.equal(files.has(expected),false);
  assert.equal((await decodeConfigPackage([...files.values()][0],password)).tasks.length,2);
+});
+
+for(const scenario of ['clock rollback','same millisecond','missing from preview'])test('file retention protects the exact confirmed receipt on '+scenario,async t=>{
+ const files=new Map(),removed=[];
+ let lists=0;
+ const {flow}=await fixture(t,{shares:{resolve:async()=>({path:'/synthetic'}),authorize:async()=>true},fileOps:{
+  openArtifactDirectory:async()=>({
+   close:async()=>{},
+   async list(){
+    ++lists;
+    const rows=[...files].map(([name,bytes])=>({name,size:bytes.length}));
+    return scenario==='missing from preview'&&lists>1?rows.slice(1):rows;
+   },
+   read:async(info,consume)=>consume([files.get(info.name)]),
+   async publish(name,path){
+    const bytes=await fs.readFile(path);
+    files.set(name,bytes);
+    // Another machine's verified package sorts ahead of the new one.
+    const parts=name.split('-');
+    if(scenario==='clock rollback')parts[1]=String(Number(parts[1])+86400000);
+    parts[2]=parts[2].slice(0,16)+'f'.repeat(32);
+    files.set(parts.join('-'),bytes);
+   },
+   remove:async({name})=>{removed.push(name);files.delete(name);}
+  })
+ }});
+ const template=await configure(flow);
+ const target=await flow.createTarget(1000,entity('file',{location:{kind:'local',shareId:'archive',path:'settings'}}));
+ const task=await flow.createTask(1000,taskBody(template.ext.sources[0].sourceId,template.processorId,target.id,{type:'export-config',retention:{mode:'files',count:1}}));
+ await flow.submit(1000,task.id,{expectedRevision:task.revision});
+ let run;
+ for(let i=0;i<300;i++){
+  [run]=await flow.runs(task.id);
+  if(run&&!['running','queued'].includes(run.state))break;
+  await delay(10);
+ }
+ assert.equal(run.state,'succeeded');assert.ok(run.backupSucceededAt);
+ assert.deepEqual(removed,[]);assert.equal(files.has(run.result.fileName),true);
+ assert.deepEqual(run.retention,{state:'warning',detail:'retention_uncertain'});
+});
+
+test('operations waiting behind apply cannot mutate or admit against the replacement runtime',async t=>{
+ const {flow,store}=await fixture(t);
+ await configure(flow,true);
+ const [,task]=await flow.tasks(),expectedRevision=task.revision;
+ const scope=flow.forInstance((await flow.status()).configurationInstance);
+ const {token}=await preview(flow,await encodeConfigPackage(await store.exportPrivate(),password));
+ const gate=Promise.withResolvers(),release=Promise.withResolvers(),read=store.exportPrivate;
+ t.mock.method(store,'exportPrivate',async()=>{gate.resolve();await release.promise;return read();});
+ const replacing=scope.applyConfig(1000,{token});
+ await gate.promise;
+ const result=Promise.allSettled([
+  scope.submit(1000,task.id,{expectedRevision}),
+  scope.saveSchedule(1000,task.id,{expectedRevision,schedule}),
+  scope.saveSettings(1000,{scheduledConcurrency:6})
+ ]);
+ await delay(10);release.resolve();
+ await replacing;
+ for(const row of await result){
+  assert.equal(row.status,'rejected');
+  assert.equal(row.reason.code,'operation_interrupted');
+ }
+ assert.equal((await finished(flow)).state,'succeeded');
+ await assert.rejects(scope.tasks(),{code:'configuration_instance_changed'});
+ const [,replacement]=await flow.tasks();
+ assert.equal(replacement.revision,expectedRevision);
+ assert.equal(replacement.schedule.enabled,false);
+ assert.deepEqual(await flow.runs(task.id),[]);
+ assert.deepEqual(await flow.settings(),{scheduledConcurrency:2});
 });

@@ -129,7 +129,7 @@ function validateGeneration(g,task){
  const loc=validateEntity('targets',g.targetSnapshot).ext.location;
  if(loc?.kind==='rclone')remoteFields(loc.remote,g.remoteConfig);
  else if(g.remoteConfig!==undefined)invalid();
- capabilities({...task,retention:{mode:'all'}},g);
+ capabilities({...task,schedule:null,retention:{mode:'all'}},g);
 }
 function publicGeneration({remoteConfig,processorSnapshot,targetSnapshot,...g}){
  return {...g,processorSnapshot:publicProcessor(processorSnapshot),targetSnapshot:publicTarget(targetSnapshot)};

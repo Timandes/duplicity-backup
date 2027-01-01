@@ -1,12 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import {join} from 'node:path';import {createStore} from './backup-store.mjs';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-async function fixture(t,runner){const {createAutomation}=await import('./backup-automation.mjs').catch(()=>({}));assert.equal(typeof createAutomation,'function','persistent background automation must be implemented');const root=await fs.mkdtemp(join(os.tmpdir(),'db-auto-')),store=createStore({stateDir:join(root,'state')});await store.init();
+async function fixture(t,runner,options={}){const {createAutomation}=await import('./backup-automation.mjs').catch(()=>({}));assert.equal(typeof createAutomation,'function','persistent background automation must be implemented');const root=await fs.mkdtemp(join(os.tmpdir(),'db-auto-')),store=createStore({stateDir:join(root,'state')});await store.init();
  const target=await store.createTarget({type:'duplicity',ext:{schemaVersion:1,location:{kind:'native',url:'s3://synthetic/archive'}}});
  const source=await store.createSource({name:'tree',type:'directory',ext:{schemaVersion:1,shareId:'source',path:''}});
  const processor=await store.createProcessor({name:'encrypted',type:'duplicity',ext:{schemaVersion:1,mode:'full-and-incremental',compression:true,volumeSizeMiB:100,fullIfOlderThan:'1M',encryption:{enabled:true,credential:'key'}}});
  const create=()=>store.createTask({name:'files',type:'backup',targetId:target.id,processorId:processor.id,ext:{schemaVersion:1,sources:[{sourceId:source.id,mountPath:''}]}});
  const task=await create();
- const auto=createAutomation({store,execute:runner});await auto.init();t.after(async()=>{await auto.close();await store.close();await fs.rm(root,{recursive:true,force:true});});return {auto,store,task,create};}
+ const auto=createAutomation({store,execute:runner,...options});await auto.init();t.after(async()=>{await auto.close();await store.close();await fs.rm(root,{recursive:true,force:true});});return {auto,store,task,create};}
 async function finish(store,id){for(let i=0;i<300;i++){const r=(await store.listRuns(id)).find(r=>!['queued','running','stopping'].includes(r.state));if(r)return r;await pause(10);}throw Error('background run did not complete');}
 test('accepted requests return queued/running IDs and finish without an HTTP request lifetime',async t=>{let release;const gate=new Promise(r=>release=r);const {auto,store,task}=await fixture(t,async()=>gate);const run=await auto.submit(1000,task.id,{expectedRevision:task.revision});assert.ok(['queued','running'].includes(run.state));assert.ok(run.id);release();assert.equal((await finish(store,task.id)).state,'succeeded');});
 test('different generations execute concurrently while one generation remains exclusive',async t=>{let active=0,peak=0,release;const gate=new Promise(r=>release=r);const {auto,store,task,create}=await fixture(t,async()=>{active++;peak=Math.max(peak,active);await gate;active--;});t.after(()=>release());const second=await create();await Promise.all([auto.submit(1000,task.id,{expectedRevision:task.revision}),auto.submit(1000,second.id,{expectedRevision:second.revision})]);for(let i=0;i<300&&active<2;i++)await pause(10);const observed=peak;release();assert.equal(observed,2);await finish(store,task.id);await finish(store,second.id);});
@@ -37,4 +37,21 @@ test('admission validates forceFull and pins the recovery repository while the b
  }finally{release.resolve();}
  assert.equal((await finish(store,restore.id)).state,'succeeded');
  assert.deepEqual(order.at(-1),['restore',restore.generationId,task.generationId]);
+});
+
+test('a rejected scheduled admission cannot be retried for the same occurrence or record a stale schedule',async t=>{
+ const {auto,store,task}=await fixture(t,async()=>assert.fail('must not execute'),{
+  admission:fn=>fn(()=>{throw Object.assign(Error('PRIVATE'),{code:'unsafe_detail'});})
+ });
+ const plan=await store.saveSchedule(task.id,{enabled:true,mode:'cron',timeZone:'UTC',expression:'0 0 * * *'},1,1000);
+ const occurrence={triggerKey:'UTC|2027-01-01T00:00:00.000',scheduledAt:'2027-01-01T00:00:00.000Z'};
+ const submit=scheduleRevision=>auto.submit(1000,task.id,{expectedRevision:plan.revision},{trigger:'schedule',occurrence,scheduleRevision});
+ await assert.rejects(submit(1),{code:'task_changed'});
+ assert.deepEqual(await store.listRuns(task.id),[]);
+ const run=await submit(plan.scheduleRevision);
+ assert.equal(run.state,'failed');assert.equal(run.detail,'cli_failed');
+ await assert.rejects(submit(plan.scheduleRevision),{code:'operation_busy'});
+ const runs=await store.listRuns(task.id);
+ assert.equal(runs.length,1);assert.equal(runs[0].triggerKey,occurrence.triggerKey);
+ assert.doesNotMatch(JSON.stringify(runs),/PRIVATE|unsafe_detail/);
 });

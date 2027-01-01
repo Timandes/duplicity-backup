@@ -22,7 +22,7 @@ export function TargetForm({suspended=false,target,tasks=[],shares,remotes=[],rc
   else if(type==='directory')Object.assign(ext,{shareId,path,mode:'create-new'});
   else if(kind==='local')ext.location={kind,shareId,path};
   else if(kind==='rclone')ext.location={kind,remote,path};
-  else ext.location={kind,url,credentials:Object.fromEntries(Object.entries(draft.credentials).filter(([,v])=>v))};
+  else ext.location={kind,url,credentials:Object.fromEntries(Object.entries(draft.credentials).filter(([,v])=>v||v===null))};
   const body={type,name,ext,...(target?{expectedRevision:target.revision}:{})};
   const changed=target&&(['kind','shareId','path','url','remote','fileName'].some(k=>(ext.location??ext)[k]!==loc[k])||Object.keys(ext.location?.credentials??{}).length>0);
   set(d=>({...d,credentials:{}}));
@@ -36,8 +36,12 @@ export function TargetForm({suspended=false,target,tasks=[],shares,remotes=[],rc
   {draft.type==='download'?<label>下载文件名<RequiredMark/><input aria-label="下载文件名" name="fileName" required maxLength="255" value={draft.fileName} onChange={e=>change({fileName:e.target.value})}/></label>:draft.type==='directory'||draft.kind==='local'?<><label>目标共享<RequiredMark/><select aria-label="目标共享" required value={draft.shareId} onChange={e=>change({shareId:e.target.value})}><option value="" disabled>选择获授权可写共享</option>{shares.filter(s=>s.writable).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label><label>目标相对路径{draft.type==='directory'&&<RequiredMark/>}<input aria-label="目标相对路径" required={draft.type==='directory'} maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})} placeholder="例如 Backup"/><span className="hint">{draft.type==='directory'?'只可创建新目录，不覆盖已有内容。':'仅可使用所选授权共享内的相对路径。'}</span></label></>:draft.kind==='rclone'?<>
    <label>Remote 名称<RequiredMark/><select aria-label="Remote 名称" required value={draft.remote} onChange={e=>change({remote:e.target.value})}><option value="" disabled>选择应用配置中的 Remote</option>{draft.remote&&!selectedRemote&&<option value={draft.remote} disabled>{draft.remote}（已不存在，请重新选择）</option>}{remotes.map(r=><option key={r.name} value={r.name} disabled={!r.ready}>{r.name} · {r.type}{r.ready?'':'（待补充配置）'}</option>)}</select></label><label>远端路径<div className="remote-path-field"><input aria-label="远端路径" maxLength="1024" value={draft.path} onChange={e=>change({path:e.target.value})} placeholder="留空为远端根目录"/><button ref={browseButton} type="button" disabled={!selectedRemote?.ready||!onBrowseRemote||!onValidateRemote} onClick={()=>setBrowsing(true)}>浏览…</button></div><span className="hint">{selectedRemote?.ready?'可以直接填写，也可以选择远端已有目录。':'请先选择可用的 Remote，再浏览远端目录。'}</span></label>
    <p className="caption">连接和凭据由下方「rclone 配置」统一管理；此目标只引用 Remote。</p><button type="button" className="link" onClick={onManage}>新建或导入 Remote</button>
-  </>:<><label>后端 URL<RequiredMark/><input aria-label="后端 URL" required maxLength="1024" value={draft.url} onChange={e=>change({url:e.target.value,credentials:e.target.value.split(':')[0]===draft.url.split(':')[0]?draft.credentials:{}})}/></label><p className="caption">s3://bucket/path、sftp://host/path、webdavs://host/path。不要在 URL 中填写账号或密码；未标星的凭据可选，按远端认证要求填写。</p>
-   {!credentialsNeeded?<div className="note">凭据已配置，保留已保存凭据。<button type="button" className="link" onClick={()=>{setReplace(true);onDirty();}}>更换凭据</button></div>:(draft.url.startsWith('s3:')?['accessKey','secretKey','sessionToken']:['username','password',...(draft.url.startsWith('sftp:')?['knownHosts']:[])]).map(key=><label key={key}>{{accessKey:'Access Key',secretKey:'Secret Key',sessionToken:'Session Token（可选）',username:'用户名',password:'密码',knownHosts:'SSH known_hosts 主机密钥行'}[key]}{draft.url.startsWith('sftp:')&&['username','knownHosts'].includes(key)&&<RequiredMark/>}<input aria-label={key} type={['password','secretKey','sessionToken'].includes(key)?'password':'text'} autoComplete="new-password" spellCheck={false} required={draft.url.startsWith('sftp:')&&['username','knownHosts'].includes(key)} maxLength={key==='knownHosts'?16384:4096} value={draft.credentials[key]??''} onChange={e=>change({credentials:{...draft.credentials,[key]:e.target.value}})}/></label>)}
+  </>:<><label>后端 URL<RequiredMark/><input aria-label="后端 URL" required maxLength="1024" value={draft.url} onChange={e=>change({url:e.target.value,credentials:e.target.value.split(':')[0]===draft.url.split(':')[0]&&draft.credentials.sessionToken!==null?draft.credentials:{}})}/></label><p className="caption">s3://bucket/path、sftp://host/path、webdavs://host/path。不要在 URL 中填写账号或密码；未标星的凭据可选，按远端认证要求填写。</p>
+   {!credentialsNeeded?<div className="note">凭据已配置，保留已保存凭据。<button type="button" className="link" onClick={()=>{setReplace(true);onDirty();}}>更换凭据</button></div>:(/^s3:/i.test(draft.url)?['accessKey','secretKey','sessionToken']:['username','password',...(draft.url.startsWith('sftp:')?['knownHosts']:[])]).map(key=><label key={key}>{{accessKey:'Access Key',secretKey:'Secret Key',sessionToken:'Session Token（可选）',username:'用户名',password:'密码',knownHosts:'SSH known_hosts 主机密钥行'}[key]}{draft.url.startsWith('sftp:')&&['username','knownHosts'].includes(key)&&<RequiredMark/>}<input aria-label={key} disabled={draft.credentials[key]===null} type={['password','secretKey','sessionToken'].includes(key)?'password':'text'} autoComplete="new-password" spellCheck={false} required={draft.url.startsWith('sftp:')&&['username','knownHosts'].includes(key)} maxLength={key==='knownHosts'?16384:4096} value={draft.credentials[key]??''} onChange={e=>change({credentials:{...draft.credentials,[key]:e.target.value}})}/></label>)}
+   {credentialsNeeded&&loc?.credentialConfigured&&draft.url===loc.url&&/^s3:/i.test(draft.url)&&<>
+    <label className="option-row"><input type="checkbox" checked={draft.credentials.sessionToken===null} onChange={e=>change({credentials:{...draft.credentials,sessionToken:e.target.checked?null:''}})}/>清除已保存的 Session Token</label>
+    <p className="caption">留空沿用原值。改用长期密钥时，勾选此项可同时清除该连接历史代次的临时令牌。</p>
+   </>}
   </>}
   {withLocation&&<p className="caption">测试连接、备份和恢复复用已保存凭据。密钥不会回显。</p>}<div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary" disabled={withLocation&&draft.kind==='rclone'&&!selectedRemote?.ready}>保存目标</button></div>
  </fieldset></form>{browsing&&!suspended&&<RemoteDirectoryPicker remote={selectedRemote??{name:draft.remote,type:'rclone'}} initialPath={draft.path} revision={rcloneRevision} onBrowse={(body,signal)=>onBrowseRemote(draft.remote,body,signal)} onValidate={(expectedRevision,signal)=>onValidateRemote(draft.remote,expectedRevision,signal)} onClose={()=>{setBrowsing(false);browseButton.current?.focus();}} onSelect={path=>{change({path});setBrowsing(false);browseButton.current?.focus();}}/>}</>;
@@ -61,11 +65,10 @@ export function TaskForm({task,data,onSave,onCancel,onDirty,busy}){
  function validateTarget(target){
   if(!selected?.compatible)fail('incompatible_processor');
   const sourcesSnapshot=rows.map(row=>({...row,source:sources.find(s=>s.id===row.sourceId)??fail('source_not_found')}));
-  capabilities({type,retention:task?.retention??{mode:'all'}},{sourcesSnapshot,processorSnapshot:selected.tree,targetSnapshot:target});
+  capabilities({type,schedule:task?.schedule,retention:task?.retention??{mode:'all'}},{sourcesSnapshot,processorSnapshot:selected.tree,targetSnapshot:target});
  }
  const scheduledExport=type==='export-config'&&task?.schedule?.enabled;
  const targets=data.targets.filter(target=>{
-  if(scheduledExport&&target.type==='download'&&target.id!==task.targetId)return false;
   try{validateTarget(target);return true;}catch{return false;}
  });
  function change(patch){set(d=>({...d,...patch}));setError('');onDirty();}
@@ -120,7 +123,7 @@ export function TaskForm({task,data,onSave,onCancel,onDirty,busy}){
  </>:<>
   <TaskSummary task={{...body,schedule:task?.schedule}} data={data}/>
   <div className="note">{task?'修改内容会建立新代次，保留历史代次和计划。':'保存后不会立即执行。可在任务详情中设置计划。'}</div>
-  <ErrorBox code={readiness(body,data)}/>{type==='backup'&&<Limits/>}
+  <ErrorBox code={readiness(body,data)}/>{type==='backup'&&<Limits steps={selected?.steps}/>}
  </>}
  <ErrorBox code={error}/><div className="panel-footer"><button type="button" onClick={step?()=>{setError('');setStep(step-1);}:onCancel}>{step?'上一步':task?'取消编辑':'取消'}</button><button className="primary">{step===3?(task?'保存修改':'保存任务'):'下一步'}</button></div>
  </fieldset></form></>;

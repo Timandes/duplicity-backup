@@ -7,7 +7,7 @@ import {RcloneRemoteForm} from './backup-rclone-remote-form.jsx';
 
 const methods=[['paste','粘贴文本'],['upload','上传文件'],['personal','个人配置'],['nas','NAS 文件'],['discovery','局域网发现']];
 
-export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel,onDirty,busy,revision,existingNames=[],onCreateRemote,onIdentityError}){
+export function RcloneImportForm({request,shares=[],onDiscover,onPreview,onSave,onCancel,onDirty,busy,revision,existingNames=[],onCreateRemote,onIdentityError}){
  const [candidate,setCandidate]=useState(null),[creating,setCreating]=useState(false);
  const [tab,setTab]=useState('personal'),[config,setConfig]=useState(''),[uploaded,setUploaded]=useState(null),[reading,setReading]=useState(false);
  const [personal,setPersonal]=useState(null),[shareId,setShareId]=useState(shares.find(s=>s.readable)?.id??''),[path,setPath]=useState('');
@@ -66,7 +66,7 @@ export function RcloneImportForm({shares=[],onDiscover,onPreview,onSave,onCancel
      <label>配置文件相对路径<RequiredMark/><input aria-label="NAS 配置相对路径" required value={path} onChange={e=>{setPath(e.target.value);setSourceError('');onDirty();}} placeholder="例如 configs/rclone.conf"/><span className="hint">相对于所选目录，无需填写完整 NAS 路径。</span></label>
      <p className="caption">仅读取当前用户可读且已授权给应用的文件。{!shares.some(s=>s.readable)&&'暂无可读取的授权目录，请先在应用设置中授权目录。'}</p>
     </fieldset></section>
-    <section role="tabpanel" id={prefix+'-pane-discovery'} aria-labelledby={prefix+'-tab-discovery'} hidden={tab!=='discovery'}><RcloneLanDiscovery active={tab==='discovery'&&!preview&&!creating} busy={busy} onDirty={onDirty} onIdentityError={onIdentityError} onSelect={row=>{setCandidate(previous=>previous?.host===row.host&&previous?.port===row.port?previous:row);setCreating(true);}}/></section>
+    <section role="tabpanel" id={prefix+'-pane-discovery'} aria-labelledby={prefix+'-tab-discovery'} hidden={tab!=='discovery'}><RcloneLanDiscovery request={request} active={tab==='discovery'&&!preview&&!creating} busy={busy} onDirty={onDirty} onIdentityError={onIdentityError} onSelect={row=>{setCandidate(previous=>previous?.host===row.host&&previous?.port===row.port?previous:row);setCreating(true);}}/></section>
     {tab!=='discovery'&&<><ErrorBox code={sourceError}/><ImportNote/><div className="panel-footer"><button type="button" onClick={onCancel}>取消</button><button className="primary" disabled={disabledPreview}>预览导入</button></div></>}
    </fieldset>
   </form>

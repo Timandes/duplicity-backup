@@ -76,6 +76,8 @@ export function validateConfigRecipe(steps){
 export function capabilities(task,{sourcesSnapshot,processorSnapshot,targetSnapshot}){
  const target=targetSnapshot.type,{input,output,steps}=pipeline(processorSnapshot);
  const single=sourcesSnapshot.length===1?sourcesSnapshot[0].source.type:null;
+ if(target==='download'&&task.schedule?.enabled)fail('invalid_schedule');
+ if(['self-config','duplicity-point'].includes(single)&&sourcesSnapshot[0].mountPath)fail('invalid_task');
  const {mode}=task.retention;
  if(mode!=='all'&&!(target==='duplicity'&&['chains','age'].includes(mode)||target==='file'&&['files','age'].includes(mode)))fail('invalid_retention');
  if(task.type==='export-config'){

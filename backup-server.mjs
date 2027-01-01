@@ -1,7 +1,7 @@
 import express from 'express';
 import {fileURLToPath} from 'node:url';
 const app=express();
-app.get('/api/status',(_req,res)=>res.json({readOnly:true,duplicity:{state:'preview'},rclone:{state:'preview'},scheduling:{available:false}}));
+app.get('/api/status',(_req,res)=>res.json({configurationInstance:'preview',readOnly:true,duplicity:{state:'preview'},rclone:{state:'preview'},scheduling:{available:false}}));
 for(const path of ['tasks','targets','shares','sources','processors'])app.get('/api/'+path,(_req,res)=>res.json([]));
 app.get('/api/config/import/status',(_req,res)=>res.json({operation:null}));
 app.get('/api/settings',(_req,res)=>res.json({scheduledConcurrency:2}));
