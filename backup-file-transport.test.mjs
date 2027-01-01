@@ -157,3 +157,24 @@ test('streaming file recovery validates all chunks, including zero bytes and ear
     assert.deepEqual(await fs.readFile(blob.handle.path),contents);
   }
 });
+
+test('remote configuration acceptance exercises production commands against an isolated CLI fixture',async t=>{
+ const f=await fixture(t);
+ const {createStore}=await import('./backup-store.mjs');
+ const {createWorkflow}=await import('./backup-workflow.mjs');
+ const {checkRemotePackages}=await import('./test-fixtures/remote-config-acceptance.mjs');
+ const store=createStore({stateDir:join(f.root,'state')});
+ const engine={...f.engine,stop:async()=>{},status:async()=>({rclone:{state:'ready'}})};
+ const flow=createWorkflow({engine,store,shares:{},tempDir:join(f.root,'temp')});
+ try{
+  const config='[s3fixture]\ntype=s3\nsecret_access_key=mock\n';
+  await flow.importRclone(5,{config,names:['s3fixture'],expectedRevision:(await flow.rcloneRemotes()).revision});
+  await checkRemotePackages({flow,store,engine,uid:5,workspace:f.root,remote:'s3fixture',backend:f.cloud});
+  assert.ok((await fs.readdir(f.root)).includes('cloud'),'remote package was never published');
+  const commands=(await f.log()).map(row=>row.argv[0]);
+  assert.equal(commands.filter(c=>c==='copyto').length,2);
+  assert.equal(commands.filter(c=>c==='moveto').length,2);
+  assert.equal(commands.filter(c=>c==='deletefile').length,1);
+  assert.ok(commands.includes('lsjson')&&commands.includes('cat'));
+ }finally{await flow.close();}
+});

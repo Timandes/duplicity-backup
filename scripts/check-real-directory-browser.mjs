@@ -9,6 +9,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {generateKeyPairSync} from 'node:crypto';
 import {createEngine,findSystemRclone} from '../backup-engine.mjs';
 import {createWorkflow} from '../backup-workflow.mjs';
+import {checkRemotePackages} from '../test-fixtures/remote-config-acceptance.mjs';
 import {createStore} from '../backup-store.mjs';
 assert.equal(process.platform,'linux');assert.notEqual(process.getuid(),0);
 const binary=await findSystemRclone();assert.ok(binary,'system rclone required');
@@ -33,7 +34,8 @@ try{
  const dav=await service('webdav',webdavRoot,['--user','fixture','--pass','fixture-pass','--cert',cert,'--key',key]);
  deniedServer=https.createServer({key:await fs.readFile(key),cert:await fs.readFile(cert)},(_req,res)=>{res.writeHead(403);res.end('Forbidden');});await new Promise(r=>deniedServer.listen(0,'127.0.0.1',r));
  const engine=createEngine({workDir:join(root,'engine'),caFile:cert}),password=await engine.obscure('fixture-pass');
- flow=createWorkflow({engine,store:createStore({stateDir:join(root,'state')}),shares:{list:async()=>[]},tempDir:join(root,'tmp')});
+ const store=createStore({stateDir:join(root,'state')});
+ flow=createWorkflow({engine,store,shares:{list:async()=>[]},tempDir:join(root,'tmp')});
  let config=`[ssh]\ntype=sftp\nhost=127.0.0.1\nport=${ssh}\nuser=fixture\npass=${password}\nknown_hosts=[127.0.0.1]:${ssh} ${sshPublic}\n[s3]\ntype=s3\nprovider=Other\nendpoint=https://127.0.0.1:${s3}\naccess_key_id=fixture-key\nsecret_access_key=fixture-secret\nregion=us-east-1\nforce_path_style=true\n[dav]\ntype=webdav\nurl=https://127.0.0.1:${dav}\nuser=fixture\npass=${password}\n`;
  config+=`[forbidden]\ntype=webdav\nurl=https://127.0.0.1:${deniedServer.address().port}\n`;const names=['ssh','s3','dav','forbidden'];if(process.env.DB_SMB_HOST){config+=`[smb]\ntype=smb\nhost=${process.env.DB_SMB_HOST}\nport=${process.env.DB_SMB_PORT??445}\nuser=fixture\npass=${password}\n`;names.push('smb');}
  await flow.importRclone(process.getuid(),{config,names,expectedRevision:(await flow.rcloneRemotes()).revision});const revision=(await flow.rcloneRemotes()).revision;
@@ -48,4 +50,6 @@ try{
  assert.deepEqual(await flow.targets(),[]);assert.deepEqual(await flow.tasks(),[]);assert.equal((await fs.readdir(join(root,'state'))).some(n=>n.startsWith('rclone-browse-')),false);
  for(const [remote,path] of [['ssh','home/user/docs/file.txt'],['s3','bucket/backups/photos/file.txt'],['dav','backups/photos/file.txt']])await assert.rejects(browse(remote,path),{code:'remote_directory_missing'});console.log('PASS real SFTP/S3/WebDAV existing files cannot be selected as directories');
  console.log('PASS real remote browsing creates no targets/tasks and removes snapshots');
+ await checkRemotePackages({flow,store,engine,uid:process.getuid(),workspace:root,remote:'s3',backend:s3Root});
+ console.log('PASS real S3 independent encrypted packages, readback and selective retention');
 }finally{await flow?.close();if(deniedServer)await new Promise(r=>deniedServer.close(r));for(const {child} of processes)child.kill('SIGTERM');await Promise.all(processes.map(p=>p.done));await fs.rm(root,{recursive:true,force:true});}
