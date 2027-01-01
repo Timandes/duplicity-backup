@@ -61,3 +61,6 @@ test('keeps primitive compatibility and validates composite fields',()=>{
  sections.get('vault').password='';assert.throws(()=>parseRclone(serializeRclone(sections),'vault'));
  assert.equal(parseRclone(serializeRclone(sections),'vault',{allowIncomplete:true}).sections.size,2);
 });
+test('rejects inherited object names as backend types',()=>{
+ for(const type of ['constructor','toString','__proto__'])assert.equal(inspectRcloneSection('safe',{type}).importable,false);
+});

@@ -19,7 +19,7 @@ export const rcloneFields={
 const policies=new Set(['all','epall','ff','epff','lfs','eplfs','mfs','epmfs','lus','eplus','rand','eprand','newest']);
 export function inspectRcloneSection(name,fields){
  const invalid={importable:false,ready:false,reason:'invalid_rclone_config'};
- const schema=rcloneFields[fields?.type];
+ const schema=Object.hasOwn(rcloneFields,fields?.type)?rcloneFields[fields.type]:null;
  if(!validRemoteName(name)||!schema||Object.keys(fields).some(k=>k!=='type'&&!Object.hasOwn(schema,k)))return invalid;
  for(const [key,value] of Object.entries(fields)){
   if(typeof value!=='string'||/[\x00-\x1f\x7f]/.test(value)||value.length>(schema[key]?.max??4096))return invalid;
