@@ -10,7 +10,7 @@ import {join} from 'node:path';
 test('starter templates use supported fields, valid names and no example passwords',async()=>{
  const directory=await fs.mkdtemp(join(os.tmpdir(),'rclone-templates-')),manager=createRcloneConfig({directory});
  try{
-  assert.deepEqual(Object.keys(rcloneTemplates),['smb','s3','sftp','webdav']);
+  assert.deepEqual(Object.keys(rcloneTemplates),['smb','s3','sftp','webdav','crypt','alias','union','combine']);
   for(const type of Object.keys(rcloneTemplates)){
    const result=appendRcloneTemplate('',type),sections=parseRcloneFile(result.config),fields=sections.get(result.name);
    assert.ok(validRemoteName(result.name));assert.equal(sections.size,1);assert.equal(fields.type,type);
@@ -62,4 +62,11 @@ test('valid Unicode whitespace and separate comments never hide an existing Remo
 test('large blank input remains valid when a template is appended',()=>{
  const config='\n'.repeat(64000),result=appendRcloneTemplate(config,'smb');
  assert.ok(result.config.startsWith(config));assert.equal(parseRcloneFile(result.config).size,1);
+});
+test('composite templates append unique names and explicit managed-reference placeholders',()=>{
+ for(const type of ['crypt','alias','union','combine']){
+  const first=appendRcloneTemplate('',type),second=appendRcloneTemplate(first.config,type);
+  assert.equal(first.name,type+'_remote');assert.equal(second.name,type+'_remote_2');assert.match(second.config,/base_remote:/);
+  if(type==='crypt')assert.match(first.config,/password =\s*\n/);
+ }
 });
