@@ -24,6 +24,9 @@ COPY --from=locked-runtime /opt/duplicity /opt/duplicity
 COPY --from=locked-runtime /usr/bin/rclone /usr/bin/rclone
 RUN npm run build && node scripts/build-native-helper.mjs && node docker/package-runtime.mjs && chown -R 1000:1000 /workspace
 FROM build AS test
+# Compose the staged server with its runtime dependencies for module smoke tests.
+# Production copies its own dependency layer into /app and remains unchanged.
+RUN ln -s /workspace/node_modules /opt/application/node_modules
 USER 1000:1000
 CMD ["npm", "test", "--", "--test-concurrency=1"]
 FROM ${NODE_IMAGE} AS dependencies

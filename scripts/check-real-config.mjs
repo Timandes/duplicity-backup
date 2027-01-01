@@ -24,6 +24,7 @@ function install(name){
 }
 try{
  await fs.mkdir(grant.path);
- await verifyTakeover({install,decodeConfigPackage,uid,grant,target:local('archive',grant.id)});
- console.log('PASS encrypted full/incremental, authenticated configuration takeover, fresh-cache incremental and all three restores');
+ const evidence=await verifyTakeover({install,decodeConfigPackage,uid,grant,target:local('archive',grant.id)});
+ console.log(JSON.stringify(evidence,null,2));
+ console.log('PASS two encrypted generations, authenticated configuration takeover, fresh-cache incremental and all five restores');
 }finally{await fs.rm(root,{recursive:true,force:true});}

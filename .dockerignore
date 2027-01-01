@@ -7,6 +7,9 @@
 !vite.config.js
 !LICENSE
 !NOTICE
+!.github/
+!.github/workflows/
+!.github/workflows/check.yml
 !licenses/
 !licenses/**
 !src/

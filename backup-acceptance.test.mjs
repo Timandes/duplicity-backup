@@ -9,7 +9,7 @@ import {decodeConfigPackage} from './backup-config-package.mjs';
 import {entity} from './test-fixtures/entities.mjs';
 import {verifyTakeover} from './test-fixtures/config-takeover.mjs';
 
-test('acceptance scenario continues a chain from only the encrypted package and repository',async t=>{
+test('acceptance scenario continues an imported chain and restores both encrypted generations',async t=>{
  const root=await fs.mkdtemp(join(os.tmpdir(),'db-config-scenario-')),shared=join(root,'shared');
  await fs.mkdir(shared);
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -17,7 +17,7 @@ test('acceptance scenario continues a chain from only the encrypted package and 
  const shares={resolve:async()=>grant,authorize:async()=>true};
  // Exercise the same scenario on non-Linux hosts. Only the CLI and
  // descriptor-based file operations are replaced at their service boundary.
- const files=new Map(),points=[];
+ const files=new Map(),points=new Map(),passphrases=new Map();
  const fileOps={
   stageSource:async(root,path,stage)=>{await fs.cp(join(root,path),join(stage,'tree'),{recursive:true});return {sourcePath:join(stage,'tree')};},
   preflightRestore:async()=>{},
@@ -25,19 +25,26 @@ test('acceptance scenario continues a chain from only the encrypted package and 
  };
  function install(name){
   const engine={status:async()=>({duplicity:{state:'ready'}}),stop:async()=>{},run:async({operation,generation,source,destination,time})=>{
-   assert.equal(generation.options.passphrase,'synthetic-gpg');
-   if(operation==='points')return structuredClone(points);
+   if(operation==='backup'&&!passphrases.has(generation.id)){
+    assert.equal(generation.options.passphrase,points.size?'synthetic-gpg-next':'synthetic-gpg');
+    passphrases.set(generation.id,generation.options.passphrase);
+   }
+   assert.equal(generation.options.passphrase,passphrases.get(generation.id));
+   const history=points.get(generation.id)??[];
+   if(operation==='points')return structuredClone(history);
    if(operation==='backup'){
-    const id='20261212T01000'+points.length+'Z';
-    files.set(id,await fs.readFile(join(source,'fixture.txt')));
-    points.push({id,type:points.length?'incremental':'full',chain:points[0]?.id??id});
+    const id='20261212T01000'+files.size+'Z';
+    files.set(id,{generationId:generation.id,bytes:await fs.readFile(join(source,'fixture.txt'))});
+    history.push({id,type:history.length?'incremental':'full',chain:history[0]?.id??id});
+    points.set(generation.id,history);
    }else{
-    assert.equal(operation,'restore');await fs.mkdir(destination);await fs.writeFile(join(destination,'fixture.txt'),files.get(time));
+    assert.equal(operation,'restore');assert.equal(files.get(time).generationId,generation.id);await fs.mkdir(destination);await fs.writeFile(join(destination,'fixture.txt'),files.get(time).bytes);
    }
    return {completed:true};
   }};
   return createWorkflow({store:createStore({stateDir:join(root,name)}),tempDir:join(root,name+'-temp'),engine,shares,fileOps});
  }
- await verifyTakeover({install,decodeConfigPackage,uid:1000,grant,target:entity('duplicity',{location:{kind:'native',url:'s3://fixture/test'}})});
- assert.equal(points.length,3);
+ const evidence=await verifyTakeover({install,decodeConfigPackage,uid:1000,grant,target:entity('duplicity',{location:{kind:'native',url:'s3://fixture/test'}})});
+ assert.equal(files.size,5);assert.equal(points.size,2);assert.equal(evidence.restored.length,5);
+ assert.deepEqual(evidence.generations.map(g=>g.points.map(p=>p.type)),[['full','incremental'],['full','incremental','incremental']]);
 });
