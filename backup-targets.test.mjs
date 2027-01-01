@@ -208,3 +208,53 @@ test('a self-config generation cannot publish a blob missing authenticated encry
   await assert.rejects(targets.write(download,raw,f.ctx),{code:'incompatible_processor'});
   assert.equal((await targets.write(download,f.blob,f.ctx)).kind,'download');
 });
+
+test('Duplicity uses the frozen Remote even when the matching live endpoint changes before CLI startup',async t=>{
+  const f=await setup(t),cli=join(f.root,'cli'),trace=join(f.root,'trace');
+  const target=entity('duplicity',{location:{kind:'rclone',remote:'cloud',path:'bucket/prefix'}});
+  const {createRcloneConfig}=await import('./backup-rclone.mjs');
+  const rcloneConfig=createRcloneConfig({directory:join(f.root,'state')});
+  t.after(()=>rcloneConfig.close());
+  const initial=await rcloneConfig.list();
+  const saved=await rcloneConfig.saveRemote('cloud',{create:true,expectedRevision:initial.revision,
+    fields:{type:'s3',endpoint:'https://old.example.test',secret_access_key:'FROZEN'}});
+  f.ctx.generation.remoteConfig=(await rcloneConfig.selected('cloud')).config;
+  await fs.writeFile(cli,'#!'+process.execPath+'\n'+`
+    import fs from 'node:fs';
+    fs.copyFileSync(process.env.RCLONE_CONFIG,${JSON.stringify(trace)});
+  `,{mode:0o700});
+  const engine=createEngine({cliPath:cli,workDir:join(f.root,'engine'),rclonePaths:['/usr/bin/true']});
+  t.after(()=>engine.stop());
+  const run=engine.run;
+  engine.run=async args=>{
+    await rcloneConfig.saveRemote('cloud',{expectedRevision:saved.revision,
+      fields:{endpoint:'https://new.example.test',secret_access_key:'CHANGED'}});
+    return run(args);
+  };
+  const targets=subject.createTargets({engine,rcloneConfig});
+  await targets.write(target,privateData('repository-plan',{input:f.files,settings:duplicity().ext}),f.ctx);
+  assert.match((await rcloneConfig.selected('cloud')).config,/new\.example\.test/);
+  assert.equal(await fs.readFile(trace,'utf8'),f.ctx.generation.remoteConfig);
+});
+
+test('native SFTP enforces strict host checks for every accepted spelling of the protocol',async t=>{
+  const f=await setup(t),cli=join(f.root,'cli'),trace=join(f.root,'trace');
+  await fs.writeFile(cli,'#!'+process.execPath+'\n'+`
+    import fs from 'node:fs';
+    fs.appendFileSync(${JSON.stringify(trace)},JSON.stringify({args:process.argv.slice(2),pin:fs.readFileSync(process.env.HOME+'/.ssh/known_hosts','utf8')})+'\\n');
+  `,{mode:0o700});
+  const engine=createEngine({cliPath:cli,workDir:join(f.root,'engine')});
+  t.after(()=>engine.stop());
+  const targets=subject.createTargets({engine});
+  for(const url of ['SFTP://nas.example/data','  sftp://nas.example/data','sFtP://nas.example/data']){
+    const location={kind:'native',url,credentials:{username:'backup',knownHosts:'nas.example ssh-ed25519 PIN',password:'PRIVATE'}};
+    await targets.write(entity('duplicity',{location}),privateData('repository-plan',{input:f.files,settings:duplicity().ext}),f.ctx);
+  }
+  const records=(await fs.readFile(trace,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.equal(records.length,3);
+  for(const {args,pin} of records){
+    assert.ok(args.includes('--ssh-options=-oStrictHostKeyChecking=yes'));
+    assert.equal(pin,'nas.example ssh-ed25519 PIN\n');
+    assert.doesNotMatch(JSON.stringify(args),/PRIVATE|PIN/);
+  }
+});

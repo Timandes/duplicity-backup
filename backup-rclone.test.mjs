@@ -28,7 +28,12 @@ test('imports standard config into one persistent private file and never returns
  const result=await imported(manager);assert.equal(result.remotes[0].name,'cloud');assert.equal(result.remotes[0].fields.endpoint,'https://old.example.test');assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
  assert.match(await fs.readFile(join(directory,'rclone.conf'),'utf8'),/secret_access_key = PRIVATE/);assert.equal((await fs.stat(join(directory,'rclone.conf'))).mode&0o777,0o600);
  const again=createRcloneConfig({directory});t.after(()=>again.close());assert.equal((await again.list()).remotes[0].name,'cloud');
- const target={kind:'rclone',remote:'cloud',path:'archive',config:(await manager.selected('cloud')).config};assert.equal(await manager.runtimePath(target),join(directory,'rclone.conf'));
+ const target={remote:'cloud',config:(await manager.selected('cloud')).config};
+ await manager.importConfig({config:'[other]\ntype=s3\nsecret_access_key=OTHER',names:['other'],expectedRevision:result.revision});
+ const frozen=await manager.runtimePath(target);
+ assert.notEqual(frozen,join(directory,'rclone.conf'));
+ assert.equal(await fs.readFile(frozen,'utf8'),target.config);
+ assert.equal((await fs.stat(frozen)).mode&0o777,0o600);
 });
 test('merge retains other remotes, rejects stale revisions and requires explicit conflict replacement',async t=>{
  const {manager}=await fixture(t);await imported(manager);const before=await manager.list();

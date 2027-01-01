@@ -126,11 +126,18 @@ export function createRcloneConfig({directory,obscure}={}){
    }
    if(bindings.length)await write(current.sections);return bindings;
   }),
-  async runtimePath(target){
-   const current=await read(),fields=current.sections.get(target.remote),stored=normalizeFields(parseRclone(target.config,target.remote).sections.get(target.remote));
-   if(fields&&inspect(target.remote,fields).ready&&serializeRclone(new Map([[target.remote,fields]]))===serializeRclone(new Map([[target.remote,stored]])))return file;
-   try{await privateDirectory(join(root(),'rclone-history'));const content=await materialize(new Map([[target.remote,stored]])),basename=digest(content)+'.conf',path=join(root(),'rclone-history',basename);
-    try{if(await readPrivate(path)!==content)storage();}catch(e){if(e.code!=='ENOENT')throw e;await atomic(path,content);}return join(directory,'rclone-history',basename);
+  async runtimePath({remote,config}){
+   // The CLI opens this path after admission. Even a currently identical
+   // live section may be replaced before that open, so never pass the main file.
+   const {sections}=parseRclone(config,remote);
+   if(sections.size!==1)fail('invalid_rclone_config');
+   try{
+    await initialize();await checkRoot();
+    await privateDirectory(join(root(),'rclone-history'));
+    const content=await materialize(sections),basename=digest(content)+'.conf',path=join(root(),'rclone-history',basename);
+    try{if(await readPrivate(path)!==content)storage();}catch(e){if(e.code!=='ENOENT')throw e;await atomic(path,content);}
+    await checkRoot();
+    return join(directory,'rclone-history',basename);
    }catch(e){if(e.code==='storage_unavailable')throw e;storage();}
   },
   async close(){if(closed)return;await Promise.allSettled([...browses]);closed=true;await queue;try{await opening;}catch{}await handle?.close();handle=null;},
