@@ -281,14 +281,14 @@ try{
   await runner.getByRole('button',{name:'下载文件'}).waitFor();
   const durable=await flow.createTarget(1000,entity('file',{location:{kind:'native',url:'s3://fixture/schedule'}}));
   const repeat=await flow.createTask(1000,taskBody(task.ext.sources[0].sourceId,task.processorId,durable.id,{type:'export-config',name:'旧窗口定时导出'}));
-  await flow.saveSchedule(1000,repeat.id,{schedule:{mode:'cron',timeZone:'UTC',expression:'0 0 * * *',enabled:true},expectedRevision:repeat.revision});
+  const scheduledRepeat=await flow.saveSchedule(1000,repeat.id,{schedule:{mode:'cron',timeZone:'UTC',expression:'0 0 * * *',enabled:true},expectedRevision:repeat.revision});
   const packageRun=await runTask(flow,1000,task);
   const {file:stored}=await flow.readDownload(1000,packageRun.result.downloadToken);
   const fork=await decodeConfigPackage(await stored.readFile(),password).finally(()=>stored.close());
   // Idle windows miss the entire maintenance interval. The imported
   // fork deliberately collides on ID, revision and generation.
-  const idle=await context.newPage(),draft=await context.newPage(),mixed=await context.newPage(),planner=await context.newPage();
-  for(const tab of [idle,draft,mixed,planner]){
+  const idle=await context.newPage(),draft=await context.newPage(),mixed=await context.newPage(),planner=await context.newPage(),writer=await context.newPage();
+  for(const tab of [idle,draft,mixed,planner,writer]){
    tab.setDefaultTimeout(7000);tab.on('pageerror',e=>errors.push(e.message));
    await tab.goto(url);await tab.getByRole('button',{name:'配置快照',exact:true}).waitFor();
   }
@@ -302,14 +302,68 @@ try{
   const partial=mixed.waitForResponse(r=>r.url().endsWith('/settings'));
   const split=mixed.waitForRequest(r=>r.url().endsWith('/settings'));
   await press(mixed,'刷新共享授权');await split;
+  // Hold the post-write refresh until the instance changes. Its success
+  // callback must not open a schedule for a task from the previous catalog.
+  await press(writer,'设置');await press(writer,'导出配置');
+  await writer.locator('select[name=targetId]').selectOption(durable.id);
+  await writer.getByLabel('加密口令',{exact:true}).fill(password);
+  await writer.getByLabel('确认口令',{exact:true}).fill(password);
+  await writer.route('**/api/status',async route=>{await resume.promise;await route.continue();},{times:1});
+  const refreshing=writer.waitForRequest(r=>r.url().endsWith('/api/status'));
+  await press(writer,'创建并设置计划');await refreshing;
+  await writer.locator('.panel').waitFor({state:'detached'});
+  assert.equal((await flow.tasks()).length,fork.tasks.length+1);
+
+  // Keep both catalog views polling through real maintenance. After the
+  // user discards a stale draft, a fresh operation uses the new instance.
+  engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});
+  engine.testRclone=async()=>{};
+  const blocking=pointGate={started:Promise.withResolvers(),release:Promise.withResolvers()};
+  engine.runFile=async({operation})=>{
+   assert.equal(operation,'list');blocking.started.resolve();await blocking.release.promise;return [];
+  };
+  const active=flow.points(1000,repeat.id,{expectedRevision:scheduledRepeat.revision}).catch(error=>{
+   if(error.code!=='operation_interrupted')throw error;
+  });
+  const tester=await context.newPage(),reader=await context.newPage();
+  await Promise.race([blocking.started.promise,active.then(()=>{throw Error('file listing did not start');})]);
+  for(const tab of [tester,reader]){
+   tab.setDefaultTimeout(7000);tab.on('pageerror',e=>errors.push(e.message));
+   await tab.goto(url);await tab.getByRole('button',{name:repeat.name,exact:true}).waitFor();
+  }
+  await press(tester,'备份目标');await press(tester,durable.name);await press(tester,'编辑目标');
+  await tester.getByLabel('目标名称',{exact:true}).fill('旧目标草稿');
+  await press(reader,repeat.name);await press(reader,'恢复点与恢复');await press(reader,'保留策略');
+  await reader.getByLabel('保留规则',{exact:true}).selectOption('files');
   fork.tasks[0].name='完全相同版本的新配置';
   const {uploadId}=await flow.uploadConfig(1000,await encodeConfigPackage(fork,password));
   const {token}=await flow.previewConfig(1000,{uploadId,password});
   await flow.applyConfig(1000,{token});
+  try{for(const tab of [tester,reader])await tab.getByText('正在核对导入状态',{exact:true}).waitFor();}
+  finally{blocking.release.resolve();pointGate=null;await active;}
   for(let i=0;i<200&&(await flow.configImportStatus(1000)).operation.state==='running';i++)await new Promise(resolve=>setTimeout(resolve,25));
   assert.equal((await flow.configImportStatus(1000)).operation.state,'succeeded');
   resume.resolve();
   assert.equal((await partial).status(),409,'split catalog refresh must be conditional');
+  await writer.getByText(/应用配置已切换/).waitFor();
+  assert.equal(await writer.getByRole('form',{name:'定时设置'}).count(),0,'no stale schedule panel after a committed write');
+  assert.ok(await writer.getByRole('button',{name:'导出配置',exact:true}).isVisible());
+  const currentInstance=(await flow.status()).configurationInstance;
+  async function discardThenRead(tab,label,suffix){
+   await tab.locator('.panel').getByText(/草稿.*重新打开/).first().waitFor();
+   await press(tab,label);
+   const response=tab.waitForResponse(r=>r.url().endsWith(suffix),{timeout:3000}).catch(()=>null);
+   await press(tab,'放弃修改');
+   const result=await response;
+   return [result?.status(),result?.request().headers()['x-db-instance']];
+  }
+  assert.deepEqual(await Promise.all([
+   discardThenRead(tester,'测试连接','/targets/'+durable.id+'/test'),
+   discardThenRead(reader,'读取恢复点','/tasks/'+repeat.id+'/points')
+  ]),[[200,currentInstance],[200,currentInstance]]);
+  assert.equal(await writer.locator('.panel').count(),0,'the completed form must not become a stale draft');
+  await tester.getByText('目标读取成功').waitFor();
+  await reader.getByText('此仓库代次还没有恢复点').waitFor();
   await mixed.getByRole('button',{name:'放弃旧并发设置'}).waitFor();
   assert.equal(await mixed.getByLabel('定时执行并发',{exact:true}).inputValue(),'7');
   assert.ok(await mixed.getByRole('button',{name:'保存调度设置'}).isDisabled());
@@ -334,7 +388,27 @@ try{
   await press(idle,'立即导出');await press(idle,'开始导出');
   await idle.getByRole('button',{name:'下载文件'}).waitFor();
   assert.equal((await flow.runs(task.id)).length,1);
-  assert.deepEqual(errors,[]);console.log('PASS canonical UI: empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile, concurrent import, filtered empty state, archive bounds, S3 token removal, idle execute/schedule conflicts, coherent refresh and stale drafts');
+  // A committed form must not become a retry button after a failed read.
+  await press(idle,'设置');await press(idle,'导出配置');
+  const once='刷新失败时仅导出一次',writes=[];
+  idle.on('request',r=>{if(r.method()==='POST'&&/\/(tasks|execute)$/.test(r.url()))writes.push(r.url());});
+  await idle.getByLabel('任务名称',{exact:true}).fill(once);
+  await idle.getByLabel('加密口令',{exact:true}).fill(password);
+  await idle.getByLabel('确认口令',{exact:true}).fill(password);
+  await idle.route('**/api/settings',route=>route.fulfill({status:503,json:{error:'storage_unavailable'}}),{times:1});
+  await press(idle,'创建并执行');
+  await idle.getByRole('status').filter({hasText:'刷新失败'}).waitFor();
+  const submitAgain=idle.getByRole('button',{name:'创建并执行'});
+  if(await submitAgain.isVisible()&&await submitAgain.isEnabled())await submitAgain.click();
+  await idle.locator('.panel').waitFor({state:'hidden'});
+  assert.equal(writes.length,2,'expected exactly one creation and one execution');
+  const created=(await flow.tasks()).filter(row=>row.name===once);
+  assert.equal(created.length,1);assert.equal((await flow.runs(created[0].id)).length,1);
+  await idle.getByRole('status').filter({hasText:/已提交.*刷新失败/}).waitFor();
+  await press(idle,'刷新共享授权');await idle.getByText('已刷新共享授权与任务状态。').waitFor();
+  await press(idle,'备份任务');
+  await idle.getByRole('button',{name:once,exact:true}).waitFor();
+  assert.deepEqual(errors,[]);console.log('PASS canonical UI: empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile, concurrent import, filtered empty state, archive bounds, S3 token removal, idle execute/schedule conflicts, coherent refresh, committed form lifecycle and stale draft discard');
  }
 }finally{
  pointGate?.release.resolve();await browser?.close();await new Promise(resolve=>server.close(resolve));await flow.close();await fs.rm(root,{recursive:true,force:true});
