@@ -54,9 +54,9 @@ test('unexpected probe diagnostics are reduced to a safe public error',async t=>
 test('fnOS gateway and Docker proxy expose guarded standalone tests',async t=>{
  const f=await fixture(t),app=createGatewayApp({workflow:f.flow}),server=http.createServer(app),socket=join(f.root,'gateway.sock');await new Promise(r=>server.listen(socket,r));
  const proxy=await startProxy({socketPath:socket,uid:1000,host:'127.0.0.1',port:0});t.after(async()=>{await proxy.close();await new Promise(r=>server.close(r));});
- const origin='http://127.0.0.1:'+proxy.server.address().port,base=origin+PREFIX+'/api/';const status=await fetch(base+'status'),csrf=status.headers.get('X-DB-CSRF');
+ const origin='http://127.0.0.1:'+proxy.server.address().port,base=origin+PREFIX+'/api/';const status=await fetch(base+'status'),csrf=status.headers.get('X-DB-CSRF'),instance=(await status.json()).configurationInstance;
  const post=headers=>fetch(base+'rclone/remotes/cloud/test',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,...headers},body:JSON.stringify({expectedRevision:f.revision,path:'bucket'})});
  assert.equal((await post({})).status,403);assert.equal(f.calls.length,0);
- const result=await post({'X-DB-CSRF':csrf});assert.equal(result.status,200);assert.equal((await result.json()).path,'bucket');assert.equal(f.calls.length,1);
+ const result=await post({'X-DB-CSRF':csrf,'X-DB-Instance':instance});assert.equal(result.status,200);assert.equal((await result.json()).path,'bucket');assert.equal(f.calls.length,1);
  const direct=await new Promise(resolve=>http.get({socketPath:socket,path:PREFIX+'/api/status'},res=>{res.resume();resolve(res.statusCode);}));assert.equal(direct,401);
 });

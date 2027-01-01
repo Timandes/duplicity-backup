@@ -1,3 +1,4 @@
+import {copyService} from './test-fixtures/service.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -22,7 +23,7 @@ test('uninstall requires explicit confirmation, exact lifecycle and verified per
 test('confirmed uninstall clears only app contents after successful stop and reinstallation starts empty',linux,async t=>{
  const f=await fixture(t),{uninstallApplication}=await import('./backup-lifecycle.mjs');
  const workflow=join(f.env.TRIM_PKGVAR,'workflow');await fs.mkdir(workflow,{mode:0o700});
- for(const n of ['workflow.sqlite','workflow.sqlite-journal','tasks.json.migrated','cache','private.log'])await fs.writeFile(join(workflow,n),'synthetic',{mode:0o600});
+ for(const n of ['backup.sqlite','backup.sqlite-journal','rclone.conf','cache','private.log'])await fs.writeFile(join(workflow,n),'synthetic',{mode:0o600});
  await fs.symlink(f.outside,join(f.env.TRIM_PKGVAR,'outside-link'));let stopped=false;
  await uninstallApplication({env:f.env,mappingBase:f.base,helperPath:resolve('bin/db-cleanup'),stopService:async()=>{stopped=true;}});assert(stopped);
  for(const key of ['TRIM_PKGVAR','TRIM_PKGETC','TRIM_PKGHOME','TRIM_PKGTMP'])assert.deepEqual(await fs.readdir(f.env[key]),[]);
@@ -43,7 +44,7 @@ test('actual packaged init and callback honor cancellation, stop and retained-va
  // Relocate only dependency/mapping constants inside the isolated fixture copy;
  // production has no test path or environment bypass.
  let module=await fs.readFile('backup-lifecycle.mjs','utf8');module=module.replace("mappingBase='/var/apps'",'mappingBase='+JSON.stringify(f.base));await fs.writeFile(join(target,'server/backup-lifecycle.mjs'),module);
- await fs.copyFile('backup-service.mjs',join(target,'server/backup-service.mjs'));for(const file of ['backup-processes.mjs','backup-model.mjs','backup-rclone-schema.mjs','backup-rclone-identity.mjs','backup-rclone-format.mjs','backup-rclone-dependencies.mjs','backup-target-fields.mjs'])await fs.copyFile(file,join(target,'server',file));
+ await copyService(target);
  await fs.copyFile('bin/db-cleanup',join(target,'server/bin/db-cleanup'));
  for(const name of ['main','uninstall_init','uninstall_callback']){let script=await fs.readFile('packages/duplicity-backup/cmd/'+name,'utf8');script=script.replaceAll('/var/apps/nodejs_v22/target/bin/node',process.execPath).replaceAll('/var/apps/duplicity-backup/var',join(f.app,'var'));await fs.writeFile(join(metadata,name),script,{mode:0o700});}
  const env={PATH:process.env.PATH,...f.env};

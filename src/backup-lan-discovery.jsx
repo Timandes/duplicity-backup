@@ -1,14 +1,14 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {request,message} from './backup-api.mjs';
+import {message} from './backup-api.mjs';
 import {ErrorBox,RequiredMark,Time} from './backup-ui.jsx';
 import {scanInputView} from './backup-lan-view.mjs';
 
 const activeJob=job=>job&&['discovering','scanning','stopping'].includes(job.status);
 const warningText={discovery_no_interface:'未找到可用的自动发现接口，已继续网段扫描。',discovery_multicast_unavailable:'服务公告不可达，已继续网段扫描。',discovery_probe_failed:'部分地址探测失败，请核对网络后重试。',discovery_failed:'扫描未完成，已保留已有结果。'};
 const sources=row=>row.sources.map(s=>({mdns:'自动发现',wsd:'自动发现',scan:'网段扫描'}[s])).filter((s,i,a)=>a.indexOf(s)===i).join(' · ');
-export function RcloneLanDiscovery({active,busy,onDirty,onSelect,onIdentityError}){
+export function RcloneLanDiscovery({request,active,busy,onDirty,onSelect,onIdentityError}){
  const [defaults,setDefaults]=useState(null),[scan,setScan]=useState({job:null,previous:null}),[cidr,setCidr]=useState(''),[port,setPort]=useState('445');
- const [loading,setLoading]=useState(false),[mutating,setMutating]=useState(false),[error,setError]=useState(''),[selected,setSelected]=useState('');
+ const [loading,setLoading]=useState(true),[mutating,setMutating]=useState(false),[error,setError]=useState(''),[selected,setSelected]=useState('');
  const [operationError,setOperationError]=useState('');
  const inputDirty=useRef(false),loaded=useRef(false),epoch=useRef(0),alive=useRef(true),lock=useRef(false),buttons=useRef([]),callbacks=useRef({});callbacks.current={onDirty,onSelect,onIdentityError};
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;epoch.current++;};},[]);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
 export async function checkRcloneCompositionUi({page,workflow,root}){
- await workflow.createTarget(1000,{name:'图直接目标',kind:'rclone',remote:'base_remote',path:'backup'});await workflow.createTarget(1000,{name:'图间接目标',kind:'rclone',remote:'crypt_remote',path:'backup'});
+ await workflow.createTarget(1000,{name:'图直接目标',type:'duplicity',ext:{schemaVersion:1,location:{kind:'rclone',remote:'base_remote',path:'backup'}}});await workflow.createTarget(1000,{name:'图间接目标',type:'duplicity',ext:{schemaVersion:1,location:{kind:'rclone',remote:'crypt_remote',path:'backup'}}});
  await page.getByRole('button',{name:'备份目标',exact:true}).click();await page.getByRole('button',{name:'刷新 Remote',exact:true}).click();
  const open=page.getByRole('button',{name:'Remote 依赖图',exact:true});await open.click();
  const dialog=page.getByRole('dialog',{name:'Remote 依赖图',exact:true});await dialog.waitFor();

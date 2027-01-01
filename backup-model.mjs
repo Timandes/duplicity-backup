@@ -1,79 +1,21 @@
+import {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings} from './backup-entity-validation.mjs';
+export {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings};
+import {parseSchedule} from './backup-schedule.mjs';
 import {inspectRcloneSection} from './backup-rclone-schema.mjs';
-import {rcloneDataIdentity,refreshRcloneCredentials} from './backup-rclone-identity.mjs';
-import {parseRemoteReferences} from './backup-rclone-dependencies.mjs';
-import {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
+import {parseRcloneFile} from './backup-rclone-format.mjs';
 import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
-import {fail,keys,text,relativePath,remoteDirectoryPath,optionalName,defaultTargetName} from './backup-target-fields.mjs';
-export {fail,keys,text,relativePath,remoteDirectoryPath,optionalName,defaultTargetName} from './backup-target-fields.mjs';
 export function parseRclone(config,remote,{allowIncomplete=false}={}){
- if(typeof config!=='string'||Buffer.byteLength(config)>65536||/[\x00\r]/.test(config))fail('invalid_rclone_config');
+ if(typeof config!=='string'||Buffer.byteLength(config)>65536||!config.isWellFormed()||/[\x00\r]/.test(config))fail('invalid_rclone_config');
  const sections=parseRcloneFile(config);
  if(!sections.size||!sections.has(remote))fail('invalid_rclone_config');
  for(const [name,fields] of sections){const status=inspectRcloneSection(name,fields);if(!status.importable||!allowIncomplete&&!status.ready)fail('invalid_rclone_config');}
  selectRcloneClosure(sections,remote,{requireReady:!allowIncomplete});
  return {config,remotes:[...sections.keys()],sections};
 }
-export function parseTarget(body,old){
- keys(body,['name','kind','shareId','path','url','credentials','remote','config','expectedRevision']);
- const suppliedName=optionalName(body.name),kind=body.kind;
- const named=target=>({...target,name:suppliedName||defaultTargetName(target)});
- if(kind==='local')return named({kind,shareId:text(body.shareId,{max:100}),path:relativePath(body.path??'')});
- if(kind==='rclone'){
-  if(typeof body.remote!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(body.remote))fail('invalid_target');
-  const {config,remotes}=parseRclone(body.config||old?.config,body.remote);
-  return named({kind,remote:body.remote,path:remoteDirectoryPath(body.path??''),config,remotes});
- }
- if(kind!=='native')fail('invalid_target');
- const raw=text(body.url);if(/[?#]/.test(raw)||raw.includes('..')||raw.includes('\\')||/%(?:2e|2f|5c)/i.test(raw))fail('invalid_target');
- let url;try{url=new URL(raw);}catch{fail('invalid_target');}
- if(!['s3:','sftp:','webdavs:'].includes(url.protocol)||!url.hostname||url.username||url.password||url.hash||url.search)fail('invalid_target');
- const supplied=body.credentials??{};
- const allowed=url.protocol==='s3:'?['accessKey','secretKey','sessionToken']:url.protocol==='sftp:'?['username','password','knownHosts']:['username','password'];
- keys(supplied,allowed);const credentials={};
- for(const key of allowed){const value=supplied[key]??(old?.url===raw?old?.credentials?.[key]:undefined);if(value!==undefined)credentials[key]=text(value,{max:key==='knownHosts'?16384:4096});}
- if(url.protocol==='sftp:'&&(!credentials.knownHosts||!credentials.username))fail('invalid_target');
- return named({kind,url:raw.replace(/\/$/,''),credentials});
-}
-export function publicTarget(target){const {credentials,config,rcloneManaged,...safe}=target;return {...safe,credentialConfigured:target.kind==='local'||target.kind==='rclone'&&!!config||target.kind==='native'&&!!credentials,remotes:target.remotes};}
-export function sameRcloneConnection(a,b){return a?.kind==='rclone'&&b?.kind==='rclone'&&a.remote===b.remote&&JSON.stringify(rcloneDataIdentity(a.config,a.remote))===JSON.stringify(rcloneDataIdentity(b.config,b.remote));}
-export function renameRcloneRemote(target,remote){
- const sections=parseRclone(target.config,target.remote).sections;
- if(remote!==target.remote&&sections.has(remote))fail('rclone_conflict',409);
- const renamed=new Map();
- const quote=value=>/[ "]/.test(value)?'"'+value.replaceAll('"','""')+'"':value;
- for(const [name,original] of sections){const fields={...original},refs=parseRemoteReferences(fields.type,fields);
-  if(refs.some(ref=>ref.name===target.remote)){
-   const values=refs.map(ref=>(ref.mount===undefined?'':ref.mount+'=')+(ref.name===target.remote?remote:ref.name)+':'+ref.path+ref.flags.map(flag=>':'+flag).join(''));
-   fields[refs[0].field]=refs[0].field==='remote'?values[0]:values.map(quote).join(' ');
-  }
-  renamed.set(name===target.remote?remote:name,fields);
- }
- return {...target,remote,config:serializeRclone(renamed),remotes:[...renamed.keys()].sort(),rcloneManaged:true};
-}
-export function rotateRcloneSecrets(historical,current,{sections}={}){
- // Private persisted snapshots may come from an older oversized rotation. Parse
- // those for repair, but never return or persist an oversized replacement.
- const saved=parseRcloneFile(historical.config,{maxBytes:Infinity}),fresh=sections??parseRclone(current.config,current.remote).sections;
- selectRcloneClosure(saved,historical.remote,{maxBytes:Infinity});
- const config=serializeRclone(refreshRcloneCredentials(saved,fresh));
- if(Buffer.byteLength(config)>65536)fail('rclone_snapshot_too_large');
- parseRclone(config,historical.remote);return {...historical,config};
-}
-export function targetIdentity(target){
- if(target.kind==='local')return JSON.stringify([target.kind,target.shareId,target.path]);
- if(target.kind==='rclone')return JSON.stringify([target.kind,target.remote,target.path,rcloneDataIdentity(target.config,target.remote)]);
- return JSON.stringify([target.kind,target.url,target.credentials?.username]);
-}
-export function parseOptions(body={},old={}){
- keys(body,['encryption','compression','volumeSize','fullIfOlderThan','passphrase'],'invalid_options');
- const result={encryption:body.encryption??false,compression:body.compression??true,volumeSize:body.volumeSize??200,fullIfOlderThan:body.fullIfOlderThan??'1W'};
- if(typeof result.encryption!=='boolean'||typeof result.compression!=='boolean'||!Number.isInteger(result.volumeSize)||result.volumeSize<1||result.volumeSize>1024||!/^([1-9]\d{0,2})[DWMY]$/.test(result.fullIfOlderThan))fail('invalid_options');
- result.passphrase=result.encryption?text(body.passphrase||old.passphrase,{max:4096,code:'credential_missing'}):'';return result;
-}
 export function parseRetention(value={mode:'all'}){
  keys(value,['mode','count','age'],'invalid_retention');
  if(value.mode==='all'&&Object.keys(value).length===1)return {mode:'all'};
- if(value.mode==='chains'&&Object.keys(value).length===2&&Number.isSafeInteger(value.count)&&value.count>=1&&value.count<=2147483647)return {mode:'chains',count:value.count};
+ if(['chains','files'].includes(value.mode)&&Object.keys(value).length===2&&Number.isSafeInteger(value.count)&&value.count>=1&&value.count<=2147483647)return {mode:value.mode,count:value.count};
  if(value.mode==='age'&&Object.keys(value).length===2&&typeof value.age==='string'&&/^[1-9]\d{0,2}[DWMY]$/.test(value.age))return {mode:'age',age:value.age};
  fail('invalid_retention');
 }
@@ -82,17 +24,168 @@ export function parseExecution(value={timeoutSeconds:21600,overlapPolicy:'skip'}
  if(!Number.isSafeInteger(value.timeoutSeconds)||value.timeoutSeconds<1||value.timeoutSeconds>604800||!['skip','replace'].includes(value.overlapPolicy))fail('invalid_execution');
  return {...value};
 }
-export function parseTask(body,old){
- keys(body,['name','type','shareId','source','targetId','options','config','execution','retention','expectedRevision'],'invalid_task');
- const type=body.type??old?.type??'backup';if(!['backup','restore'].includes(type)||old&&old.type!==type)fail('invalid_task');
- const name=optionalName(body.name,{code:'invalid_task'});if(!name)fail('invalid_task');
- const common={name,type,targetId:text(body.targetId,{max:100,code:'invalid_task'}),execution:parseExecution(body.execution??old?.execution)};
- if(type==='restore'){
-  if(body.options!==undefined||body.retention!==undefined)fail('invalid_task');
-  const c=body.config;keys(c,['sourceTaskId','generationId','point','shareId','destination'],'invalid_task');
-  if(!/^\d{8}T\d{6}Z$/.test(c.point??''))fail('snapshot_not_allowed');
-  return {...common,config:{sourceTaskId:text(c.sourceTaskId),generationId:text(c.generationId),point:c.point,shareId:text(c.shareId),destination:relativePath(c.destination,{empty:false})}};
- }
- return {...common,shareId:text(body.shareId,{max:100,code:'invalid_task'}),source:relativePath(body.source??''),options:parseOptions(body.options??old?.options,old?.options),retention:parseRetention(body.retention??old?.retention)};
+
+function definition(body,code,extra=[]){
+ keys(body,['name','type','ext','expectedRevision',...extra],code);
+ const name=optionalName(body.name,{code});
+ if(!name&&code!=='invalid_target')fail(code);
+ if(body.ext?.schemaVersion!==1)fail(code);
+ return {name,type:body.type,ext:body.ext};
 }
-export function publicOptions(options){const {passphrase,...rest}=options;return {...rest,passphraseConfigured:!!passphrase};}
+function fields(ext,allowed,code){
+ keys(ext,['schemaVersion',...allowed],code);
+}
+const share=id=>text(id,{max:100,code:'invalid_share'});
+export function parseSource(body){
+ const code='invalid_source',source=definition(body,code),{type,ext}=source;
+ switch(type){
+  case 'directory':
+   fields(ext,['shareId','path'],code);share(ext.shareId);relativePath(ext.path);break;
+  case 'file':{
+   fields(ext,['input'],code);
+   const input=ext.input;
+   if(input?.kind==='shared-file'){
+    keys(input,['kind','shareId','path'],code);share(input.shareId);relativePath(input.path,{empty:false});
+   }else if(input?.kind==='upload'){
+    keys(input,['kind','uploadId'],code);parseId(input.uploadId,code);
+   }else fail(code);
+   break;
+  }
+  case 'self-config':
+   fields(ext,['scope'],code);if(ext.scope!=='complete-takeover')fail(code);break;
+  case 'duplicity-point':
+   fields(ext,['sourceTaskId','generationId','point'],code);
+   parseId(ext.sourceTaskId,code);parseId(ext.generationId,code);
+   if(typeof ext.point!=='string'||!/^\d{8}T\d{6}Z$/.test(ext.point))fail('snapshot_not_allowed');
+   break;
+  default:fail(code);
+ }
+ return structuredClone(source);
+}
+export function publicSource(source){return structuredClone(source);}
+
+function credential(value){
+ text(value,{max:4096,code:'credential_missing'});
+ if(Buffer.byteLength(value)>4096)fail('credential_missing');
+ return value;
+}
+export function parseProcessor(body,old){
+ const code='invalid_processor',processor=structuredClone(definition(body,code)),{type,ext}=processor;
+ const previous=old?.type===type?old.ext:undefined;
+ switch(type){
+  case 'nop':fields(ext,[],code);break;
+  case 'archive':
+   fields(ext,['format','direction'],code);
+   if(ext.format!=='json'||!['pack','unpack'].includes(ext.direction))fail(code);break;
+  case 'compression':
+   fields(ext,['algorithm','direction','level'],code);
+   if(ext.algorithm!=='gzip'||!['compress','decompress'].includes(ext.direction))fail(code);
+   if(ext.level!==undefined&&(ext.direction!=='compress'||!Number.isInteger(ext.level)||ext.level<0||ext.level>9))fail(code);
+   break;
+  case 'encryption':
+   fields(ext,['format','direction','credential'],code);
+   if(ext.format!=='aes-256-gcm'||!['encrypt','decrypt'].includes(ext.direction))fail(code);
+   ext.credential=credential(ext.credential??previous?.credential);break;
+  case 'chain':{
+   fields(ext,['nodes'],code);
+   if(!Array.isArray(ext.nodes)||!ext.nodes.length)fail(code);
+   if(ext.nodes.length>64)fail('processor_limit');
+   const seen=new Set();
+   for(const node of ext.nodes){
+    keys(node,['nodeId','processorId'],code);parseId(node.processorId,code);parseId(node.nodeId,code);
+    if(seen.has(node.nodeId))fail(code);seen.add(node.nodeId);
+   }
+   break;
+  }
+  case 'duplicity':{
+   fields(ext,['mode','compression','volumeSizeMiB','fullIfOlderThan','encryption'],code);
+   if(!['full-only','full-and-incremental'].includes(ext.mode)||typeof ext.compression!=='boolean'
+     ||!Number.isInteger(ext.volumeSizeMiB)||ext.volumeSizeMiB<1||ext.volumeSizeMiB>1024
+     ||typeof ext.fullIfOlderThan!=='string'||!/^([1-9]\d{0,2})[DWMY]$/.test(ext.fullIfOlderThan))fail(code);
+   const encryption=ext.encryption;
+   keys(encryption,encryption?.enabled?['enabled','credential']:['enabled'],code);
+   if(typeof encryption.enabled!=='boolean')fail(code);
+   if(encryption.enabled)encryption.credential=credential(encryption.credential??previous?.encryption?.credential);
+   break;
+  }
+  case 'configuration-validation':
+   fields(ext,['purpose'],code);if(ext.purpose!=='import')fail(code);break;
+  default:fail(code);
+ }
+ return processor;
+}
+export function publicProcessor(value){
+ const {type,ext}=value;
+ if(type==='chain')return {...value,ext:{...ext,nodes:ext.nodes.map(n=>n.processor?{...n,processor:publicProcessor(n.processor)}:{...n})}};
+ if(type==='encryption'){
+  const {credential,...rest}=ext;
+  return {...value,ext:{...rest,credentialConfigured:!!credential}};
+ }
+ if(type==='duplicity'&&ext.encryption.enabled)return {...value,ext:{...ext,encryption:{enabled:true,credentialConfigured:!!ext.encryption.credential}}};
+ return structuredClone(value);
+}
+
+function location(input,previous){
+ const {kind}=input??{};
+ if(kind==='local'){
+  keys(input,['kind','shareId','path']);return {kind,shareId:share(input.shareId),path:relativePath(input.path)};
+ }
+ if(kind==='rclone'){
+  keys(input,['kind','remote','path']);
+  if(typeof input.remote!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(input.remote))fail('invalid_target');
+  return {kind,remote:input.remote,path:remoteDirectoryPath(input.path)};
+ }
+ if(kind!=='native')fail('invalid_target');
+ keys(input,['kind','url','credentials']);
+ const raw=text(input.url).replace(/\/+$/,'');
+ if(/[?#]/.test(raw)||raw.includes('..')||raw.includes('\\')||/%(?:2e|2f|5c)/i.test(raw))fail('invalid_target');
+ let url;try{url=new URL(raw);}catch{fail('invalid_target');}
+ if(!['s3:','sftp:','webdavs:'].includes(url.protocol)||!url.hostname||url.username||url.password||url.hash||url.search)fail('invalid_target');
+ const supplied=input.credentials??{},allowed=url.protocol==='s3:'?['accessKey','secretKey','sessionToken']:url.protocol==='sftp:'?['username','password','knownHosts']:['username','password'];
+ keys(supplied,allowed);
+ const reuse=previous?.url===raw&&(!supplied.username||supplied.username===previous.credentials.username);
+ const credentials={};
+ for(const key of allowed){
+  // Null is a command on a matching S3 edit, never a stored credential.
+  if(key==='sessionToken'&&reuse&&supplied[key]===null)continue;
+  const value=supplied[key]===undefined&&reuse?previous.credentials[key]:supplied[key];
+  if(value!==undefined)credentials[key]=text(value,{max:key==='knownHosts'?16384:4096});
+ }
+ if(url.protocol==='sftp:'&&(!credentials.knownHosts||!credentials.username))fail('invalid_target');
+ return {kind,url:raw,credentials};
+}
+export function parseTarget(body,old){
+ const code='invalid_target',target=structuredClone(definition(body,code)),{ext,type}=target;
+ switch(type){
+  case 'file':case 'duplicity':
+   fields(ext,['location'],code);ext.location=location(ext.location,old?.ext.location);break;
+  case 'directory':
+   fields(ext,['shareId','path','mode'],code);share(ext.shareId);relativePath(ext.path,{empty:false});
+   if(ext.mode!=='create-new')fail(code);break;
+  case 'download':
+   fields(ext,['fileName'],code);if(relativePath(ext.fileName,{empty:false}).includes('/'))fail(code);break;
+  case 'application-config':
+   fields(ext,['mode','scheduling'],code);if(ext.mode!=='replace'||ext.scheduling!=='paused')fail(code);break;
+  default:fail(code);
+ }
+ target.name ||= defaultTargetName(target);
+ return target;
+}
+export function publicTarget(target){
+ const safe=structuredClone(target),loc=safe.ext.location;
+ if(loc?.kind==='native'){
+  loc.credentialConfigured=!!Object.keys(loc.credentials).length;
+  delete loc.credentials;
+ }
+ return safe;
+}
+export function parseTask(body,old){
+ const code='invalid_task',task=definition(body,code,['processorId','targetId','execution','retention','schedule']);
+ if(!['backup','restore','export-config','import-config'].includes(task.type)||old&&old.type!==task.type)fail(code);
+ fields(task.ext,['sources'],code);
+ task.ext={schemaVersion:1,sources:parseBindings(task.ext.sources)};
+ const schedule=body.schedule===undefined?old?.schedule??null:body.schedule;
+ if(schedule!==null&&!schedule?.mode)fail('invalid_schedule');
+ return {...task,processorId:parseId(body.processorId,code),targetId:parseId(body.targetId,code),schedule:parseSchedule(schedule),
+  execution:parseExecution(body.execution===undefined?old?.execution:body.execution),retention:parseRetention(body.retention===undefined?old?.retention:body.retention)};
+}

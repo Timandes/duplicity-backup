@@ -80,3 +80,18 @@ test('independent rclone probe does not require a working duplicity CLI',async t
  const engine=createEngine({cliPath:join(dir,'missing-duplicity'),workDir:join(dir,'work'),rclonePaths:['/usr/bin/true']});t.after(async()=>{await engine.stop();await fs.rm(dir,{recursive:true,force:true});});
  await engine.testRclone({remote:'cloud',path:'',config:await fs.readFile(config,'utf8')});await engine.stop();await assert.rejects(engine.testRclone({remote:'cloud',config:await fs.readFile(config,'utf8')}),{code:'operation_interrupted'});
 });
+
+test('managed file operations honor their own deadline, registry and permanent shutdown',async t=>{
+ const {dir}=await fixture(t,'');
+ const engine=createEngine({workDir:join(dir,'direct'),rclonePaths:['/usr/bin/true']});
+ t.after(()=>engine.stop());
+ const args={operation:'list',remote:'cloud',path:'bucket/artifacts/task/gen',config:'[cloud]\ntype=s3',deadlineAt:Date.now()+10000};
+ await assert.rejects(engine.runFile({...args,operation:'purge'}),{code:'invalid_operation'});
+ await assert.rejects(engine.runFile({...args,deadlineAt:0}),{code:'cli_timeout'});
+ await assert.rejects(engine.runFile({...args,path:'../elsewhere'}),{code:'invalid_path'});
+ await assert.rejects(engine.runFile({...args,config:'[cloud]\ntype=s3\n[other]\ntype=s3'}),{code:'invalid_rclone_config'});
+ await assert.rejects(engine.runFile({...args,config:'[cloud]\ntype=webdav\nurl=http://unsafe.test'}),{code:'invalid_rclone_config'});
+ await assert.rejects(engine.runFile(args),{code:'invalid_collections'}); // zero exit, no JSON
+ await engine.stop();
+ await assert.rejects(engine.runFile(args),{code:'operation_interrupted'});
+});

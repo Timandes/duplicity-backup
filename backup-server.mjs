@@ -1,8 +1,10 @@
 import express from 'express';
 import {fileURLToPath} from 'node:url';
 const app=express();
-app.get('/api/status',(_req,res)=>res.json({readOnly:true,duplicity:{state:'preview'},rclone:{state:'preview'},scheduling:{available:false}}));
-for(const path of ['tasks','targets','shares'])app.get('/api/'+path,(_req,res)=>res.json([]));
+app.get('/api/status',(_req,res)=>res.json({configurationInstance:'preview',readOnly:true,duplicity:{state:'preview'},rclone:{state:'preview'},scheduling:{available:false}}));
+for(const path of ['tasks','targets','shares','sources','processors'])app.get('/api/'+path,(_req,res)=>res.json([]));
+app.get('/api/config/import/status',(_req,res)=>res.json({operation:null}));
+app.get('/api/settings',(_req,res)=>res.json({scheduledConcurrency:2}));
 app.get('/api/rclone/remotes',(_req,res)=>res.json({remotes:[],revision:'',configPath:'只读预览'}));
 app.use('/api',(_req,res)=>res.status(403).json({error:'read_only'}));
 app.use(express.static(fileURLToPath(new URL('./dist-web',import.meta.url))));

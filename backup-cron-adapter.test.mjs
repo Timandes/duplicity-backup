@@ -95,7 +95,7 @@ test('unavailable_rules_and_invalid_engine_contract_fail_explicitly', async () =
     assert.equal(schedule.enabled, true);
     assert.equal(cron.getTasks().size, baseline);
     assert.equal(adapter.next(null, Date.now()), null);
-    assert.equal(adapter.next({ enabled: false }, Date.now()), null);
+    assert.equal(adapter.next({ ...schedule, enabled: false }, Date.now()), null);
     assert.throws(() => adapter.next(cronSchedule('* * * * *'), NaN), { code: 'schedule_unavailable' });
   } finally { adapter.close(); }
   assert.throws(() => adapter.next(cronSchedule('* * * * *'), Date.now()), { code: 'schedule_unavailable' });

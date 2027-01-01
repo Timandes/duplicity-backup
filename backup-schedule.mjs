@@ -1,7 +1,6 @@
 import cron from 'node-cron';
 import { createCronAdapter } from './backup-cron-adapter.mjs';
 
-const MINUTE = 60_000;
 const validZones=new Set(),nextCache=new Map();
 function invalid() {
   return Object.assign(new Error('Invalid schedule.'), { code: 'invalid_schedule', status: 400 });
@@ -20,14 +19,6 @@ function zone(value) {
 export function parseSchedule(value) {
   if (value === null) return null;
   if (!object(value) || typeof value.enabled !== 'boolean') throw invalid();
-  // Narrow v1 bridge for store/workflow until the unified Task migration lands.
-  if (!('mode' in value)) {
-    if (!only(value, ['enabled', 'time', 'timeZone'])) throw invalid();
-    if (!value.enabled && Reflect.ownKeys(value).length === 1) return { enabled: false };
-    if (!validTime(value.time)) throw invalid();
-    zone(value.timeZone);
-    return value.enabled ? { enabled: true, time: value.time, timeZone: value.timeZone } : { enabled: false };
-  }
   if (!only(value, ['enabled', 'mode', 'timeZone', 'simple', 'expression'])) throw invalid();
   const result = { enabled: value.enabled, mode: value.mode, timeZone: zone(value.timeZone) };
   if (value.mode === 'cron') {
@@ -56,10 +47,10 @@ export function parseSchedule(value) {
 /** Compile only simple settings; advanced expressions retain framework syntax. */
 export function compileSchedule(value) {
   const schedule = parseSchedule(value);
-  if (!schedule || (!schedule.mode && !schedule.time)) throw invalid();
+  if (!schedule) throw invalid();
   const timeZone = schedule.timeZone;
   if (schedule.mode === 'cron') return { expression: schedule.expression, timeZone };
-  const simple = schedule.simple ?? { frequency: 'daily', time: schedule.time };
+  const simple = schedule.simple;
   const [hour, minute] = simple.time.split(':').map(Number);
   const day = simple.frequency === 'monthly' ? (simple.monthDay === 'last' ? 'L' : simple.monthDay) : '*';
   const weekDay = simple.frequency === 'weekly' ? simple.weekDays.map(value => value % 7).join(',') : '*';
@@ -75,7 +66,7 @@ function instant(value) {
   return milliseconds;
 }
 
-/** Temporary v1 API; all calendar interpretation delegates to the cron adapter. */
+/** Return the next enabled occurrence using the shared cron adapter. */
 export function nextOccurrence(value, after) {
   const schedule = parseSchedule(value);
   if (!schedule?.enabled) return null;
@@ -84,16 +75,4 @@ export function nextOccurrence(value, after) {
   const adapter = createCronAdapter();
   try { const next=adapter.next(schedule,ms);if(nextCache.size>=512)nextCache.delete(nextCache.keys().next().value);nextCache.set(key,{after:ms,next});return new Date(next).toISOString(); }
   finally { adapter.close(); }
-}
-
-/** Temporary legacy workflow admission window, not a second calendar engine. */
-export function dueDecision({ nextRunAt, now, busy = false }) {
-  if (typeof busy !== 'boolean') throw invalid();
-  const current = instant(now);
-  if (nextRunAt === null || nextRunAt === undefined) return 'wait';
-  const scheduled = typeof nextRunAt === 'string' ? Date.parse(nextRunAt) : nextRunAt;
-  const delay = current - instant(scheduled);
-  if (delay < 0) return 'wait';
-  if (delay >= MINUTE) return 'missed';
-  return busy ? 'blocked' : 'run';
 }

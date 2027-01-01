@@ -30,7 +30,7 @@ function sanitize(error) {
 }
 
 export function assertRelative(value, { allowEmpty = false } = {}) {
-  if (typeof value !== 'string' || /[\\:\p{Cc}]/u.test(value)) throw failure('invalid_path');
+  if (typeof value !== 'string' || !value.isWellFormed() || /[\\:\p{Cc}]/u.test(value)) throw failure('invalid_path');
   if (value === '' && allowEmpty) return value;
   if (value === '' || value.split('/').some((part) => part === '' || part === '.' || part === '..' || part.startsWith('-'))) {
     throw failure('invalid_path');
@@ -135,7 +135,7 @@ function checkFile(stat) {
   if (!stat.isFile() || stat.nlink !== 1) throw failure('unsafe_path');
 }
 
-async function copyFile(sourceParent, destinationParent, name, authorize, count, signal) {
+async function copyFile(sourceParent, destinationParent, name, authorize, count, signal, outputName = name) {
   const source = await fs.open(anchored(sourceParent, name), FILE_FLAGS);
   let destination;
   try {
@@ -143,7 +143,7 @@ async function copyFile(sourceParent, destinationParent, name, authorize, count,
     checkFile(initial);
     await authorizeHandle(source, 'read', authorize);
     await ensureSpace(anchored(destinationParent));
-    destination = await fs.open(anchored(destinationParent, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    destination = await fs.open(anchored(destinationParent, outputName), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     await destination.chmod(0o600);
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let remaining=0;
@@ -162,6 +162,7 @@ async function copyFile(sourceParent, destinationParent, name, authorize, count,
       }
     }
     checkFile(await source.stat());
+    await authorizeHandle(source, 'read', authorize);
     count.files++;
   } finally {
     if (destination) await destination.close();
@@ -199,6 +200,27 @@ async function copyDirectory(source, destination, authorize, count, signal) {
   }
 }
 
+export async function stageFile(rootPath, relative, stagePath, authorize, {signal}={}) {
+  let root, parent, stage;
+  try {
+    requirePlatformAndAuthorization(authorize);
+    const parts = assertRelative(relative).split('/');
+    const name = parts.pop();
+    root = await openAbsoluteDirectory(rootPath);
+    parent = await walkDirectory(root, parts.join('/'));
+    await authorizeHandle(parent, 'read', authorize);
+    checkFile(await fs.lstat(anchored(parent, name)));
+    stage = await openAbsoluteDirectory(stagePath);
+    const count = { files: 0, bytes: 0 };
+    await copyFile(parent, stage, name, authorize, count, signal, 'data');
+    return { sourcePath: path.join(stagePath, 'data'), ...count };
+  } catch (error) {
+    throw sanitize(error);
+  } finally {
+    for (const handle of [stage, parent, root]) if (handle) await handle.close();
+  }
+}
+
 export async function stageSource(rootPath, relative, stagePath, authorize, {signal}={}) {
   let root;
   let source;
@@ -222,9 +244,9 @@ export async function stageSource(rootPath, relative, stagePath, authorize, {sig
   }
 }
 
-async function atomicPublish(publishPath, privateParent, sourceName, parent, targetName) {
+async function atomicPublish(publishPath, privateParent, sourceName, parent, targetName, file = false) {
   const exitCode = await new Promise((resolve, reject) => {
-    const child = spawn(publishPath, [sourceName, targetName], {
+    const child = spawn(publishPath, [...(file ? ['--file'] : []), sourceName, targetName], {
       stdio: ['ignore', 'ignore', 'ignore', 'ignore', privateParent.fd, parent.fd],
       timeout: 5000,
       killSignal: 'SIGKILL',
@@ -233,6 +255,7 @@ async function atomicPublish(publishPath, privateParent, sourceName, parent, tar
     child.once('error', reject);
     child.once('close', (code) => resolve(code));
   });
+  if (exitCode === null) throw failure('publication_uncertain');
   if (exitCode === 17) throw failure('target_exists');
   if (exitCode === 18) throw failure('cross_filesystem');
   if (exitCode === 28) throw failure('insufficient_space');
@@ -396,12 +419,18 @@ export async function publishRestore(rootPath, relative, restoredPath, authorize
   }
 }
 
+function checkNamespace(taskId,generationId) {
+  for (const id of [taskId,generationId]) {
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$/.test(id)) throw failure('invalid_path');
+  }
+}
+
 /** Pin each local repository component; the CLI receives the final FD as FD4. */
 export async function openLocalRepository(rootPath, relative, taskId, generationId, authorize,{create=false}={}){
  let current;
  try{
   requirePlatformAndAuthorization(authorize);assertRelative(relative,{allowEmpty:true});
-  if(!/^[a-zA-Z0-9-]+$/.test(taskId)||!/^[a-zA-Z0-9-]+$/.test(generationId))throw failure('invalid_path');
+  checkNamespace(taskId,generationId);
   current=await openAbsoluteDirectory(rootPath);await authorizeHandle(current,create?'write':'read',authorize);
   const base=relative.split('/').filter(Boolean),parts=[...base,'tasks',taskId,'generations',generationId];let index=0;
   for(const part of parts){
@@ -424,4 +453,140 @@ export async function preflightRestore(rootPath,relative,authorize){
  let root,parent;
  try{requirePlatformAndAuthorization(authorize);assertRelative(relative);const parts=relative.split('/'),name=parts.pop();root=await openAbsoluteDirectory(rootPath);parent=await walkDirectory(root,parts.join('/'));await authorizeHandle(parent,'write',authorize);const found=await fs.lstat(anchored(parent,name)).catch(e=>{if(e.code!=='ENOENT')throw e;});if(found)throw failure('target_exists');return {parentPath:await fs.readlink(anchored(parent))};}
  catch(e){throw sanitize(e);}finally{await parent?.close();await root?.close();}
+}
+
+// A target-private sibling of tasks/, pinned for the entire operation. Copy
+// into this directory even on EXDEV so the final rename is always local.
+export async function openArtifactDirectory(rootPath, relative, taskId, generationId, authorize, {
+  create = false, write = false, signal,
+  publishPath = fileURLToPath(new URL('./bin/db-publish', import.meta.url)),
+} = {}) {
+  requirePlatformAndAuthorization(authorize);
+  assertRelative(relative, {allowEmpty:true});
+  checkNamespace(taskId,generationId);
+  const base = relative.split('/').filter(Boolean);
+  const parts = [...base, 'artifacts', taskId, generationId];
+  const access = write || create ? 'write' : 'read';
+  let current, expected = rootPath;
+  function checkPrivate(st, directory) {
+    if (st.uid !== process.geteuid() || (st.mode & 0o7777) !== (directory ? 0o700 : 0o600)) throw failure('unsafe_path');
+    if (!directory) checkFile(st);
+  }
+  async function check(handle, canonical, mode) {
+    if (signal?.aborted) throw failure('operation_interrupted');
+    if (await fs.readlink(anchored(handle)) !== canonical) throw failure('unsafe_path');
+    await authorizeHandle(handle, mode, authorize);
+    if (await fs.readlink(anchored(handle)) !== canonical) throw failure('unsafe_path');
+    if (signal?.aborted) throw failure('operation_interrupted');
+  }
+  try {
+    current = await openAbsoluteDirectory(rootPath);
+    for (const [index,part] of parts.entries()) {
+      await check(current,expected,access);
+      let made = false;
+      if (create) {
+        try { await fs.mkdir(anchored(current,part),{mode:0o700}); made = true; }
+        catch (error) { if (error.code !== 'EEXIST') throw error; }
+      }
+      const next = await openDirectoryAt(current,part,DIRECTORY_FLAGS);
+      await current.close();
+      current = next;
+      expected = path.join(expected,part);
+      if (made) {
+        const created = await current.stat();
+        if (created.uid !== process.geteuid() || (created.mode & 0o077) !== 0) throw failure('unsafe_path');
+        await current.chmod(0o700);
+      }
+      if (index >= base.length) checkPrivate(await current.stat(),true);
+    }
+    await check(current,expected,access);
+  } catch (error) {
+    await current?.close();
+    if (!create && error.code === 'ENOENT') return null;
+    throw sanitize(error);
+  }
+  const entry = name => {
+    if (assertRelative(name).includes('/')) throw failure('invalid_path');
+    return anchored(current,name);
+  };
+  async function verify(mode) {
+    if (mode === 'write' && access !== 'write') throw failure('authorization_required');
+    await check(current,expected,mode);
+    checkPrivate(await current.stat(),true);
+  }
+  function metadata(name,stat) {
+    checkPrivate(stat,false);
+    return {name,size:stat.size,identity:[stat.dev,stat.ino,stat.ctimeMs].join(':')};
+  }
+  async function confirm(info) {
+    const stat = await fs.lstat(entry(info.name));
+    if (metadata(info.name,stat).identity !== info.identity || stat.size !== info.size) throw failure('unsafe_path');
+  }
+  return {
+    close: () => current.close(),
+    async list() {
+      try {
+        await verify('read');
+        const result = [];
+        for (const item of await fs.readdir(anchored(current),{withFileTypes:true})) {
+          if (!item.isFile() || !/^[a-zA-Z0-9_.-]+$/.test(item.name) || item.name.startsWith('-')) continue;
+          const stat = await fs.lstat(entry(item.name));
+          if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.geteuid() || (stat.mode & 0o7777) !== 0o600) continue;
+          result.push(metadata(item.name,stat));
+        }
+        await verify('read');
+        return result;
+      } catch (error) { throw sanitize(error); }
+    },
+    async read(info, consume) {
+      let file;
+      try {
+        await verify('read');
+        await confirm(info);
+        file = await fs.open(entry(info.name),FILE_FLAGS);
+        if (metadata(info.name,await file.stat()).identity !== info.identity) throw failure('unsafe_path');
+        await check(file,path.join(expected,info.name),'read');
+        const result = await consume(file.createReadStream({autoClose:false}));
+        await check(file,path.join(expected,info.name),'read');
+        await confirm(info);
+        return result;
+      } catch (error) { throw sanitize(error); }
+      finally { await file?.close(); }
+    },
+    async publish(name,source) {
+      const stage = '.stage-'+randomUUID()+'.partial';
+      let parent;
+      try {
+        entry(name);
+        await verify('write');
+        parent = await openAbsoluteDirectory(path.dirname(source));
+        checkPrivate(await parent.stat(),true);
+        const sourceName = assertRelative(path.basename(source));
+        checkPrivate(await fs.lstat(anchored(parent,sourceName)),false);
+        await copyFile(parent,current,sourceName,async actual=>{
+          if (actual !== source) throw failure('unsafe_path');
+        },{files:0,bytes:0},signal,stage);
+        await verify('write');
+        await atomicPublish(publishPath,current,stage,current,name,true);
+      } catch (error) { throw sanitize(error); }
+      finally {
+        await parent?.close();
+        await fs.unlink(entry(stage)).catch(()=>{});
+      }
+    },
+    async remove(info) {
+      let file;
+      try {
+        await verify('write');
+        await confirm(info);
+        file = await fs.open(entry(info.name),FILE_FLAGS);
+        if (metadata(info.name,await file.stat()).identity !== info.identity) throw failure('unsafe_path');
+        await check(file,path.join(expected,info.name),'write');
+        await verify('write');
+        await confirm(info);
+        await fs.unlink(entry(info.name));
+      } catch (error) { throw sanitize(error); }
+      finally { await file?.close(); }
+    },
+  };
 }

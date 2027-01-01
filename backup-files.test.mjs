@@ -46,7 +46,7 @@ async function hashes(root) {
 
 test('relative paths reject traversal, CLI hazards, malformed segments and control characters', () => {
   assert.equal(typeof subject.assertRelative, 'function', 'relative path validation is missing');
-  for (const value of ['', '/', '/absolute', '.', '..', '../escape', 'a/../b', 'a/./b', 'a//b', 'a/', 'a\\b', 'a:b', '-argument', 'a/--flag', 'a\0b', 'a\nb', 'a\x7fb', 'a\x85b', null, 42]) {
+  for (const value of ['', '/', '/absolute', '.', '..', '../escape', 'a/../b', 'a/./b', 'a//b', 'a/', 'a\\b', 'a:b', '-argument', 'a/--flag', 'a\0b', 'a\nb', 'a\x7fb', 'a\x85b', 'photos/\ud800', null, 42]) {
     assert.throws(() => subject.assertRelative(value), errorCode('invalid_path', 400), JSON.stringify(value));
   }
   assert.equal(subject.assertRelative('', { allowEmpty: true }), '');
@@ -556,4 +556,95 @@ test('NAS config import pins paths, checks live ACLs and rejects unsafe or overs
  await fs.link(file,path.join(root,'hard'));await assert.rejects(readImportFile(root,'rclone.conf',async()=>{}),{code:'unsafe_path'});await fs.unlink(path.join(root,'hard'));
  await fs.writeFile(file,Buffer.alloc(65537));await assert.rejects(readImportFile(root,'rclone.conf',async()=>{}),{code:'size_limit'});
  await assert.rejects(readImportFile(root,'../outside',async()=>{}),{code:'invalid_path'});
+});
+
+test('single-file staging uses the same fail-closed platform boundary as directory staging', {skip:linux}, async () => {
+  assert.equal(typeof subject.stageFile, 'function');
+  await assert.rejects(subject.stageFile('/tmp/share','file','/tmp/stage',permit),errorCode('platform_unsupported',503));
+});
+
+test('single-file staging pins a regular file, checks its ACL twice and copies no siblings', {skip:!linux}, async t => {
+  const {share,stage}=await fixture(t);
+  await twoFiles(share);
+  const calls=[];
+  const result=await subject.stageFile(share,'nested/two.bin',stage,async(name,access)=>calls.push([name,access]));
+  assert.deepEqual(result,{sourcePath:path.join(stage,'data'),files:1,bytes:6});
+  assert.deepEqual(await fs.readdir(stage),['data']);
+  assert.deepEqual(await fs.readFile(result.sourcePath),Buffer.from([0,1,2,127,128,255]));
+  assert.equal((await fs.stat(result.sourcePath)).mode&0o777,0o600);
+  assert.ok(calls.filter(([name,access])=>name===path.join(share,'nested/two.bin')&&access==='read').length>=2);
+});
+
+test('single-file staging rejects ACL revocation, traversal, links and special files', {skip:!linux,timeout:5000}, async t=>{
+  const {share,stage}=await fixture(t);
+  await twoFiles(share);
+  await fs.symlink(path.join(share,'nested'),path.join(share,'alias'));
+  await fs.symlink(path.join(share,'one.txt'),path.join(share,'link'));
+  await fs.link(path.join(share,'one.txt'),path.join(share,'hard'));
+  execFileSync('mkfifo',[path.join(share,'pipe')]);
+  for(const name of ['alias/two.bin','link','hard','pipe','nested']){
+    await assert.rejects(subject.stageFile(share,name,stage,permit),errorCode('unsafe_path',400));
+  }
+  await assert.rejects(subject.stageFile(share,'../outside',stage,permit),errorCode('invalid_path',400));
+  let reads=0;
+  await assert.rejects(subject.stageFile(share,'nested/two.bin',stage,async name=>{
+    if(name.endsWith('/two.bin')&&++reads>1)throw Error('revoked');
+  }),errorCode('authorization_required',403));
+});
+
+test('artifact directory requires Linux pinned descriptors', {skip:linux}, async()=>{
+  await assert.rejects(subject.openArtifactDirectory('/share','','t','g',permit),errorCode('platform_unsupported',503));
+});
+
+test('private artifact directory publishes without overwrite and guards inode, ACL and deletion', {skip:!linux}, async t=>{
+  const {share,stage}=await fixture(t);
+  const source=path.join(stage,'blob');
+  await fs.writeFile(source,'contents',{mode:0o600});
+  let allowed=true;
+  const dir=await subject.openArtifactDirectory(share,'archive','task_1','generation',async()=>{
+    if(!allowed)throw Error('revoked');
+  },{create:true,write:true});
+  t.after(()=>dir.close());
+  const name='record.bin',output=path.join(share,'archive/artifacts/task_1/generation',name);
+  await dir.publish(name,source);
+  assert.equal(await fs.readFile(output,'utf8'),'contents');
+  assert.equal((await fs.stat(output)).mode&0o777,0o600);
+  await fs.writeFile(source,'replacement');
+  await assert.rejects(dir.publish(name,source),errorCode('target_exists',409));
+  await assert.rejects(dir.publish('../outside',source),errorCode('invalid_path',400));
+  const [info]=await dir.list();
+  assert.equal(info.name,name);
+  assert.equal(info.size,8);
+  allowed=false;
+  await assert.rejects(dir.publish('other.bin',source),errorCode('authorization_required',403));
+  await assert.rejects(dir.remove(info),errorCode('authorization_required',403));
+  allowed=true;
+  await fs.rename(output,output+'.other');
+  await fs.symlink(source,output);
+  await assert.rejects(dir.remove(info));
+  assert.equal(await fs.readFile(source,'utf8'),'replacement');
+  assert.equal(await fs.readFile(output+'.other','utf8'),'contents');
+  await fs.chmod(path.dirname(output),0o755);
+  await assert.rejects(subject.openArtifactDirectory(share,'archive','task_1','generation',permit),errorCode('unsafe_path',400));
+});
+
+test('artifact removal checks current file ACL even with a writable parent', {skip:!linux}, async t=>{
+  const {share,stage}=await fixture(t);
+  const source=path.join(stage,'blob');
+  await fs.writeFile(source,'contents',{mode:0o600});
+  const dir=await subject.openArtifactDirectory(share,'','task','generation',async(actual,access)=>{
+    if(actual.endsWith('/file.bin')&&access==='write')throw Error('revoked');
+  },{create:true});
+  t.after(()=>dir.close());
+  await dir.publish('file.bin',source);
+  const [info]=await dir.list();
+  await assert.rejects(dir.remove(info),errorCode('authorization_required',403));
+  assert.equal((await dir.list()).length,1);
+});
+
+test('local repository accepts canonical task and generation identifiers with underscores',{skip:!linux},async t=>{
+  const {share}=await fixture(t);
+  const repo=await subject.openLocalRepository(share,'','a_task','a_generation',permit,{create:true});
+  try{assert.equal(repo.path,path.join(share,'tasks/a_task/generations/a_generation'));}
+  finally{await repo.close();}
 });

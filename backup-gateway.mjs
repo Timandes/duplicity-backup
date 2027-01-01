@@ -1,4 +1,7 @@
 import express from 'express';
+import {pipeline} from 'node:stream/promises';
+import {keys,fail,relativePath} from './backup-model.mjs';
+import {packageLimit} from './backup-config-package.mjs';
 import {randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import fs from 'node:fs/promises';
@@ -29,48 +32,88 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
   if(req.headersDistinct?.['sec-fetch-site']&&single(req,'sec-fetch-site')!=='same-origin')valid=false;
   if(!valid||typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||!timingSafeEqual(Buffer.from(token,'hex'),csrf(req)))return res.status(403).json({error:'same_origin_required'});next();
  });
+ app.use(PREFIX+'/api',(req,_res,next)=>{
+  const unbound=req.method==='GET'&&!req.headersDistinct['x-db-instance'];
+  req.api=unbound?api:api.forInstance(single(req,'x-db-instance'));
+  next();
+ });
+ let uploading=false;
+ app.post(PREFIX+'/api/config/import/upload',async(req,res)=>{
+  if(single(req,'content-type')?.toLowerCase()!=='application/octet-stream'||req.headersDistinct['content-encoding'])fail('invalid_package',415);
+  if(Number(single(req,'content-length'))>packageLimit)fail('size_limit',413);
+  if(uploading)fail('operation_busy',409);
+  uploading=true;
+  try{
+   const chunks=[];let size=0;
+   for await(const chunk of req.iterator({destroyOnReturn:false})){
+    size+=chunk.length;
+    if(size>packageLimit){res.set('Connection','close');fail('size_limit',413);}
+    chunks.push(chunk);
+   }
+   res.json(await req.api.uploadConfig(req.uid,Buffer.concat(chunks,size)));
+  }finally{uploading=false;}
+ });
  app.use(PREFIX+'/api',express.json({limit:'128kb',strict:true}));
  const action=fn=>async(req,res,next)=>{const controller=new AbortController();const cancel=()=>controller.abort();res.once('close',cancel);req.operationSignal=controller.signal;try{const result=await fn(req);if(!controller.signal.aborted)res.json(result);}catch(e){if(!controller.signal.aborted)next(e);}finally{res.removeListener('close',cancel);}};
- for(const [path,fn] of [['shares',r=>api.listShares(r.uid)],['targets',()=>api.targets()],['tasks',()=>api.tasks()],['tasks/:id/generations',r=>api.generations(r.params.id)],['tasks/:id/runs',r=>api.runs(r.params.id)]])app.get(PREFIX+'/api/'+path,action(fn));
- app.post(PREFIX+'/api/targets',action(r=>api.createTarget(r.uid,r.body)));
- app.put(PREFIX+'/api/targets/:id',action(r=>api.updateTarget(r.uid,r.params.id,r.body)));
- app.delete(PREFIX+'/api/targets/:id',action(r=>api.deleteTarget(r.uid,r.params.id,r.body)));
- app.post(PREFIX+'/api/targets/:id/test',action(r=>api.testTarget(r.uid,r.params.id,r.body,r.operationSignal)));
- app.get(PREFIX+'/api/rclone/remotes',action(()=>api.rcloneRemotes()));
- app.get(PREFIX+'/api/rclone/discovery/defaults',action(()=>api.discoveryDefaults()));
- app.get(PREFIX+'/api/rclone/discovery',action(()=>api.discoveryCurrent()));
- app.post(PREFIX+'/api/rclone/discovery',action(r=>api.startDiscovery(r.uid,r.body)));
- app.post(PREFIX+'/api/rclone/discovery/stop',action(r=>api.stopDiscovery(r.uid,r.body)));
- app.post(PREFIX+'/api/rclone/remotes/:name/directories',action(r=>api.browseRclone(r.uid,r.params.name,r.body,r.operationSignal)));
- app.post(PREFIX+'/api/rclone/remotes/:name/test',action(r=>api.testRclone(r.uid,r.params.name,r.body,r.operationSignal)));
- app.get(PREFIX+'/api/rclone/personal',action(r=>api.personalRclone(r.uid)));
- app.post(PREFIX+'/api/rclone/import/preview',action(r=>api.previewRclone(r.uid,r.body)));
- app.post(PREFIX+'/api/rclone/import',action(r=>api.importRclone(r.uid,r.body)));
- app.post(PREFIX+'/api/rclone/remotes',action(r=>{const {name,...body}=r.body;return api.saveRclone(r.uid,name,{...body,create:true});}));
- app.put(PREFIX+'/api/rclone/remotes/:name',action(r=>api.saveRclone(r.uid,r.params.name,r.body)));
- app.delete(PREFIX+'/api/rclone/remotes/:name',action(r=>api.deleteRclone(r.uid,r.params.name,r.body)));
- app.get(PREFIX+'/api/settings',action(()=>api.settings()));
- app.put(PREFIX+'/api/settings',action(r=>api.saveSettings(r.uid,r.body)));
- app.get(PREFIX+'/api/scheduling',action(()=>api.scheduling()));
- app.post(PREFIX+'/api/schedule/preview',action(r=>api.previewSchedule(r.uid,r.body)));
- app.put(PREFIX+'/api/tasks/:id/settings',action(r=>api.saveTaskSettings(r.uid,r.params.id,r.body)));
- app.put(PREFIX+'/api/tasks/:id/schedule',action(r=>api.saveSchedule(r.uid,r.params.id,r.body)));
- app.post(PREFIX+'/api/tasks/:id/retention/preview',action(r=>api.previewRetention(r.uid,r.params.id,r.body,r.operationSignal)));
- app.post(PREFIX+'/api/tasks/:id/retention/clean',action(r=>api.cleanRetention(r.uid,r.params.id,r.body,r.operationSignal)));
- app.post(PREFIX+'/api/tasks/:id/execute',action(r=>api.submit(r.uid,r.params.id,r.body)));
- app.post(PREFIX+'/api/tasks/:id/runs/:runId/stop',action(r=>api.stopRun(r.uid,r.params.id,r.params.runId)));
- app.post(PREFIX+'/api/tasks',action(r=>api.createTask(r.uid,r.body)));
- app.put(PREFIX+'/api/tasks/:id',action(r=>api.updateTask(r.uid,r.params.id,r.body)));
- app.delete(PREFIX+'/api/tasks/:id',action(r=>api.deleteTask(r.uid,r.params.id,r.body)));
- app.delete(PREFIX+'/api/tasks/:id/runs/:runId',action(r=>api.deleteRun(r.uid,r.params.id,r.params.runId,r.body)));
- for(const operation of ['backup','points','restore'])app.post(PREFIX+'/api/tasks/:id/'+operation,action(r=>api[operation](r.uid,r.params.id,r.body,r.operationSignal)));
+ for(const [path,fn] of [['shares',r=>r.api.listShares(r.uid)],['tasks/:id/generations',r=>r.api.generations(r.params.id)],['tasks/:id/runs',r=>r.api.runs(r.params.id)]])app.get(PREFIX+'/api/'+path,action(fn));
+ for(const [path,entity] of [['sources','Source'],['processors','Processor'],['targets','Target'],['tasks','Task']]){
+  const route=PREFIX+'/api/'+path;
+  app.get(route,action(r=>r.api[path]()));
+  app.post(route,action(r=>r.api['create'+entity](r.uid,r.body)));
+  app.put(route+'/:id',action(r=>r.api['update'+entity](r.uid,r.params.id,r.body)));
+  app.delete(route+'/:id',action(r=>r.api['delete'+entity](r.uid,r.params.id,r.body)));
+ }
+ app.post(PREFIX+'/api/config/import/preview',action(r=>r.api.previewConfig(r.uid,r.body)));
+ app.post(PREFIX+'/api/config/import/apply',action(r=>r.api.applyConfig(r.uid,r.body)));
+ app.get(PREFIX+'/api/config/import/status',action(r=>api.configImportStatus(r.uid)));
+ app.post(PREFIX+'/api/download',async(req,res)=>{
+  keys(req.body,['token'],'download_not_found');
+  const {file,fileName,size}=await req.api.readDownload(req.uid,req.body.token);
+  try{
+   if(relativePath(fileName,{empty:false}).includes('/'))fail('invalid_path');
+   const encoded=encodeURIComponent(fileName).replace(/[!'()*]/g,ch=>'%'+ch.charCodeAt(0).toString(16).toUpperCase());
+   res.set({'Content-Disposition':`attachment; filename="backup.bin"; filename*=UTF-8''${encoded}`,
+    'Content-Length':String(size),'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff'});
+   await pipeline(file.createReadStream({autoClose:false}),res);
+  }catch(error){
+   if(res.headersSent||res.destroyed)res.destroy();
+   else throw error;
+  }finally{await file.close();}
+ });
+ app.post(PREFIX+'/api/targets/:id/test',action(r=>r.api.testTarget(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.get(PREFIX+'/api/rclone/remotes',action(r=>r.api.rcloneRemotes()));
+ app.get(PREFIX+'/api/rclone/discovery/defaults',action(r=>r.api.discoveryDefaults()));
+ app.get(PREFIX+'/api/rclone/discovery',action(r=>r.api.discoveryCurrent()));
+ app.post(PREFIX+'/api/rclone/discovery',action(r=>r.api.startDiscovery(r.uid,r.body)));
+ app.post(PREFIX+'/api/rclone/discovery/stop',action(r=>r.api.stopDiscovery(r.uid,r.body)));
+ app.post(PREFIX+'/api/rclone/remotes/:name/directories',action(r=>r.api.browseRclone(r.uid,r.params.name,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/rclone/remotes/:name/test',action(r=>r.api.testRclone(r.uid,r.params.name,r.body,r.operationSignal)));
+ app.get(PREFIX+'/api/rclone/personal',action(r=>r.api.personalRclone(r.uid)));
+ app.post(PREFIX+'/api/rclone/import/preview',action(r=>r.api.previewRclone(r.uid,r.body)));
+ app.post(PREFIX+'/api/rclone/import',action(r=>r.api.importRclone(r.uid,r.body)));
+ app.post(PREFIX+'/api/rclone/remotes',action(r=>{const {name,...body}=r.body;return r.api.saveRclone(r.uid,name,{...body,create:true});}));
+ app.put(PREFIX+'/api/rclone/remotes/:name',action(r=>r.api.saveRclone(r.uid,r.params.name,r.body)));
+ app.delete(PREFIX+'/api/rclone/remotes/:name',action(r=>r.api.deleteRclone(r.uid,r.params.name,r.body)));
+ app.get(PREFIX+'/api/settings',action(r=>r.api.settings()));
+ app.put(PREFIX+'/api/settings',action(r=>r.api.saveSettings(r.uid,r.body)));
+ app.get(PREFIX+'/api/scheduling',action(r=>r.api.scheduling()));
+ app.post(PREFIX+'/api/schedule/preview',action(r=>r.api.previewSchedule(r.uid,r.body)));
+ app.put(PREFIX+'/api/tasks/:id/settings',action(r=>r.api.saveTaskSettings(r.uid,r.params.id,r.body)));
+ app.put(PREFIX+'/api/tasks/:id/schedule',action(r=>r.api.saveSchedule(r.uid,r.params.id,r.body)));
+ app.post(PREFIX+'/api/tasks/:id/retention/preview',action(r=>r.api.previewRetention(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/tasks/:id/retention/clean',action(r=>r.api.cleanRetention(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/tasks/:id/execute',action(r=>r.api.submit(r.uid,r.params.id,r.body)));
+ app.post(PREFIX+'/api/tasks/:id/runs/:runId/stop',action(r=>r.api.stopRun(r.uid,r.params.id,r.params.runId)));
+ app.delete(PREFIX+'/api/tasks/:id/runs/:runId',action(r=>r.api.deleteRun(r.uid,r.params.id,r.params.runId,r.body)));
+ app.post(PREFIX+'/api/tasks/:id/points',action(r=>r.api.points(r.uid,r.params.id,r.body,r.operationSignal)));
  app.use(PREFIX,express.static(dist,{index:'index.html',redirect:false}));
- app.use((error,_req,res,_next)=>{const code=typeof error.code==='string'&&/^[a-z][a-z_]+$/.test(error.code)?error.code:error.type==='entity.too.large'?'size_limit':'cli_failed';res.status(error.status>=400&&error.status<=599?error.status:500).json({error:code});});
+ app.use((error,_req,res,_next)=>{if(res.headersSent||res.destroyed)return res.destroy();const code=typeof error.code==='string'&&/^[a-z][a-z_]+$/.test(error.code)?error.code:error.type==='entity.too.large'?'size_limit':'cli_failed';res.status(error.status>=400&&error.status<=599?error.status:500).json({error:code});});
  return app;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  process.umask(0o177);if(process.platform!=='linux'||process.getuid()===0)throw new Error('Requires non-root Linux application account.');
- const state=join(process.env.TRIM_PKGVAR,'workflow'),app=createGatewayApp({stateDir:state,tempDir:join(process.env.TRIM_PKGTMP,'private')}),socket=process.env.DB_GATEWAY_SOCKET??join(process.env.TRIM_APPDEST,'duplicity-backup.sock');
+ const state=join(await fs.realpath(process.env.TRIM_PKGVAR),'workflow'),app=createGatewayApp({stateDir:state,tempDir:join(process.env.TRIM_PKGTMP,'private')}),socket=process.env.DB_GATEWAY_SOCKET??join(process.env.TRIM_APPDEST,'duplicity-backup.sock');
+ await app.locals.workflow.init();
  const server=app.listen(socket,async()=>{await fs.chmod(socket,0o600);});
  const stop=async()=>{server.close();await app.locals.workflow.close();await fs.rm(socket,{force:true});};process.once('SIGTERM',()=>stop().then(()=>process.exit(0)));process.once('SIGINT',()=>stop().then(()=>process.exit(0)));
 }

@@ -4,7 +4,8 @@ import {join,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {fail,relativePath,parseRclone} from './backup-model.mjs';
 import {serializeRclone} from './backup-rclone.mjs';
-import {validRemoteName} from './backup-rclone-schema.mjs';
+import {fileCommand} from './backup-file-transport.mjs';
+import {validRemoteName,rcloneSftpFixed} from './backup-rclone-schema.mjs';
 import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
 import {recordProcess} from './backup-processes.mjs';
 
@@ -21,26 +22,35 @@ function diagnosticCode(message){
 export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath(new URL('./bin/db-cli',import.meta.url)),caFile,timeoutMs=RCLONE_TEST_TIMEOUT}){
  const active=new Set(),pending=new Set();let stopped=false;
  async function privateDir(path){const made=await fs.mkdir(path,{recursive:true,mode:0o700});if(made)await fs.chmod(path,0o700);const s=await fs.lstat(path);if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o700)fail('storage_unavailable',503);return path;}
- async function perform({remote,path='',config,signal}){
-  const deadline=Date.now()+timeoutMs;
+ async function perform(request,file=false){
+  let {remote,path='',config,signal}=request;
+  const deadline=file?request.deadlineAt:Date.now()+timeoutMs;
+  if(!Number.isFinite(deadline))fail('cli_timeout',502);
   const check=()=>{if(stopped||signal?.aborted)fail('operation_interrupted',409);if(Date.now()>=deadline)fail('cli_timeout',502);};
-  check();if(!validRemoteName(remote))fail('invalid_rclone_config');path=rcloneTestPath(path);
-  const parsed=parseRclone(config,remote),sections=selectRcloneClosure(parsed.sections,remote);if(parsed.sections.size!==sections.size)fail('invalid_rclone_config');
+  check();if(!validRemoteName(remote))fail('invalid_rclone_config');const command=file?fileCommand(request):null;
+
+  const parsed=parseRclone(config,remote),sections=selectRcloneClosure(parsed.sections,remote);if(parsed.sections.size!==sections.size)fail('invalid_rclone_config');const fields=sections.get(remote);
+  if(!file&&request.nativeAbsolute===true){
+   if(fields.type!=='sftp'||typeof path!=='string'||!path.startsWith('/'))fail('invalid_path');
+   relativePath(path.slice(1),{empty:false});
+  }else if(!file)path=rcloneTestPath(path);
+  if((file||request.nativeAbsolute===true)&&fields.type==='sftp')Object.assign(fields,rcloneSftpFixed);
   const cli=await findRclone();if(!cli)fail('rclone_unavailable',503);check();
   await privateDir(workDir);const dir=await fs.realpath(await fs.mkdtemp(join(workDir,'probe-')));await fs.chmod(dir,0o700);
   try{
    const home=await privateDir(join(dir,'home')),tmp=await privateDir(join(dir,'tmp'));
    const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home};
-   for(const [name,original] of sections){const fields={...original};if(fields.known_hosts){const hosts=join(dir,'known_hosts-'+name);await fs.writeFile(hosts,fields.known_hosts+'\n',{mode:0o600,flag:'wx'});fields.known_hosts_file=hosts;delete fields.known_hosts;}sections.set(name,fields);}
+   for(const [name,original] of sections){const fields={...original};if((file||request.nativeAbsolute===true)&&fields.type==='sftp')Object.assign(fields,rcloneSftpFixed);if(fields.known_hosts){const hosts=join(dir,'known_hosts-'+name);await fs.writeFile(hosts,fields.known_hosts+'\n',{mode:0o600,flag:'wx'});fields.known_hosts_file=hosts;delete fields.known_hosts;}sections.set(name,fields);}
    const snapshot=join(dir,'rclone.conf');await fs.writeFile(snapshot,serializeRclone(sections),{mode:0o600,flag:'wx'});
-   const args=['lsf','--config',snapshot,'--max-depth','1','--include','**','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
+   const args=command?[...command.args,'--config',snapshot,'--retries','1','--low-level-retries','1','--stats','0','--log-level','ERROR']:['lsf','--config',snapshot,'--max-depth','1','--include','**','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
    if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
-   args.push('--',remote+':'+path);check();
-   await new Promise((resolve,reject)=>{
+   args.push('--',...(command?.operands??[remote+':'+path]));check();
+   return await new Promise((resolve,reject)=>{
     let failure,diagnostic='',starting=Promise.resolve();
-    const child=spawn(launcherPath,[cli,...args],{cwd:dir,env,detached:true,shell:false,stdio:['ignore','ignore','pipe','ignore','ignore','pipe']});
+    const child=spawn(launcherPath,[cli,...args],{cwd:dir,env,detached:true,shell:false,stdio:['ignore',command?.consume?'pipe':'ignore','pipe','ignore','ignore','pipe']});
     const done=new Promise(r=>child.once('close',r));
     const stop=code=>{failure??=code;try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}};
+    const output=command?.consume?.(child.stdout).catch(error=>stop(['size_limit','insufficient_space','invalid_collections'].includes(error.code)?error.code:'cli_failed'));
     const item={done,stop:()=>stop('operation_interrupted')};active.add(item);
     const abort=()=>stop('operation_interrupted');signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted||stopped)abort();
     const timer=setTimeout(()=>stop('cli_timeout'),Math.max(1,deadline-Date.now()));
@@ -54,14 +64,19 @@ export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath
      child.stdio[5].end('G');
     })().catch(()=>stop('cli_failed'));});
     child.once('close',async code=>{
-     clearTimeout(timer);signal?.removeEventListener('abort',abort);await starting;active.delete(item);
-     if(failure||code!==0){const error=failure??diagnosticCode(diagnostic);reject(Object.assign(new Error(error),{code:error,status:error==='operation_interrupted'?409:502}));}else resolve();
+     clearTimeout(timer);signal?.removeEventListener('abort',abort);await starting;const result=await output;active.delete(item);
+     if(failure||code!==0){const error=failure??diagnosticCode(diagnostic);reject(Object.assign(new Error(error),{code:error,status:error==='operation_interrupted'?409:502}));}else {try{resolve(command?.decode?command.decode(result):result);}catch(error){reject(error);}}
     });
    });
   }finally{await fs.rm(dir,{recursive:true,force:true});}
  }
+ function track(args,file){
+  if(stopped)return Promise.reject(Object.assign(new Error('operation_interrupted'),{code:'operation_interrupted',status:409}));
+  const p=perform(args,file);pending.add(p);p.finally(()=>pending.delete(p)).catch(()=>{});return p;
+ }
  return {
-  test(args){if(stopped)return Promise.reject(Object.assign(new Error('operation_interrupted'),{code:'operation_interrupted',status:409}));const p=perform(args);pending.add(p);p.finally(()=>pending.delete(p)).catch(()=>{});return p;},
+  test:args=>track(args,false),
+  runFile:args=>track(args,true),
   async stop(){stopped=true;for(const item of active)item.stop();await Promise.allSettled([...pending]);},
  };
 }

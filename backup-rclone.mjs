@@ -12,7 +12,7 @@ import {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
 export {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
 const inspect=inspectRcloneSection;
 
-export function createRcloneConfig({directory,obscure,beforeWrite}={}){
+export function createRcloneConfig({directory,referenceDirectory=directory,obscure,beforeWrite}={}){
  const file=join(directory,'rclone.conf'),key=randomBytes(32);let opening,handle,pinned,closed=false;
  const good=(s,dir)=>s.uid===process.getuid()&&(s.mode&0o7777)===(dir?0o700:0o600)&&(dir?s.isDirectory():s.isFile()&&s.nlink===1);
  const root=()=>process.platform==='linux'?'/proc/self/fd/'+handle.fd:directory;
@@ -30,7 +30,7 @@ export function createRcloneConfig({directory,obscure,beforeWrite}={}){
  async function initialize(){
   if(closed)storage();if(opening)return opening;
   opening=(async()=>{
-   if(!isAbsolute(directory)||normalize(directory)!==directory||directory==='/')storage();
+   if([directory,referenceDirectory].some(p=>!isAbsolute(p)||normalize(p)!==p||p==='/'))storage();
    await privateDirectory(directory);pinned=await fs.lstat(directory);handle=await fs.open(directory,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);const s=await handle.stat();if(s.ino!==pinned.ino||s.dev!==pinned.dev)storage();
    try{await fs.lstat(join(root(),'rclone.conf'));}catch(e){if(e.code!=='ENOENT')throw e;await atomic(join(root(),'rclone.conf'),'');}
   })().catch(async()=>{await handle?.close();handle=null;storage();});return opening;
@@ -39,15 +39,17 @@ export function createRcloneConfig({directory,obscure,beforeWrite}={}){
   const physical=new Map();
   for(const [name,original] of sections){const fields=normalizeFields(original);if(fields.known_hosts){
    await privateDirectory(join(root(),'rclone-hosts'));const basename=digest(fields.known_hosts)+'.known_hosts',path=join(root(),'rclone-hosts',basename);
-   try{if(await readPrivate(path)!==fields.known_hosts+'\n')storage();}catch(e){if(e.code!=='ENOENT')throw e;await atomic(path,fields.known_hosts+'\n');}
-   fields.known_hosts_file=join(directory,'rclone-hosts',basename);delete fields.known_hosts;
+   try{if(await readPrivate(path)!==fields.known_hosts+'\n')storage();}catch(e){if(e.code!=='ENOENT')throw e;await atomic(path,fields.known_hosts+'\n');
+    const hosts=await fs.open(join(root(),'rclone-hosts'),constants.O_DIRECTORY|constants.O_NOFOLLOW);
+    try{await hosts.sync();}finally{await hosts.close();}}
+   fields.known_hosts_file=join(referenceDirectory,'rclone-hosts',basename);delete fields.known_hosts;
   }physical.set(name,fields);}
   return serializeRclone(physical);
  }
  async function read(){
   try{await initialize();await checkRoot();const raw=await readPrivate(join(root(),'rclone.conf')),sections=parseRcloneFile(raw);
    for(const fields of sections.values())if(fields.known_hosts_file){
-    const prefix=join(directory,'rclone-hosts')+'/',path=fields.known_hosts_file;
+    const prefix=join(referenceDirectory,'rclone-hosts')+'/',path=fields.known_hosts_file;
     if(!path.startsWith(prefix)||!/^[a-f0-9]{64}\.known_hosts$/.test(path.slice(prefix.length)))storage();
     await privateDirectory(join(root(),'rclone-hosts'));
     const content=await readPrivate(join(root(),'rclone-hosts',path.slice(prefix.length)));fields.known_hosts=content.replace(/\n$/,'');delete fields.known_hosts_file;
@@ -102,18 +104,32 @@ export function createRcloneConfig({directory,obscure,beforeWrite}={}){
    if(!inspect(name,fields).ready)fail('rclone_not_ready');current.sections.set(name,fields);validate(current.sections,[name]);await write(current.sections);return publicList(await read());
   }),
   deleteRemote:(name,expected)=>exclusive(async()=>{const current=await read();revision(current,expected);if(analyzeRcloneDependencies(current.sections).get(name)?.dependents.length)fail('rclone_in_use',409);if(!current.sections.delete(name))fail('rclone_remote_missing',404);await write(current.sections);return publicList(await read());}),
-  migrate:legacy=>exclusive(async()=>{
-   const current=await read(),bindings=[];
-   for(const target of legacy){const fields=normalizeFields(parseRclone(target.config,target.remote).sections.get(target.remote)),remote='legacy_'+digest(target.id).slice(0,24),config=serializeRclone(new Map([[remote,fields]]));
-    if(current.sections.has(remote)&&serializeRclone(new Map([[remote,current.sections.get(remote)]]))!==config)fail('rclone_conflict',409);
-    current.sections.set(remote,fields);bindings.push({targetId:target.id,remote,config});
+  // Used only to build a fresh state tree. Physical reads stay pinned to
+  // staging even though the generated references already name the final tree.
+  restorePrivate:records=>exclusive(async()=>{
+   const current=await read();
+   if(current.sections.size)fail('rclone_conflict',409);
+   const sections=new Map();
+   for(const {id,config} of records){
+    const parsed=parseRcloneFile(config);
+    if(parsed.size!==1||sections.has(id)||!inspect(id,parsed.get(id)).importable)fail('invalid_rclone_config');
+    sections.set(id,normalizeFields(parsed.get(id)));
    }
-   if(bindings.length)await write(current.sections);return bindings;
+   await write(sections);
+   if(serializeRclone((await read()).sections)!==serializeRclone(sections))storage();
   }),
-  async runtimePath(target){
-   await read();const stored=selectRcloneClosure(parseRclone(target.config,target.remote).sections,target.remote);
-   try{await privateDirectory(join(root(),'rclone-history'));const content=await materialize(stored),basename=digest(content)+'.conf',path=join(root(),'rclone-history',basename);
-    try{if(await readPrivate(path)!==content)storage();}catch(e){if(e.code!=='ENOENT')throw e;await atomic(path,content);}return join(directory,'rclone-history',basename);
+  async runtimePath({remote,config}){
+   // The CLI opens this path after admission. Even a currently identical
+   // live section may be replaced before that open, so never pass the main file.
+   const {sections}=parseRclone(config,remote);
+   if(sections.size!==selectRcloneClosure(sections,remote).size)fail('invalid_rclone_config');
+   try{
+    await initialize();await checkRoot();
+    await privateDirectory(join(root(),'rclone-history'));
+    const content=await materialize(sections),basename=digest(content)+'.conf',path=join(root(),'rclone-history',basename);
+    try{if(await readPrivate(path)!==content)storage();}catch(e){if(e.code!=='ENOENT')throw e;await atomic(path,content);}
+    await checkRoot();
+    return join(directory,'rclone-history',basename);
    }catch(e){if(e.code==='storage_unavailable')throw e;storage();}
   },
   async close(){if(closed)return;await Promise.allSettled([...browses]);closed=true;await queue;try{await opening;}catch{}await handle?.close();handle=null;},

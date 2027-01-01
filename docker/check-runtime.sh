@@ -9,6 +9,7 @@ docker run --rm --user 0 -v "$task_name-data:/fixtures/data" -v "$task_name-sour
 import fs from "node:fs/promises";for(const name of ["data","source","restore","repository"]){await fs.chown("/fixtures/"+name,1026,100);await fs.chmod("/fixtures/"+name,name==="data"?0o700:0o755);}await fs.writeFile("/fixtures/source/fixture.txt","container persistence fixture");'
 start(){ docker run -d --name "$task_name" --user 1026:100 --mount "type=volume,source=$task_name-data,target=/data,volume-nocopy" --mount "type=volume,source=$task_name-source,target=/shares/source,volume-nocopy,readonly" --mount "type=volume,source=$task_name-restore,target=/shares/restore,volume-nocopy" --mount "type=volume,source=$task_name-repository,target=/shares/repository,volume-nocopy" duplicity-backup:local >/dev/null; }
 start
+docker exec -i "$task_name" node --input-type=module < scripts/check-payload.mjs
 docker exec -i "$task_name" node --input-type=module < docker/runtime-acceptance.mjs
 docker stop -t 45 "$task_name" >/dev/null
 docker rm "$task_name" >/dev/null

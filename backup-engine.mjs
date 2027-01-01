@@ -33,6 +33,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
   obscure:value=>obscurePassword(value,rclonePaths),
   browseRclone:args=>browser.list(args),
   testRclone:args=>probe.test(args),
+  runFile:args=>probe.runFile(args),
   async run({operation,generation,repository,repositoryFd,rcloneConfigPath,source,destination,time,forceFull=false,retention,expectedRetention,deadlineAt,signal,monitorPaths=[]}){
    if(deadlineAt!==undefined&&(!Number.isFinite(deadlineAt)||deadlineAt<=Date.now()))fail('cli_timeout',502);
    if(stopped||signal?.aborted)fail('operation_interrupted',409);
@@ -60,7 +61,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
     else if(operation==='points')args.push('collection-status',repository);
     else if(operation.startsWith('retention-')){if(!retention||!['chains','age'].includes(retention.mode))fail('invalid_retention');if(operation==='retention-clean')args.push('--force');args.push(retention.mode==='chains'?'remove-all-but-n-full':'remove-older-than',String(retention.count??retention.age),repository);}
     else {if(!/^\d{8}T\d{6}Z$/.test(time??''))fail('invalid_restore_point');args.push('restore','--time',time,repository,destination);}
-    if(target.kind==='native'&&target.url.startsWith('sftp:'))args.unshift('--ssh-options=-oStrictHostKeyChecking=yes');
+    if(target.kind==='native'&&new URL(target.url).protocol==='sftp:')args.unshift('--ssh-options=-oStrictHostKeyChecking=yes');
     return await new Promise((resolve,reject)=>{
      let failure,diagnostic='',machine='',bytes=0,child,starting=Promise.resolve(),checking=Promise.resolve();
      const stop=code=>{failure??=code;if(child?.pid)kill(child);};
