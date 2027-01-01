@@ -35,7 +35,7 @@ export function createRcloneBrowser({resolveBinary,launcherPath,workDir,caFile,t
   return path;
  }
  function interrupted(signal){if(signal.aborted)fail(signal.reason?.name==='TimeoutError'?'cli_timeout':'operation_interrupted',409);}
- async function list({remote,path,type,configPath,signal:requestSignal}){
+ async function list({remote,path,type,configPath,signal:requestSignal,browsePolicy}){
   const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(timeoutMs),...(requestSignal?[requestSignal]:[])]);
   interrupted(signal);if(!validRemoteName(remote))fail('invalid_target');remoteDirectoryPath(path);
   const binary=await resolveBinary();if(!binary)fail('rclone_unavailable',503);interrupted(signal);
@@ -48,7 +48,7 @@ export function createRcloneBrowser({resolveBinary,launcherPath,workDir,caFile,t
   try{
    const home=await privateDirectory(join(directory,'home')),tmp=await privateDirectory(join(directory,'tmp'));
    const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home,RCLONE_CONFIG:configPath};
-   const args=['lsjson',remote+':/'+path,'--config',configPath,'--dirs-only','--max-depth','1','--no-modtime','--no-mimetype','--retries','1','--low-level-retries','1'];
+   const args=['lsjson',remote+':'+(['alias','crypt','union','combine'].includes(type)?'':'/')+path,'--config',configPath,'--dirs-only','--max-depth','1','--no-modtime','--no-mimetype','--retries','1','--low-level-retries','1'];
    if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
    interrupted(signal);
    let bytes=0;
@@ -83,9 +83,9 @@ export function createRcloneBrowser({resolveBinary,launcherPath,workDir,caFile,t
    }
    // S3 invents an empty directory for nonexistent prefixes. A file-only leaf
    // is real, but a prefix with no files or subdirectories is not selectable.
-   if(type==='s3'&&path.includes('/')&&!directories.length){
+   if((type==='s3'&&path.includes('/')||browsePolicy?.requireNonemptyEvidence)&&!directories.length){
     const entries=await execute(args.filter(arg=>arg!=='--dirs-only'));const current=parseRemoteDirectories(entries,path);
-    if(!JSON.parse(entries).length)fail('remote_directory_missing',404);return current;
+    if(!JSON.parse(entries).length)fail(browsePolicy?.requireNonemptyEvidence?'remote_directory_unverifiable':'remote_directory_missing',404);return current;
    }
    return directories;
   }finally{await fs.rm(directory,{recursive:true,force:true});}

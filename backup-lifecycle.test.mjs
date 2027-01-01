@@ -43,7 +43,7 @@ test('actual packaged init and callback honor cancellation, stop and retained-va
  // Relocate only dependency/mapping constants inside the isolated fixture copy;
  // production has no test path or environment bypass.
  let module=await fs.readFile('backup-lifecycle.mjs','utf8');module=module.replace("mappingBase='/var/apps'",'mappingBase='+JSON.stringify(f.base));await fs.writeFile(join(target,'server/backup-lifecycle.mjs'),module);
- await fs.copyFile('backup-service.mjs',join(target,'server/backup-service.mjs'));for(const file of ['backup-processes.mjs','backup-model.mjs','backup-rclone-schema.mjs'])await fs.copyFile(file,join(target,'server',file));
+ await fs.copyFile('backup-service.mjs',join(target,'server/backup-service.mjs'));for(const file of ['backup-processes.mjs','backup-model.mjs','backup-rclone-schema.mjs','backup-rclone-identity.mjs','backup-rclone-format.mjs','backup-rclone-dependencies.mjs','backup-target-fields.mjs'])await fs.copyFile(file,join(target,'server',file));
  await fs.copyFile('bin/db-cleanup',join(target,'server/bin/db-cleanup'));
  for(const name of ['main','uninstall_init','uninstall_callback']){let script=await fs.readFile('packages/duplicity-backup/cmd/'+name,'utf8');script=script.replaceAll('/var/apps/nodejs_v22/target/bin/node',process.execPath).replaceAll('/var/apps/duplicity-backup/var',join(f.app,'var'));await fs.writeFile(join(metadata,name),script,{mode:0o700});}
  const env={PATH:process.env.PATH,...f.env};

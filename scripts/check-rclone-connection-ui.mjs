@@ -4,8 +4,9 @@ import {createStore} from '../backup-store.mjs';import {createWorkflow} from '..
 const root=await fs.mkdtemp(join(os.tmpdir(),'db-rclone-connect-ui-')),secure=process.argv.includes('--https');let browser,server,flow,canceled=0,rootDenied=false;
 const calls=[],errors=[];
 try{
- const store=createStore({stateDir:join(root,'state')}),engine={status:async()=>({duplicity:{state:'missing'},rclone:{state:'ready',version:'fixture'}}),stop:async()=>{},testRclone:async({remote,path,signal})=>{
+ const store=createStore({stateDir:join(root,'state')}),engine={status:async()=>({duplicity:{state:'missing'},rclone:{state:'ready',version:'fixture'}}),stop:async()=>{},testRclone:async({remote,path,config,signal})=>{
   calls.push({remote,path});
+  if(remote.startsWith('composite_')){assert.match(config,/\[cloud\]/);assert.ok(config.includes('['+remote+']'));assert.doesNotMatch(config,/\[second\]|\[incomplete\]/);}
   if(path==='wait')await new Promise(resolve=>signal.addEventListener('abort',()=>{canceled++;resolve();},{once:true}));
   if(path==='denied'||!path&&rootDenied)throw Object.assign(new Error(),{code:'cli_permission_denied'});
  }};
@@ -30,7 +31,12 @@ try{
  await workspace.getByRole('button',{name:'incomplete',exact:true}).click();assert.equal(await workspace.getByRole('button',{name:'测试连接',exact:true}).isDisabled(),true);await workspace.getByRole('button',{name:'cloud',exact:true}).click();
  // A changed configuration closes the stale panel, even if a request just finished.
  await open();const before=await flow.rcloneRemotes();await flow.saveRclone(1000,'cloud',{fields:{region:'changed'},expectedRevision:before.revision});await start();await panel.waitFor({state:'detached'});await page.getByText('rclone 配置已更新，请重新打开操作。',{exact:true}).waitFor();
- await open();await start();await success();await fs.mkdir('dist/validation',{recursive:true});await page.screenshot({path:`dist/validation/rclone-connection-${secure?'https':'http'}.png`,fullPage:true});await close();
+ await open();await start();await success();await close();
+ await flow.importRclone(1000,{config:'[composite_alias]\ntype=alias\nremote=cloud:bucket\n[composite_crypt]\ntype=crypt\nremote=composite_alias:\npassword=CRYPT-PRIVATE\n[composite_union]\ntype=union\nupstreams=composite_alias: composite_crypt:\n[composite_combine]\ntype=combine\nupstreams=pool=composite_union:\n',names:['composite_alias','composite_crypt','composite_union','composite_combine'],expectedRevision:(await flow.rcloneRemotes()).revision});
+ await workspace.getByRole('button',{name:'刷新 Remote',exact:true}).click();
+ for(const remote of ['composite_alias','composite_crypt','composite_union','composite_combine']){await workspace.getByRole('button',{name:remote,exact:true}).click();await open();assert.equal((await panel.innerText()).includes('undefined'),false);await page.getByLabel('测试路径',{exact:true}).fill(remote==='composite_combine'?'pool/backups':'backups');await start();await success();assert.equal(calls.at(-1).remote,remote);await close();}
+ await workspace.getByRole('button',{name:'Remote 依赖图',exact:true}).click();const graph=page.getByRole('dialog',{name:'Remote 依赖图',exact:true});await graph.waitFor();await page.keyboard.press('Escape');await graph.waitFor({state:'detached'});
+ await fs.mkdir('dist/validation',{recursive:true});await page.screenshot({path:`dist/validation/rclone-connection-${secure?'https':'http'}.png`,fullPage:true});
  assert.deepEqual(await store.listTargets(),[]);assert.deepEqual(await store.listTasks(),[]);assert.deepEqual(errors,[]);assert.equal((await page.content()).includes('PRIVATE'),false);
  console.log(`PASS ${secure?'HTTPS':'HTTP'}: standalone rclone tests, roots/paths, empty results, permission retry, stale config, cancellation, switching and narrow layouts`);
 }finally{await browser?.close();if(server)await new Promise(r=>server.close(r));await flow?.close();await fs.rm(root,{recursive:true,force:true});}

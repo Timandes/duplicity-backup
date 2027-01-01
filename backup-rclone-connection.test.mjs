@@ -16,6 +16,16 @@ test('standalone test works with zero targets tasks and missing Duplicity',async
  }
  assert.deepEqual(await f.store.listTasks(),[]);assert.deepEqual(await f.store.listTargets(),[]);
 });
+test('standalone composite tests freeze the complete selected closure without unrelated secrets',async t=>{
+ const f=await fixture(t);
+ await f.flow.importRclone(1000,{config:'[alias]\ntype=alias\nremote=encrypted:\n[encrypted]\ntype=crypt\nremote=pool:\npassword=CRYPT-KEY\n[pool]\ntype=union\nupstreams=left: right:\n[left]\ntype=sftp\nhost=left.example\nknown_hosts=left.example ssh-ed25519 LEFT\n[right]\ntype=sftp\nhost=right.example\nknown_hosts=right.example ssh-ed25519 RIGHT\n',names:['alias','encrypted','pool','left','right'],expectedRevision:f.revision});
+ const revision=(await f.flow.rcloneRemotes()).revision;
+ await f.flow.testRclone(1000,'alias',{expectedRevision:revision,path:'backups'});
+ const config=f.calls.at(-1).config;
+ for(const name of ['alias','encrypted','pool','left','right'])assert.ok(config.includes('['+name+']'));
+ assert.match(config,/LEFT/);assert.match(config,/RIGHT/);assert.doesNotMatch(config,/PRIVATE|\[cloud\]|\[incomplete\]/);
+ assert.deepEqual(await f.store.listTargets(),[]);assert.deepEqual(await f.store.listTasks(),[]);
+});
 test('invalid requests and stale missing or incomplete remotes never launch a probe',async t=>{
  const f=await fixture(t),body={expectedRevision:f.revision};
  for(const path of ['../x','/absolute','a//b','remote:x','a\\b','-option',null,42])await assert.rejects(f.flow.testRclone(1000,'cloud',{...body,path}),{code:'invalid_path'});

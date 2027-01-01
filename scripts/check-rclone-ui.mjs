@@ -8,6 +8,7 @@ async function checkRemoteForm({page,workflow,root}){
  const remove=async()=>{await page.getByRole('button',{name:'删除 Remote',exact:true}).click();await page.getByRole('button',{name:'确认删除 Remote',exact:true}).click();await page.getByRole('complementary').waitFor({state:'detached'});};
  const close=async()=>{await page.getByRole('button',{name:'关闭操作面板',exact:true}).click();if(await page.getByRole('dialog').count())await page.getByRole('button',{name:'放弃修改',exact:true}).click();};
  await page.getByRole('button',{name:'备份目标',exact:true}).click();await create();
+ assert.deepEqual(await page.getByLabel('Remote 类型',{exact:true}).locator('option').evaluateAll(options=>options.map(o=>o.value)),['smb','s3','sftp','webdav']);
  assert.equal(await page.getByLabel('Remote 类型',{exact:true}).inputValue(),'smb');
  assert.equal(await page.getByLabel('Remote 名称',{exact:true}).evaluate(el=>el.required),false);
  assert.equal(await page.getByRole('complementary').locator('details').evaluate(el=>el.open),false);
@@ -128,5 +129,25 @@ export async function checkRcloneUi({page,workflow,root}){
  const delayedDiscovery=async route=>{await discoveryGate;await route.continue();};await page.route('**/api/rclone/personal',delayedDiscovery);
  await page.getByRole('button',{name:'导入 rclone 配置',exact:true}).click();await tabs.getByRole('tab',{name:'粘贴文本',exact:true}).click();const discovered=page.waitForResponse(response=>response.url().endsWith('/api/rclone/personal'));releaseDiscovery();await discovered;
  assert.equal(await tabs.getByRole('tab',{name:'粘贴文本',exact:true}).getAttribute('aria-selected'),'true');await tabs.getByRole('tab',{name:'个人配置',exact:true}).click();await page.getByText('已找到个人配置',{exact:true}).waitFor();await page.getByRole('button',{name:'取消',exact:true}).click();await page.unroute('**/api/rclone/personal',delayedDiscovery);
- console.log('PASS: four import tabs, templates, independent drafts, source preview/back, upload limits/races, late discovery, persistence, conflicts, redaction, remote editing, references and removal');
+ console.log('PASS: five import tabs, templates, independent drafts, source preview/back, upload limits/races, late discovery, persistence, conflicts, redaction, remote editing, references and removal');
+}
+
+export async function checkCompositeImports({page,workflow,root}){
+ await page.getByRole('button',{name:'备份目标',exact:true}).click();await page.getByRole('button',{name:'导入 rclone 配置',exact:true}).click();
+ await page.getByRole('tab',{name:'粘贴文本',exact:true}).click();await page.getByLabel('导入配置文本',{exact:true}).fill('[base_remote]\ntype=smb\nhost=ui-base\n');
+ for(const type of ['CRYPT','ALIAS','UNION','COMBINE'])await page.getByRole('button',{name:'插入 '+type+' 模板',exact:true}).click();
+ await page.getByRole('button',{name:'预览导入',exact:true}).click();
+ for(const name of ['crypt_remote','alias_remote','union_remote','combine_remote'])await page.getByRole('checkbox',{name:'导入 '+name,exact:true}).uncheck();
+ await page.getByRole('checkbox',{name:'导入 base_remote',exact:true}).uncheck();
+ await page.getByRole('checkbox',{name:'导入 crypt_remote',exact:true}).check();assert.equal(await page.getByRole('checkbox',{name:'导入 base_remote',exact:true}).isChecked(),true);assert.equal(await page.getByRole('checkbox',{name:'导入 base_remote',exact:true}).isDisabled(),true);
+ for(const name of ['alias_remote','union_remote','combine_remote'])await page.getByRole('checkbox',{name:'导入 '+name,exact:true}).check();
+ await page.getByText('已选择 5 个 Remote',{exact:true}).waitFor();await page.getByRole('button',{name:'确认导入',exact:true}).click();await page.getByRole('complementary').waitFor({state:'detached'});
+ await page.getByRole('button',{name:'crypt_remote',exact:true}).click();await page.getByRole('button',{name:'编辑 Remote',exact:true}).click();
+ assert.equal(await page.getByLabel('Remote 类型',{exact:true}).isDisabled(),true);await page.getByLabel('加密密码',{exact:true}).fill('UI-CRYPT');await page.getByLabel('加密盐密码',{exact:true}).fill('UI-SALT');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await page.getByRole('complementary').waitFor({state:'detached'});
+ await page.getByRole('button',{name:'编辑 Remote',exact:true}).click();assert.equal(await page.getByLabel('加密密码',{exact:true}).inputValue(),'');assert.equal(await page.getByLabel('加密密码',{exact:true}).evaluate(el=>el.required),false);
+ await page.getByLabel('文件名加密',{exact:true}).fill('standard');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await page.getByRole('complementary').waitFor({state:'detached'});
+ assert.match(await fs.readFile(join(root,'state','rclone.conf'),'utf8'),/TEST-OBSCURE-UI-CRYPT/);assert.match(await fs.readFile(join(root,'state','rclone.conf'),'utf8'),/TEST-OBSCURE-UI-SALT/);
+ await page.getByRole('button',{name:'编辑 Remote',exact:true}).click();await page.getByLabel('清除加密密码',{exact:true}).check();assert.equal(await page.getByLabel('加密密码',{exact:true}).evaluate(el=>el.required),true);await page.getByLabel('加密密码',{exact:true}).fill('UI-REPLACEMENT');await page.getByRole('button',{name:'保存 Remote',exact:true}).click();await page.getByRole('complementary').waitFor({state:'detached'});
+ assert.equal((await page.content()).includes('UI-REPLACEMENT'),false);assert.equal((await workflow.rcloneRemotes()).remotes.find(r=>r.name==='crypt_remote').ready,true);
+ console.log('PASS: composite templates, explicit dependency selection and crypt secret editing through original sidebar');
 }

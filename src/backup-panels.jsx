@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {relativePath,defaultTargetName} from '../backup-model.mjs';
+import {relativePath,defaultTargetName} from '../backup-target-fields.mjs';
 import {RequiredMark,ErrorBox,Limits,TaskSummary,Time,targetKind,targetLocation} from './backup-ui.jsx';
 import {RemoteDirectoryPicker} from './backup-remote-directory-picker.jsx';
 export {targetKind,targetLocation};

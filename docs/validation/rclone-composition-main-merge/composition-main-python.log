@@ -1,0 +1,28 @@
+test_native_helpers_must_be_linux_x86_64 (test_build_fpk.PackagingTests.test_native_helpers_must_be_linux_x86_64) ... ok
+test_package_runtime_has_no_rclone_input (test_build_fpk.PackagingTests.test_package_runtime_has_no_rclone_input) ... ok
+test_production_dependencies_exclude_build_tools (test_build_fpk.PackagingTests.test_production_dependencies_exclude_build_tools) ... ok
+test_bad_hash_is_rejected_before_staging (test_build_runtime.BuildTests.test_bad_hash_is_rejected_before_staging) ... ok
+test_cli_has_offline_staging_and_verification_commands (test_build_runtime.BuildTests.test_cli_has_offline_staging_and_verification_commands) ... ok
+test_debian_absolute_symlink_is_relocated_inside_runtime (test_build_runtime.BuildTests.test_debian_absolute_symlink_is_relocated_inside_runtime) ... ok
+test_existing_destination_is_preserved (test_build_runtime.BuildTests.test_existing_destination_is_preserved) ... ok
+test_failed_pack_does_not_leave_an_unverified_fpk (test_build_runtime.BuildTests.test_failed_pack_does_not_leave_an_unverified_fpk) ... ok
+test_fpk_roundtrip_and_modified_payload (test_build_runtime.BuildTests.test_fpk_roundtrip_and_modified_payload) ... ok
+test_pack_requires_explicit_signing_mode (test_build_runtime.BuildTests.test_pack_requires_explicit_signing_mode) ... ok
+test_runtime_finalization_rejects_unexpected_dangling_links (test_build_runtime.BuildTests.test_runtime_finalization_rejects_unexpected_dangling_links) ... ok
+test_runtime_finalization_resolves_debian_generated_file_links (test_build_runtime.BuildTests.test_runtime_finalization_resolves_debian_generated_file_links) ... ok
+test_runtime_launcher_resolves_symlinks_and_preserves_arguments (test_build_runtime.BuildTests.test_runtime_launcher_resolves_symlinks_and_preserves_arguments) ... ok
+test_runtime_omits_incompatible_manual_pages_and_preserves_notices (test_build_runtime.BuildTests.test_runtime_omits_incompatible_manual_pages_and_preserves_notices) ... ok
+test_runtime_rejects_incompatible_names_outside_optional_manuals (test_build_runtime.BuildTests.test_runtime_rejects_incompatible_names_outside_optional_manuals) ... ok
+test_tar_hard_link_cannot_reference_host_file (test_build_runtime.BuildTests.test_tar_hard_link_cannot_reference_host_file) ... ok
+test_tar_traversal_and_link_ancestors_are_rejected (test_build_runtime.BuildTests.test_tar_traversal_and_link_ancestors_are_rejected) ... ok
+test_verify_rejects_missing_payload (test_build_runtime.BuildTests.test_verify_rejects_missing_payload) ... ok
+test_wheel_traversal_is_rejected (test_build_runtime.BuildTests.test_wheel_traversal_is_rejected) ... ok
+test_removed_debian_artifact_uses_fixed_official_snapshot_and_same_hash (test_build_runtime.SnapshotDownloadTests.test_removed_debian_artifact_uses_fixed_official_snapshot_and_same_hash) ... /opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/lib/python3.15/tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'removed'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 1.184s
+
+OK
+Verified FPK payload, metadata and checksum: /var/folders/9c/z8vfdqz93kqcy81x6fj1dgnh0000gn/T/tmpcv9r6m6z/package.fpk

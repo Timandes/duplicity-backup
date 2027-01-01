@@ -1,0 +1,22 @@
+(node:40359) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS: composite templates, explicit dependency selection and crypt secret editing through original sidebar
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+false !== true
+
+    at checkHistoricalSnapshotUi (file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/scripts/check-rclone-review-ui.mjs:14:294)
+    at async file:///Users/timandes/Projects/fnos/duplicity-backup/.worktrees/rclone-composition/scripts/check-rclone-imports.mjs:34:47 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.3

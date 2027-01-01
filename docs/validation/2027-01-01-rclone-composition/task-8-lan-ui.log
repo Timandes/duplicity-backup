@@ -1,0 +1,3 @@
+(node:35531) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS LAN Tab: real loopback SMB negotiation, retained original form, conflict retry and persisted Remote

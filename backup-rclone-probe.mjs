@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {fail,relativePath,parseRclone} from './backup-model.mjs';
 import {serializeRclone} from './backup-rclone.mjs';
 import {validRemoteName} from './backup-rclone-schema.mjs';
+import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
 import {recordProcess} from './backup-processes.mjs';
 
 export const RCLONE_TEST_TIMEOUT=30000;
@@ -24,14 +25,14 @@ export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath
   const deadline=Date.now()+timeoutMs;
   const check=()=>{if(stopped||signal?.aborted)fail('operation_interrupted',409);if(Date.now()>=deadline)fail('cli_timeout',502);};
   check();if(!validRemoteName(remote))fail('invalid_rclone_config');path=rcloneTestPath(path);
-  const parsed=parseRclone(config,remote);if(parsed.sections.size!==1)fail('invalid_rclone_config');const fields={...parsed.sections.get(remote)};
+  const parsed=parseRclone(config,remote),sections=selectRcloneClosure(parsed.sections,remote);if(parsed.sections.size!==sections.size)fail('invalid_rclone_config');
   const cli=await findRclone();if(!cli)fail('rclone_unavailable',503);check();
   await privateDir(workDir);const dir=await fs.realpath(await fs.mkdtemp(join(workDir,'probe-')));await fs.chmod(dir,0o700);
   try{
    const home=await privateDir(join(dir,'home')),tmp=await privateDir(join(dir,'tmp'));
    const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home};
-   if(fields.known_hosts){const hosts=join(dir,'known_hosts');await fs.writeFile(hosts,fields.known_hosts+'\n',{mode:0o600,flag:'wx'});fields.known_hosts_file=hosts;delete fields.known_hosts;}
-   const snapshot=join(dir,'rclone.conf');await fs.writeFile(snapshot,serializeRclone(new Map([[remote,fields]])),{mode:0o600,flag:'wx'});
+   for(const [name,original] of sections){const fields={...original};if(fields.known_hosts){const hosts=join(dir,'known_hosts-'+name);await fs.writeFile(hosts,fields.known_hosts+'\n',{mode:0o600,flag:'wx'});fields.known_hosts_file=hosts;delete fields.known_hosts;}sections.set(name,fields);}
+   const snapshot=join(dir,'rclone.conf');await fs.writeFile(snapshot,serializeRclone(sections),{mode:0o600,flag:'wx'});
    const args=['lsf','--config',snapshot,'--max-depth','1','--include','**','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
    if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
    args.push('--',remote+':'+path);check();

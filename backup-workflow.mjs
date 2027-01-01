@@ -15,7 +15,9 @@ import {createLanDiscovery} from './backup-lan-discovery.mjs';
 import {rcloneTestPath} from './backup-rclone-probe.mjs';
 const within=(root,p)=>{const r=relative(root,p);return r===''||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
 const safeDetails=new Set(['rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention']);
-export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createRcloneConfig({directory:store.stateDir,obscure:value=>engine.obscure(value)}),rcloneSources=createRcloneSources({shares}),fileOps={stageSource,publishRestore,openLocalRepository,openLocalTarget,preflightRestore},operationTimeout=6*60*60*1000,personalImport=true,lanDiscovery,lanNetwork}){
+import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
+
+export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createRcloneConfig({directory:store.stateDir,obscure:value=>engine.obscure(value),beforeWrite:sections=>store.validateRcloneSnapshots(sections)}),rcloneSources=createRcloneSources({shares}),fileOps={stageSource,publishRestore,openLocalRepository,openLocalTarget,preflightRestore},operationTimeout=6*60*60*1000,personalImport=true,lanDiscovery,lanNetwork}){
  let discovery=lanDiscovery;const discoveryService=()=>{if(closed)fail('operation_interrupted',409);return discovery??=createLanDiscovery(lanNetwork);};
  const deadlines=new WeakMap(),previews=new Map();const leases=new Set(),operations=new Set(),browses=new Set();let busy=false,closed=false;const lifetime=new AbortController();let active;
  async function exclusive(fn){if(closed)fail('operation_interrupted',409);if(busy)fail('operation_busy',409);busy=true;try{active=Promise.resolve().then(fn);return await active;}finally{active=null;busy=false;}}
@@ -29,15 +31,23 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
  function syncRclone(){if(syncing)return syncing;syncing=(async()=>{
   const legacy=await store.legacyRcloneTargets();if(legacy.length)await store.migrateRcloneTargets(await rcloneConfig.migrate(legacy));
   const current=await rcloneConfig.read(),configs=new Map();
-  const ready={revision:current.revision,configPath:current.configPath,remotes:current.remotes};for(const remote of ready.remotes.filter(r=>r.ready))configs.set(remote.name,serializeRclone(new Map([[remote.name,current.sections.get(remote.name)]])));
-  await store.syncRcloneTargets(configs);return ready;
+  const ready={revision:current.revision,configPath:current.configPath,remotes:current.remotes};for(const remote of ready.remotes.filter(r=>r.ready))configs.set(remote.name,serializeRclone(selectRcloneClosure(current.sections,remote.name)));
+  await store.syncRcloneTargets(configs,{sections:current.sections});return ready;
  })().finally(()=>{syncing=null;});return syncing;}
  async function namedTarget(uid,body,old){
   if(body.kind==='rclone'){if(body.config!==undefined)fail('invalid_target');body={...body,config:(await rcloneConfig.selected(body.remote)).config};}
   const parsed=parseTarget(body,old),grant=await checkTarget(uid,parsed);return {...body,name:optionalName(body.name)||defaultTargetName(parsed,grant?.label)};
  }
  async function namedTask(uid,body){if(body.type==='restore'){await shares.resolve(uid,body.config?.shareId,'write');return {...body,name:optionalName(body.name)||'恢复到'+body.config.destination};}const grant=await shares.resolve(uid,body.shareId,'read');return {...body,name:optionalName(body.name,{code:'invalid_task'})||('备份'+grant.label).slice(0,260)};}
- async function remoteList(){const current=await syncRclone(),targets=await store.listTargets();return {...current,remotes:current.remotes.map(r=>({...r,targets:targets.filter(t=>t.kind==='rclone'&&t.remote===r.name).map(t=>({id:t.id,name:t.name,taskCount:t.taskCount}))}))};}
+ async function remoteList(){
+  const current=await syncRclone(),targets=await store.listTargets(),nodes=new Map(current.remotes.map(remote=>[remote.name,remote])),reachable=new Map();
+  for(const t of targets.filter(t=>t.kind==='rclone')){
+   const visited=new Set(),todo=[t.remote];while(todo.length){const name=todo.pop();if(visited.has(name))continue;visited.add(name);for(const ref of nodes.get(name)?.dependencies??[])todo.push(ref.name);}
+   reachable.set(t.id,visited);
+  }
+  return {...current,remotes:current.remotes.map(r=>({...r,targets:targets.filter(t=>reachable.get(t.id)?.has(r.name)).map(t=>({id:t.id,name:t.name,taskCount:t.taskCount,via:t.remote,direct:t.remote===r.name}))}))};
+ }
+
  async function run(g,args){return engine.run({...args,deadlineAt:deadlines.get(args.signal),generation:g,...(g.target.kind==='rclone'?{rcloneConfigPath:await rcloneConfig.runtimePath(g.target)}:{})});}
  async function privateTemp(){const made=await fs.mkdir(tempDir,{recursive:true,mode:0o700});if(made)await fs.chmod(tempDir,0o700);const st=await fs.lstat(tempDir);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);const p=await fs.mkdtemp(join(tempDir,'operation-'));await fs.chmod(p,0o700);return p;}
  function remoteRepository(g){
@@ -62,6 +72,7 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
   return tracked(async()=>{
    await syncRclone();
    const t=context?.task??await task(id,body.expectedRevision),g=context?.generation??await store.resolveGeneration(id,body.generationId??t.generationId);
+   if(kind==='backup'&&g.target.kind==='rclone')await rcloneConfig.selected(g.target.remote);
    const lease=g.taskId+':'+g.id;if(leases.has(lease))fail('operation_busy',409);leases.add(lease);
    const signal=context?AbortSignal.any([lifetime.signal,...(requestSignal?[requestSignal]:[])]):operationSignal(requestSignal);if(context)deadlines.set(signal,Date.parse(context.run.deadlineAt));const run=context?.run??{id:randomUUID(),taskId:id,generationId:g.id,kind,state:'running',startedAt:new Date().toISOString()};
    await store.saveRun(run);let stage,repo;
@@ -103,7 +114,7 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
    const signal=AbortSignal.any([lifetime.signal,...(requestSignal?[requestSignal]:[])]);checkSignal(signal);
    const current=await rcloneConfig.read();if(current.revision!==body.expectedRevision)fail('rclone_changed',409);
    const remote=current.remotes.find(r=>r.name===name);if(!remote)fail('rclone_remote_missing',409);if(!remote.ready)fail('rclone_not_ready',409);
-   let failure;try{await engine.testRclone({remote:name,path,config:serializeRclone(new Map([[name,current.sections.get(name)]])),signal});}catch(e){failure=e;}
+   let failure;try{await engine.testRclone({remote:name,path,config:serializeRclone(selectRcloneClosure(current.sections,name)),signal});}catch(e){failure=e;}
    checkSignal(signal);if((await rcloneConfig.read()).revision!==body.expectedRevision)fail('rclone_changed',409);
    if(failure){const allowed=new Set(['cli_failed','cli_auth_failed','cli_permission_denied','cli_tls_failed','cli_timeout','rclone_path_missing','rclone_unavailable','storage_unavailable','operation_interrupted']);const code=allowed.has(failure.code)?failure.code:'cli_failed';fail(code,code==='operation_interrupted'?409:502);}
    return {state:'readable',remote:name,path,testedAt:new Date().toISOString()};
@@ -117,8 +128,8 @@ export function createWorkflow({store,engine,shares,tempDir,rcloneConfig=createR
    const check=()=>{if(signal.aborted)fail(signal.reason?.name==='TimeoutError'?'cli_timeout':'operation_interrupted',409);};
    const operation=Promise.resolve().then(async()=>{
     check();keys(body,['path','expectedRevision']);if(!validRemoteName(remote))fail('invalid_target');const path=remoteDirectoryPath(body.path);
-    return rcloneConfig.withBrowseSnapshot(remote,body.expectedRevision,async({revision,configPath,type})=>{
-     check();const directories=await engine.browseRclone({remote,path,type,configPath,signal});check();return {remote,path,revision,directories};
+    return rcloneConfig.withBrowseSnapshot(remote,body.expectedRevision,async({revision,configPath,type,browsePolicy})=>{
+     check();const directories=await engine.browseRclone({remote,path,type,configPath,signal,browsePolicy});check();return {remote,path,revision,directories};
     });
    });
    browses.add(operation);try{return await operation;}finally{browses.delete(operation);}

@@ -1,0 +1,1841 @@
+TAP version 13
+# (node:18225) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: accepted requests return queued/running IDs and finish without an HTTP request lifetime
+ok 1 - accepted requests return queued/running IDs and finish without an HTTP request lifetime
+  ---
+  duration_ms: 85.096727
+  type: 'test'
+  ...
+# Subtest: different generations execute concurrently while one generation remains exclusive
+ok 2 - different generations execute concurrently while one generation remains exclusive
+  ---
+  duration_ms: 50.61614
+  type: 'test'
+  ...
+# Subtest: replace waits for the old executor cleanup before starting the replacement
+ok 3 - replace waits for the old executor cleanup before starting the replacement
+  ---
+  duration_ms: 82.527122
+  type: 'test'
+  ...
+# Subtest: a timeout aborts execution and only releases the slot after cleanup
+ok 4 - a timeout aborts execution and only releases the slot after cleanup
+  ---
+  duration_ms: 1050.86283
+  type: 'test'
+  ...
+# Subtest: FIFO scheduled concurrency and stop queued requests are durable
+ok 5 - FIFO scheduled concurrency and stop queued requests are durable
+  ---
+  duration_ms: 124.548982
+  type: 'test'
+  ...
+# Subtest: real cron registration starts only new occurrences and disabling prevents new admissions
+ok 6 - real cron registration starts only new occurrences and disabling prevents new admissions
+  ---
+  duration_ms: 1300.871445
+  type: 'test'
+  ...
+# Subtest: replace across a changed generation waits until old cleanup has completed
+ok 7 - replace across a changed generation waits until old cleanup has completed
+  ---
+  duration_ms: 211.209697
+  type: 'test'
+  ...
+# Subtest: disabling a schedule durably cancels its queued occurrence without starting it
+ok 8 - disabling a schedule durably cancels its queued occurrence without starting it
+  ---
+  duration_ms: 57.210931
+  type: 'test'
+  ...
+# Subtest: EXDEV between equal-device mount boundaries retries through target-private atomic publication
+ok 9 - EXDEV between equal-device mount boundaries retries through target-private atomic publication
+  ---
+  duration_ms: 77.870918
+  type: 'test'
+  ...
+# Subtest: machine records return intact primary and older chains only
+ok 10 - machine records return intact primary and older chains only
+  ---
+  duration_ms: 10.122262
+  type: 'test'
+  ...
+# Subtest: empty repository is valid, arbitrary output and invalid chain order fail closed
+ok 11 - empty repository is valid, arbitrary output and invalid chain order fail closed
+  ---
+  duration_ms: 2.989127
+  type: 'test'
+  ...
+# Subtest: incomplete sets, missing-volume warnings and truncated machine records cannot become recovery points
+ok 12 - incomplete sets, missing-volume warnings and truncated machine records cannot become recovery points
+  ---
+  duration_ms: 0.909349
+  type: 'test'
+  ...
+# (node:18256) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: short_month_skips_31st
+ok 13 - short_month_skips_31st
+  ---
+  duration_ms: 55.888146
+  type: 'test'
+  ...
+# Subtest: dst_gap_skipped_and_fold_deduped
+ok 14 - dst_gap_skipped_and_fold_deduped
+  ---
+  duration_ms: 4.675264
+  type: 'test'
+  ...
+# Subtest: interval_at_manual_request_is_actual_enclosing_interval
+ok 15 - interval_at_manual_request_is_actual_enclosing_interval
+  ---
+  duration_ms: 11.639683
+  type: 'test'
+  ...
+# Subtest: fold_queries_preserve_first_seconds_and_half_hour_occurrences
+ok 16 - fold_queries_preserve_first_seconds_and_half_hour_occurrences
+  ---
+  duration_ms: 22.143606
+  type: 'test'
+  ...
+# Subtest: real_runner_dispatches_first_fold_once_and_close_stops_registration
+ok 17 - real_runner_dispatches_first_fold_once_and_close_stops_registration
+  ---
+  duration_ms: 58.12725
+  type: 'test'
+  ...
+# Subtest: unavailable_rules_and_invalid_engine_contract_fail_explicitly
+ok 18 - unavailable_rules_and_invalid_engine_contract_fail_explicitly
+  ---
+  duration_ms: 25.113061
+  type: 'test'
+  ...
+# Subtest: registration has no random delay or framework overlap gate and tolerates lateness for executor deadline
+ok 19 - registration has no random delay or framework overlap gate and tolerates lateness for executor deadline
+  ---
+  duration_ms: 13.548537
+  type: 'test'
+  ...
+# Subtest: directory browsing reports missing rclone independently of duplicity
+ok 20 - directory browsing reports missing rclone independently of duplicity
+  ---
+  duration_ms: 21.323734
+  type: 'test'
+  ...
+# Subtest: secrets are isolated in environment and never argv, local operation needs no rclone
+ok 21 - secrets are isolated in environment and never argv, local operation needs no rclone
+  ---
+  duration_ms: 201.09539
+  type: 'test'
+  ...
+# Subtest: rclone missing is a specific error and does not affect duplicity status
+ok 22 - rclone missing is a specific error and does not affect duplicity status
+  ---
+  duration_ms: 175.942253
+  type: 'test'
+  ...
+# Subtest: cancellation terminates the owned process group
+ok 23 - cancellation terminates the owned process group
+  ---
+  duration_ms: 117.935699
+  type: 'test'
+  ...
+# Subtest: only root-owned system rclone is accepted and independent FPK link locations are excluded
+ok 24 - only root-owned system rclone is accepted and independent FPK link locations are excluded
+  ---
+  duration_ms: 162.397735
+  type: 'test'
+  ...
+# Subtest: Linux supervisor reaps detached descendants after a successful CLI exit
+ok 25 - Linux supervisor reaps detached descendants after a successful CLI exit
+  ---
+  duration_ms: 220.07579
+  type: 'test'
+  ...
+# Subtest: active CLI monitors destination free space and stops when reserve is exhausted
+ok 26 - active CLI monitors destination free space and stops when reserve is exhausted
+  ---
+  duration_ms: 127.106344
+  type: 'test'
+  ...
+# Subtest: Linux parent death cleans the supervisor and its detached descendants
+ok 27 - Linux parent death cleans the supervisor and its detached descendants
+  ---
+  duration_ms: 439.815539
+  type: 'test'
+  ...
+# Subtest: system password obscuring uses stdin and never puts the password in arguments
+ok 28 - system password obscuring uses stdin and never puts the password in arguments
+  ---
+  duration_ms: 0.381288
+  type: 'test'
+  ...
+# Subtest: obscure sends exact password bytes followed by EOF for older rclone
+ok 29 - obscure sends exact password bytes followed by EOF for older rclone
+  ---
+  duration_ms: 6.187244
+  type: 'test'
+  ...
+# Subtest: rclone execution uses the supplied persistent configuration path and keeps the file after exit
+ok 30 - rclone execution uses the supplied persistent configuration path and keeps the file after exit
+  ---
+  duration_ms: 193.563773
+  type: 'test'
+  ...
+# Subtest: cold Python startup has a bounded realistic probe budget and concurrent callers share one probe
+ok 31 - cold Python startup has a bounded realistic probe budget and concurrent callers share one probe
+  ---
+  duration_ms: 3205.088844
+  type: 'test'
+  ...
+# Subtest: explicit trusted CA is passed to verified TLS clients without disabling verification
+ok 32 - explicit trusted CA is passed to verified TLS clients without disabling verification
+  ---
+  duration_ms: 200.793246
+  type: 'test'
+  ...
+# Subtest: an admitted deadline overrides the legacy engine timeout cap
+ok 33 - an admitted deadline overrides the legacy engine timeout cap
+  ---
+  duration_ms: 259.772963
+  type: 'test'
+  ...
+# Subtest: relative paths reject traversal, CLI hazards, malformed segments and control characters
+ok 34 - relative paths reject traversal, CLI hazards, malformed segments and control characters
+  ---
+  duration_ms: 6.309082
+  type: 'test'
+  ...
+# Subtest: non-Linux file operations fail closed
+ok 35 - non-Linux file operations fail closed # SKIP
+  ---
+  duration_ms: 0.239789
+  type: 'test'
+  ...
+# Subtest: authorized shares remain usable below search-only ancestors without widening their permissions
+ok 36 - authorized shares remain usable below search-only ancestors without widening their permissions
+  ---
+  duration_ms: 107.018561
+  type: 'test'
+  ...
+# Subtest: restore needs write and search on the target parent, not permission to enumerate it
+ok 37 - restore needs write and search on the target parent, not permission to enumerate it
+  ---
+  duration_ms: 21.571259
+  type: 'test'
+  ...
+# Subtest: two synthetic files roundtrip with SHA-256, explicit private modes and per-entry authorization
+ok 38 - two synthetic files roundtrip with SHA-256, explicit private modes and per-entry authorization
+  ---
+  duration_ms: 47.320503
+  type: 'test'
+  ...
+# Subtest: missing authorization and denied file ACL prevent source reads and publishing
+ok 39 - missing authorization and denied file ACL prevent source reads and publishing
+  ---
+  duration_ms: 11.258898
+  type: 'test'
+  ...
+# Subtest: source traversal and escaping symlinks never read outside the authorized root
+ok 40 - source traversal and escaping symlinks never read outside the authorized root
+  ---
+  duration_ms: 5.754771
+  type: 'test'
+  ...
+# Subtest: root ancestor symlinks and destination parent symlinks are refused
+ok 41 - root ancestor symlinks and destination parent symlinks are refused
+  ---
+  duration_ms: 3.201253
+  type: 'test'
+  ...
+# Subtest: existing destination files, directories and symlinks remain untouched
+ok 42 - existing destination files, directories and symlinks remain untouched
+  ---
+  duration_ms: 3.738852
+  type: 'test'
+  ...
+# Subtest: hardlinks in either source or restored staging are refused
+ok 43 - hardlinks in either source or restored staging are refused
+  ---
+  duration_ms: 5.346694
+  type: 'test'
+  ...
+# Subtest: FIFO special files fail without blocking or writing through them
+ok 44 - FIFO special files fail without blocking or writing through them
+  ---
+  duration_ms: 32.538034
+  type: 'test'
+  ...
+# Subtest: source and same-filesystem restore accept more than 64 MiB
+ok 45 - source and same-filesystem restore accept more than 64 MiB
+  ---
+  duration_ms: 553.422711
+  type: 'test'
+  ...
+# Subtest: source and same-filesystem restore accept more than 4096 entries
+ok 46 - source and same-filesystem restore accept more than 4096 entries
+  ---
+  duration_ms: 4239.844804
+  type: 'test'
+  ...
+# Subtest: space lost while streaming source data aborts without touching source bytes
+ok 47 - space lost while streaming source data aborts without touching source bytes
+  ---
+  duration_ms: 15.618096
+  type: 'test'
+  ...
+# Subtest: cancellation inside a single large file stops copying before publication
+ok 48 - cancellation inside a single large file stops copying before publication
+  ---
+  duration_ms: 6.855467
+  type: 'test'
+  ...
+# Subtest: native metadata ENOSPC and EDQUOT remain space failures at direct publish, session startup and commit
+    # Subtest: direct ENOSPC
+    ok 1 - direct ENOSPC
+      ---
+      duration_ms: 221.810919
+      type: 'test'
+      ...
+    # Subtest: direct EDQUOT
+    ok 2 - direct EDQUOT
+      ---
+      duration_ms: 222.71591
+      type: 'test'
+      ...
+    # Subtest: startup ENOSPC
+    ok 3 - startup ENOSPC
+      ---
+      duration_ms: 219.199309
+      type: 'test'
+      ...
+    # Subtest: startup EDQUOT
+    ok 4 - startup EDQUOT
+      ---
+      duration_ms: 212.372985
+      type: 'test'
+      ...
+    # Subtest: commit ENOSPC
+    ok 5 - commit ENOSPC
+      ---
+      duration_ms: 219.400187
+      type: 'test'
+      ...
+    # Subtest: commit EDQUOT
+    ok 6 - commit EDQUOT
+      ---
+      duration_ms: 219.776064
+      type: 'test'
+      ...
+    1..6
+ok 49 - native metadata ENOSPC and EDQUOT remain space failures at direct publish, session startup and commit
+  ---
+  duration_ms: 1316.125806
+  type: 'test'
+  ...
+# Subtest: source descriptor remains pinned when an authorized directory is swapped for a symlink
+ok 50 - source descriptor remains pinned when an authorized directory is swapped for a symlink
+  ---
+  duration_ms: 4.687973
+  type: 'test'
+  ...
+# Subtest: destination descriptor remains pinned when its authorized parent is swapped for a symlink
+ok 51 - destination descriptor remains pinned when its authorized parent is swapped for a symlink
+  ---
+  duration_ms: 11.208876
+  type: 'test'
+  ...
+# Subtest: a competing ordinary directory appearing during validation is never chmodded or written
+ok 52 - a competing ordinary directory appearing during validation is never chmodded or written
+  ---
+  duration_ms: 11.300137
+  type: 'test'
+  ...
+# Subtest: trusted operation interruption remains distinct from an ACL denial
+ok 53 - trusted operation interruption remains distinct from an ACL denial
+  ---
+  duration_ms: 1.646727
+  type: 'test'
+  ...
+# Subtest: native helper accepts pinned parents, refuses existing entries and rejects non-basename arguments
+ok 54 - native helper accepts pinned parents, refuses existing entries and rejects non-basename arguments
+  ---
+  duration_ms: 30.392916
+  type: 'test'
+  ...
+# Subtest: missing or failed publisher never falls back to a shared-directory copy
+ok 55 - missing or failed publisher never falls back to a shared-directory copy
+  ---
+  duration_ms: 19.490106
+  type: 'test'
+  ...
+# Subtest: a different but unwritable filesystem fails closed before any publication
+ok 56 - a different but unwritable filesystem fails closed before any publication
+  ---
+  duration_ms: 11.181756
+  type: 'test'
+  ...
+# Subtest: cross-filesystem restore accepts a file above 64 MiB and checks its hash
+ok 57 - cross-filesystem restore accepts a file above 64 MiB and checks its hash # SKIP Isolated second filesystem lacks space for this 65 MiB fixture.
+  ---
+  duration_ms: 1.253079
+  type: 'test'
+  ...
+# Subtest: cross-filesystem space failure cleans only the private payload and never publishes
+ok 58 - cross-filesystem space failure cleans only the private payload and never publishes
+  ---
+  duration_ms: 15.282177
+  type: 'test'
+  ...
+# Subtest: an empty restored tree still checks available target space before publication
+ok 59 - an empty restored tree still checks available target space before publication
+  ---
+  duration_ms: 11.832518
+  type: 'test'
+  ...
+# Subtest: cross-filesystem restore publishes two files with SHA-256 and private modes under restrictive umask
+ok 60 - cross-filesystem restore publishes two files with SHA-256 and private modes under restrictive umask
+  ---
+  duration_ms: 26.117672
+  type: 'test'
+  ...
+# Subtest: cross-filesystem competing destination stays unchanged and only this operation payload is cleaned
+ok 61 - cross-filesystem competing destination stays unchanged and only this operation payload is cleaned
+  ---
+  duration_ms: 14.93782
+  type: 'test'
+  ...
+# Subtest: cross-filesystem publication rechecks revoked authorization and rejects an out-of-scope moved parent
+ok 62 - cross-filesystem publication rechecks revoked authorization and rejects an out-of-scope moved parent
+  ---
+  duration_ms: 28.616553
+  type: 'test'
+  ...
+# Subtest: cross-filesystem workspace name replacement never redirects copying, publishing or cleanup
+ok 63 - cross-filesystem workspace name replacement never redirects copying, publishing or cleanup
+  ---
+  duration_ms: 22.890899
+  type: 'test'
+  ...
+# Subtest: cross-filesystem unsafe workspace and restored contents fail without changing existing entries
+ok 64 - cross-filesystem unsafe workspace and restored contents fail without changing existing entries
+  ---
+  duration_ms: 36.148779
+  type: 'test'
+  ...
+# Subtest: cross-filesystem helper failure is redacted and never creates the final directory
+ok 65 - cross-filesystem helper failure is redacted and never creates the final directory
+  ---
+  duration_ms: 14.890941
+  type: 'test'
+  ...
+# Subtest: cross-filesystem interruption before commit leaves no final directory
+ok 66 - cross-filesystem interruption before commit leaves no final directory
+  ---
+  duration_ms: 13.680637
+  type: 'test'
+  ...
+# Subtest: lost publisher acknowledgement reports uncertainty and preserves the complete committed directory
+ok 67 - lost publisher acknowledgement reports uncertainty and preserves the complete committed directory
+  ---
+  duration_ms: 92.985488
+  type: 'test'
+  ...
+# Subtest: publisher exit acknowledgement cannot leave a restore waiting forever
+ok 68 - publisher exit acknowledgement cannot leave a restore waiting forever
+  ---
+  duration_ms: 6113.765565
+  type: 'test'
+  ...
+# Subtest: cross-filesystem hardlinks and special files cannot enter a published tree
+ok 69 - cross-filesystem hardlinks and special files cannot enter a published tree
+  ---
+  duration_ms: 76.4504
+  type: 'test'
+  ...
+# Subtest: cross-filesystem publication accepts more than 4096 entries without a partial final directory
+ok 70 - cross-filesystem publication accepts more than 4096 entries without a partial final directory
+  ---
+  duration_ms: 2261.47199
+  type: 'test'
+  ...
+# Subtest: restore rejects reserved private workspace destinations before creating any shared entry
+ok 71 - restore rejects reserved private workspace destinations before creating any shared entry
+  ---
+  duration_ms: 3.473027
+  type: 'test'
+  ...
+# Subtest: application-managed local repositories are pinned and private under gateway umask
+ok 72 - application-managed local repositories are pinned and private under gateway umask
+  ---
+  duration_ms: 6.909955
+  type: 'test'
+  ...
+# Subtest: NAS config import pins paths, checks live ACLs and rejects unsafe or oversized files
+ok 73 - NAS config import pins paths, checks live ACLs and rejects unsafe or oversized files
+  ---
+  duration_ms: 4.40024
+  type: 'test'
+  ...
+# (node:18467) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: discovery API protects access and runs independently of HTTP requests and Remote saves
+ok 74 - discovery API protects access and runs independently of HTTP requests and Remote saves
+  ---
+  duration_ms: 185.598212
+  type: 'test'
+  ...
+# Subtest: directory endpoint requires administrator and CSRF and cancels disconnected requests
+ok 75 - directory endpoint requires administrator and CSRF and cancels disconnected requests
+  ---
+  duration_ms: 80.112806
+  type: 'test'
+  ...
+# Subtest: gateway requires administrator identity, origin and session CSRF token
+ok 76 - gateway requires administrator identity, origin and session CSRF token
+  ---
+  duration_ms: 17.4874
+  type: 'test'
+  ...
+# Subtest: fnOS portless proxy Host accepts management ports with a user-bound CSRF token
+ok 77 - fnOS portless proxy Host accepts management ports with a user-bound CSRF token
+  ---
+  duration_ms: 27.514156
+  type: 'test'
+  ...
+# Subtest: rclone management stays behind administrator and CSRF checks and redacts imported secrets
+ok 78 - rclone management stays behind administrator and CSRF checks and redacts imported secrets
+  ---
+  duration_ms: 23.201783
+  type: 'test'
+  ...
+# Subtest: mDNS associates PTR, SRV and multiple A records across packets and requests missing records
+ok 79 - mDNS associates PTR, SRV and multiple A records across packets and requests missing records
+  ---
+  duration_ms: 44.47178
+  type: 'test'
+  ...
+# Subtest: mDNS ignores unrelated records, withdrawal and malformed or cyclic pointer packets
+ok 80 - mDNS ignores unrelated records, withdrawal and malformed or cyclic pointer packets
+  ---
+  duration_ms: 10.722021
+  type: 'test'
+  ...
+# Subtest: WSD extracts only correlated Computer ProbeMatch addresses without metadata requests
+ok 81 - WSD extracts only correlated Computer ProbeMatch addresses without metadata requests
+  ---
+  duration_ms: 22.896557
+  type: 'test'
+  ...
+# Subtest: WSD refuses malformed XML, entities and excessive depth
+ok 82 - WSD refuses malformed XML, entities and excessive depth
+  ---
+  duration_ms: 3.897989
+  type: 'test'
+  ...
+# Subtest: automatic discovery with no eligible interfaces exits without network traffic and abort is clean
+ok 83 - automatic discovery with no eligible interfaces exits without network traffic and abort is clean
+  ---
+  duration_ms: 1.038594
+  type: 'test'
+  ...
+# Subtest: real UDP discovery returns candidates and closes every socket on cancellation
+ok 84 - real UDP discovery returns candidates and closes every socket on cancellation
+  ---
+  duration_ms: 17.576053
+  type: 'test'
+  ...
+# Subtest: asynchronous UDP sends keep the selected interface until each send has completed
+ok 85 - asynchronous UDP sends keep the selected interface until each send has completed
+  ---
+  duration_ms: 29.150575
+  type: 'test'
+  ...
+# Subtest: reading defaults/current never probes and invalid scan input is refused
+ok 86 - reading defaults/current never probes and invalid scan input is refused
+  ---
+  duration_ms: 46.341139
+  type: 'test'
+  ...
+# Subtest: announcement candidates are constrained, deduplicated and merged with a complete scan
+ok 87 - announcement candidates are constrained, deduplicated and merged with a complete scan
+  ---
+  duration_ms: 79.234794
+  type: 'test'
+  ...
+# Subtest: announcement probes and deep scans obey the shared concurrency limit
+ok 88 - announcement probes and deep scans obey the shared concurrency limit
+  ---
+  duration_ms: 3.827865
+  type: 'test'
+  ...
+# Subtest: stop waits for in-flight probes, repeated start reuses the active job and late callbacks stay inert
+ok 89 - stop waits for in-flight probes, repeated start reuses the active job and late callbacks stay inert
+  ---
+  duration_ms: 2.325142
+  type: 'test'
+  ...
+# Subtest: a discovery error does not skip the scan and only the previous round is retained
+ok 90 - a discovery error does not skip the scan and only the previous round is retained
+  ---
+  duration_ms: 2.419374
+  type: 'test'
+  ...
+# Subtest: an announcement storm cannot consume the probe reserved for the selected scan port
+ok 91 - an announcement storm cannot consume the probe reserved for the selected scan port
+  ---
+  duration_ms: 60.268937
+  type: 'test'
+  ...
+# (node:18493) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: real loopback SMB discovery can create a credentialed Remote without a target or backup
+ok 92 - real loopback SMB discovery can create a credentialed Remote without a target or backup
+  ---
+  duration_ms: 5232.503198
+  type: 'test'
+  ...
+# Subtest: CIDR normalizes host bits and counts all usable addresses including /31 and /32
+ok 93 - CIDR normalizes host bits and counts all usable addresses including /31 and /32
+  ---
+  duration_ms: 6.756004
+  type: 'test'
+  ...
+# Subtest: CIDR and port validation rejects malformed, oversized and non-unicast inputs before probing
+ok 94 - CIDR and port validation rejects malformed, oversized and non-unicast inputs before probing
+  ---
+  duration_ms: 6.38877
+  type: 'test'
+  ...
+# Subtest: gateway default uses the lowest route metric and the real interface netmask
+ok 95 - gateway default uses the lowest route metric and the real interface netmask
+  ---
+  duration_ms: 3.579923
+  type: 'test'
+  ...
+# Subtest: bridge does not pretend its internal gateway is LAN and configured CIDR takes precedence
+ok 96 - bridge does not pretend its internal gateway is LAN and configured CIDR takes precedence
+  ---
+  duration_ms: 0.751189
+  type: 'test'
+  ...
+# Subtest: invalid masks and routes without an eligible matching interface are ignored
+ok 97 - invalid masks and routes without an eligible matching interface are ignored
+  ---
+  duration_ms: 0.530344
+  type: 'test'
+  ...
+# Subtest: VPN half-default routes cannot override the actual default gateway subnet
+ok 98 - VPN half-default routes cannot override the actual default gateway subnet
+  ---
+  duration_ms: 0.188001
+  type: 'test'
+  ...
+# Subtest: active remote jobs display their accepted range while preserving the local next-scan draft
+ok 99 - active remote jobs display their accepted range while preserving the local next-scan draft
+  ---
+  duration_ms: 3.988726
+  type: 'test'
+  ...
+# Subtest: uninstall requires explicit confirmation, exact lifecycle and verified per-app roots
+ok 100 - uninstall requires explicit confirmation, exact lifecycle and verified per-app roots
+  ---
+  duration_ms: 65.877383
+  type: 'test'
+  ...
+# (node:18519) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: confirmed uninstall clears only app contents after successful stop and reinstallation starts empty
+ok 101 - confirmed uninstall clears only app contents after successful stop and reinstallation starts empty
+  ---
+  duration_ms: 213.412431
+  type: 'test'
+  ...
+# Subtest: stop failure or root replacement prevents deletion
+ok 102 - stop failure or root replacement prevents deletion
+  ---
+  duration_ms: 32.596681
+  type: 'test'
+  ...
+# Subtest: actual packaged init and callback honor cancellation, stop and retained-var verification
+ok 103 - actual packaged init and callback honor cancellation, stop and retained-var verification
+  ---
+  duration_ms: 814.351169
+  type: 'test'
+  ...
+# Subtest: uninstall wizard requires an explicit delete choice and offers no retention default
+ok 104 - uninstall wizard requires an explicit delete choice and offers no retention default
+  ---
+  duration_ms: 3.935895
+  type: 'test'
+  ...
+# Subtest: packaged uninstall hooks are non-destructive no-ops during an application upgrade
+ok 105 - packaged uninstall hooks are non-destructive no-ops during an application upgrade
+  ---
+  duration_ms: 1048.436114
+  type: 'test'
+  ...
+# Subtest: cleanup refuses a nested bind mount, including one on the same filesystem
+ok 106 - cleanup refuses a nested bind mount, including one on the same filesystem # SKIP Isolated runner does not permit a synthetic bind mount
+  ---
+  duration_ms: 5.460611
+  type: 'test'
+  ...
+# Subtest: cleanup refuses a bind mount on an application root before touching any sentinels
+ok 107 - cleanup refuses a bind mount on an application root before touching any sentinels # SKIP Isolated runner does not permit synthetic root bind mount
+  ---
+  duration_ms: 4.841506
+  type: 'test'
+  ...
+# Subtest: local targets reject traversal, commands and unexpected keys
+ok 108 - local targets reject traversal, commands and unexpected keys
+  ---
+  duration_ms: 5.056569
+  type: 'test'
+  ...
+# Subtest: native targets exclude passwords from URL and require supported verified protocols
+ok 109 - native targets exclude passwords from URL and require supported verified protocols
+  ---
+  duration_ms: 2.479215
+  type: 'test'
+  ...
+# Subtest: rclone configuration uses an explicit network backend and field allowlist
+ok 110 - rclone configuration uses an explicit network backend and field allowlist
+  ---
+  duration_ms: 5.646028
+  type: 'test'
+  ...
+# Subtest: composite references reject local paths with a dedicated error
+ok 111 - composite references reject local paths with a dedicated error
+  ---
+  duration_ms: 1.147747
+  type: 'test'
+  ...
+# Subtest: options validate encryption and volume and full backup interval
+ok 112 - options validate encryption and volume and full backup interval
+  ---
+  duration_ms: 0.463331
+  type: 'test'
+  ...
+# Subtest: rclone paths cannot inject flags into upstream rclone shlex invocations
+ok 113 - rclone paths cannot inject flags into upstream rclone shlex invocations
+  ---
+  duration_ms: 0.348145
+  type: 'test'
+  ...
+# Subtest: remote URL syntax cannot absorb the per-task repository suffix
+ok 114 - remote URL syntax cannot absorb the per-task repository suffix
+  ---
+  duration_ms: 1.72953
+  type: 'test'
+  ...
+# Subtest: target names are optional, default to the location, and trim explicit names
+ok 115 - target names are optional, default to the location, and trim explicit names
+  ---
+  duration_ms: 1.023868
+  type: 'test'
+  ...
+# Subtest: composite identity tracks transitive locations mappings and crypt keys but not login credentials
+ok 116 - composite identity tracks transitive locations mappings and crypt keys but not login credentials
+  ---
+  duration_ms: 18.602473
+  type: 'test'
+  ...
+# Subtest: primitive identities remain byte compatible with existing generation keys
+ok 117 - primitive identities remain byte compatible with existing generation keys
+  ---
+  duration_ms: 1.51871
+  type: 'test'
+  ...
+# Subtest: refreshes historical leaves from the full registry without replacing crypt keys or topology
+ok 118 - refreshes historical leaves from the full registry without replacing crypt keys or topology
+  ---
+  duration_ms: 1.372522
+  type: 'test'
+  ...
+# Subtest: incomplete current SFTP configuration cannot erase historical host verification
+ok 119 - incomplete current SFTP configuration cannot erase historical host verification
+  ---
+  duration_ms: 0.549127
+  type: 'test'
+  ...
+# Subtest: legacy primitive reads preserve empty env_auth and long credentials within config limit
+ok 120 - legacy primitive reads preserve empty env_auth and long credentials within config limit
+  ---
+  duration_ms: 0.361123
+  type: 'test'
+  ...
+# Subtest: union cache timing and equivalent reference quoting do not change data identity
+ok 121 - union cache timing and equivalent reference quoting do not change data identity
+  ---
+  duration_ms: 0.572962
+  type: 'test'
+  ...
+# Subtest: CI installs hash-locked rclone before every real source integration
+ok 122 - CI installs hash-locked rclone before every real source integration
+  ---
+  duration_ms: 18.424223
+  type: 'test'
+  ...
+# Subtest: package has independent identity, one node dependency and nonconflicting CLI link
+ok 123 - package has independent identity, one node dependency and nonconflicting CLI link
+  ---
+  duration_ms: 6.047186
+  type: 'test'
+  ...
+# Subtest: upgrade preserves state, uninstall requires application-specific confirmation
+ok 124 - upgrade preserves state, uninstall requires application-specific confirmation
+  ---
+  duration_ms: 1.72054
+  type: 'test'
+  ...
+# Subtest: packaged server can import composite modules and create a full private runtime closure
+ok 125 - packaged server can import composite modules and create a full private runtime closure
+  ---
+  duration_ms: 179.95621
+  type: 'test'
+  ...
+# Subtest: remote directory paths match target path restrictions and preserve root and Unicode
+ok 126 - remote directory paths match target path restrictions and preserve root and Unicode
+  ---
+  duration_ms: 8.342218
+  type: 'test'
+  ...
+# Subtest: directory parser returns only direct folders and marks unsupported names without losing them
+ok 127 - directory parser returns only direct folders and marks unsupported names without losing them
+  ---
+  duration_ms: 3.411785
+  type: 'test'
+  ...
+# Subtest: directory parser rejects untrustworthy, nested and duplicate directory output
+ok 128 - directory parser rejects untrustworthy, nested and duplicate directory output
+  ---
+  duration_ms: 1.246659
+  type: 'test'
+  ...
+# Subtest: directory parser rejects oversized listings rather than silently truncating
+ok 129 - directory parser rejects oversized listings rather than silently truncating
+  ---
+  duration_ms: 14.99761
+  type: 'test'
+  ...
+# Subtest: browser lists one known subpath using isolated config and bounded nonrecursive arguments
+ok 130 - browser lists one known subpath using isolated config and bounded nonrecursive arguments
+  ---
+  duration_ms: 284.885697
+  type: 'test'
+  ...
+# Subtest: browser fails on timeout and output limits without exposing diagnostics
+ok 131 - browser fails on timeout and output limits without exposing diagnostics
+  ---
+  duration_ms: 604.574888
+  type: 'test'
+  ...
+# Subtest: cancellation and close wait for a running browser and prevent new invocations
+ok 132 - cancellation and close wait for a running browser and prevent new invocations
+  ---
+  duration_ms: 56.927658
+  type: 'test'
+  ...
+# Subtest: browser refuses configuration links and unsafe permissions before invoking rclone
+ok 133 - browser refuses configuration links and unsafe permissions before invoking rclone
+  ---
+  duration_ms: 11.422932
+  type: 'test'
+  ...
+# Subtest: directory errors classify 403 Forbidden
+ok 134 - directory errors classify 403 Forbidden
+  ---
+  duration_ms: 174.050486
+  type: 'test'
+  ...
+# Subtest: directory errors classify 401 Unauthorized
+ok 135 - directory errors classify 401 Unauthorized
+  ---
+  duration_ms: 171.945263
+  type: 'test'
+  ...
+# Subtest: directory errors classify knownhosts: key mismatch
+ok 136 - directory errors classify knownhosts: key mismatch
+  ---
+  duration_ms: 178.168873
+  type: 'test'
+  ...
+# Subtest: S3 missing prefixes cannot masquerade as existing empty folders
+ok 137 - S3 missing prefixes cannot masquerade as existing empty folders
+  ---
+  duration_ms: 528.124639
+  type: 'test'
+  ...
+# Subtest: S3 file-only leaves remain selectable and empty buckets do not require root enumeration
+ok 138 - S3 file-only leaves remain selectable and empty buckets do not require root enumeration
+  ---
+  duration_ms: 882.534074
+  type: 'test'
+  ...
+# Subtest: sftp file paths must not be selectable empty directories
+ok 139 - sftp file paths must not be selectable empty directories
+  ---
+  duration_ms: 377.846925
+  type: 'test'
+  ...
+# Subtest: s3 file paths must not be selectable empty directories
+ok 140 - s3 file paths must not be selectable empty directories
+  ---
+  duration_ms: 367.426439
+  type: 'test'
+  ...
+# Subtest: webdav file paths must not be selectable empty directories
+ok 141 - webdav file paths must not be selectable empty directories
+  ---
+  duration_ms: 370.064523
+  type: 'test'
+  ...
+# Subtest: alias logical paths preserve wrapper names and require S3 empty-prefix evidence
+ok 142 - alias logical paths preserve wrapper names and require S3 empty-prefix evidence
+  ---
+  duration_ms: 567.978621
+  type: 'test'
+  ...
+# Subtest: crypt logical paths preserve wrapper names and require S3 empty-prefix evidence
+ok 143 - crypt logical paths preserve wrapper names and require S3 empty-prefix evidence
+  ---
+  duration_ms: 556.62617
+  type: 'test'
+  ...
+# Subtest: union logical paths preserve wrapper names and require S3 empty-prefix evidence
+ok 144 - union logical paths preserve wrapper names and require S3 empty-prefix evidence
+  ---
+  duration_ms: 558.141247
+  type: 'test'
+  ...
+# Subtest: combine logical paths preserve wrapper names and require S3 empty-prefix evidence
+ok 145 - combine logical paths preserve wrapper names and require S3 empty-prefix evidence
+  ---
+  duration_ms: 567.476929
+  type: 'test'
+  ...
+# Subtest: wrapped S3 file-only directories remain usable while non-S3 empty directories use stat
+ok 146 - wrapped S3 file-only directories remain usable while non-S3 empty directories use stat
+  ---
+  duration_ms: 911.899411
+  type: 'test'
+  ...
+# Subtest: combine logical subpaths do not acquire a leading slash
+ok 147 - combine logical subpaths do not acquire a leading slash
+  ---
+  duration_ms: 186.529746
+  type: 'test'
+  ...
+# Subtest: parses ordered composite references with quoted unicode paths and flags
+ok 148 - parses ordered composite references with quoted unicode paths and flags
+  ---
+  duration_ms: 7.009743
+  type: 'test'
+  ...
+# Subtest: rejects unsafe references and invalid mappings without exposing input
+ok 149 - rejects unsafe references and invalid mappings without exposing input
+  ---
+  duration_ms: 1.80691
+  type: 'test'
+  ...
+# Subtest: propagates readiness through shared and cyclic chains
+ok 150 - propagates readiness through shared and cyclic chains
+  ---
+  duration_ms: 9.386254
+  type: 'test'
+  ...
+# Subtest: traverses long bounded chains without recursive stack growth
+ok 151 - traverses long bounded chains without recursive stack growth
+  ---
+  duration_ms: 6.655612
+  type: 'test'
+  ...
+# Subtest: keeps primitive compatibility and validates composite fields
+ok 152 - keeps primitive compatibility and validates composite fields
+  ---
+  duration_ms: 1.40021
+  type: 'test'
+  ...
+# Subtest: rejects inherited object names as backend types
+ok 153 - rejects inherited object names as backend types
+  ---
+  duration_ms: 0.186118
+  type: 'test'
+  ...
+# Subtest: union enforces two upstreams and only one writeback destination
+ok 154 - union enforces two upstreams and only one writeback destination
+  ---
+  duration_ms: 0.253128
+  type: 'test'
+  ...
+# Subtest: required composite references cannot be absent blank or whitespace
+ok 155 - required composite references cannot be absent blank or whitespace
+  ---
+  duration_ms: 0.246567
+  type: 'test'
+  ...
+# Subtest: cycles with repeated references and missing nodes stay bounded and report a cycle
+ok 156 - cycles with repeated references and missing nodes stay bounded and report a cycle
+  ---
+  duration_ms: 0.428085
+  type: 'test'
+  ...
+# Subtest: groups real required fields before common optional and collapsed advanced fields
+ok 157 - groups real required fields before common optional and collapsed advanced fields
+  ---
+  duration_ms: 11.781312
+  type: 'test'
+  ...
+# Subtest: generates readable names from hosts, URLs and providers
+ok 158 - generates readable names from hosts, URLs and providers
+  ---
+  duration_ms: 3.70093
+  type: 'test'
+  ...
+# Subtest: URL credentials, paths, queries and secret fields never enter automatic names
+ok 159 - URL credentials, paths, queries and secret fields never enter automatic names
+  ---
+  duration_ms: 0.733303
+  type: 'test'
+  ...
+# Subtest: normalizes empty, Unicode and punctuation inputs into valid names
+ok 160 - normalizes empty, Unicode and punctuation inputs into valid names
+  ---
+  duration_ms: 2.675325
+  type: 'test'
+  ...
+# Subtest: URL fields without an explicit authority never turn paths into names
+ok 161 - URL fields without an explicit authority never turn paths into names
+  ---
+  duration_ms: 0.201595
+  type: 'test'
+  ...
+# Subtest: disambiguates names against existing remotes without changing manual names
+ok 162 - disambiguates names against existing remotes without changing manual names
+  ---
+  duration_ms: 0.296041
+  type: 'test'
+  ...
+# Subtest: reserves suffix space when long hosts collide repeatedly
+ok 163 - reserves suffix space when long hosts collide repeatedly
+  ---
+  duration_ms: 0.460418
+  type: 'test'
+  ...
+# Subtest: automatic mode follows any configuration change including type changes
+ok 164 - automatic mode follows any configuration change including type changes
+  ---
+  duration_ms: 0.340735
+  type: 'test'
+  ...
+# Subtest: manual editing locks a name until clearing it and changing another field
+ok 165 - manual editing locks a name until clearing it and changing another field
+  ---
+  duration_ms: 0.330879
+  type: 'test'
+  ...
+# Subtest: lays out deterministic caller to dependency edges and preserves shared and isolated nodes
+ok 166 - lays out deterministic caller to dependency edges and preserves shared and isolated nodes
+  ---
+  duration_ms: 6.484338
+  type: 'test'
+  ...
+# Subtest: layout safely handles empty missing and cyclic input
+ok 167 - layout safely handles empty missing and cyclic input
+  ---
+  duration_ms: 0.678624
+  type: 'test'
+  ...
+# Subtest: search and selected ancestor-descendant filtering preserve safe graph metadata
+ok 168 - search and selected ancestor-descendant filtering preserve safe graph metadata
+  ---
+  duration_ms: 0.577635
+  type: 'test'
+  ...
+# Subtest: selecting a composite visibly selects its missing transitive shared dependencies
+ok 169 - selecting a composite visibly selects its missing transitive shared dependencies
+  ---
+  duration_ms: 4.685281
+  type: 'test'
+  ...
+# Subtest: unselected same-name incoming nodes cannot replace existing dependency topology
+ok 170 - unselected same-name incoming nodes cannot replace existing dependency topology
+  ---
+  duration_ms: 0.826645
+  type: 'test'
+  ...
+# Subtest: required selection becomes cancellable when its parent is deselected
+ok 171 - required selection becomes cancellable when its parent is deselected
+  ---
+  duration_ms: 0.484932
+  type: 'test'
+  ...
+# Subtest: missing unsupported and cyclic dependencies prevent confirmation without hanging
+ok 172 - missing unsupported and cyclic dependencies prevent confirmation without hanging
+  ---
+  duration_ms: 7.519332
+  type: 'test'
+  ...
+# Subtest: prototype-named remotes do not acquire inherited dependency requirements
+ok 173 - prototype-named remotes do not acquire inherited dependency requirements
+  ---
+  duration_ms: 0.657678
+  type: 'test'
+  ...
+# Subtest: personal discovery is metadata only; source tokens are user-bound and files are checked again
+ok 174 - personal discovery is metadata only; source tokens are user-bound and files are checked again
+  ---
+  duration_ms: 9.335384
+  type: 'test'
+  ...
+# Subtest: NAS imports resolve only current-user authorized shares and pinned relative files
+ok 175 - NAS imports resolve only current-user authorized shares and pinned relative files
+  ---
+  duration_ms: 2.417224
+  type: 'test'
+  ...
+# Subtest: container file imports allow low and high valid numeric UIDs without enabling personal-home access
+ok 176 - container file imports allow low and high valid numeric UIDs without enabling personal-home access
+  ---
+  duration_ms: 2.215842
+  type: 'test'
+  ...
+# Subtest: starter templates use supported fields, valid names and no example passwords
+ok 177 - starter templates use supported fields, valid names and no example passwords
+  ---
+  duration_ms: 38.098162
+  type: 'test'
+  ...
+# Subtest: append preserves existing input and separates complete sections
+ok 178 - append preserves existing input and separates complete sections
+  ---
+  duration_ms: 0.577126
+  type: 'test'
+  ...
+# Subtest: repeated templates avoid names already present, including whitespace and comments
+ok 179 - repeated templates avoid names already present, including whitespace and comments
+  ---
+  duration_ms: 0.070229
+  type: 'test'
+  ...
+# Subtest: template insertion enforces the UTF-8 byte limit without truncating input
+ok 180 - template insertion enforces the UTF-8 byte limit without truncating input
+  ---
+  duration_ms: 1.473512
+  type: 'test'
+  ...
+# Subtest: unknown template kinds are rejected
+ok 181 - unknown template kinds are rejected
+  ---
+  duration_ms: 0.13678
+  type: 'test'
+  ...
+# Subtest: valid Unicode whitespace and separate comments never hide an existing Remote name
+ok 182 - valid Unicode whitespace and separate comments never hide an existing Remote name
+  ---
+  duration_ms: 0.704793
+  type: 'test'
+  ...
+# Subtest: large blank input remains valid when a template is appended
+ok 183 - large blank input remains valid when a template is appended
+  ---
+  duration_ms: 16.812972
+  type: 'test'
+  ...
+# Subtest: composite templates append unique names and explicit managed-reference placeholders
+ok 184 - composite templates append unique names and explicit managed-reference placeholders
+  ---
+  duration_ms: 0.463872
+  type: 'test'
+  ...
+# Subtest: browse uses a private selected config snapshot and cleans up after success and failure
+ok 185 - browse uses a private selected config snapshot and cleans up after success and failure
+  ---
+  duration_ms: 64.08604
+  type: 'test'
+  ...
+# Subtest: browse snapshots reject stale configuration and discard results when Remote changes during listing
+ok 186 - browse snapshots reject stale configuration and discard results when Remote changes during listing
+  ---
+  duration_ms: 22.476029
+  type: 'test'
+  ...
+# Subtest: imports standard config into one persistent private file and never returns secrets
+ok 187 - imports standard config into one persistent private file and never returns secrets
+  ---
+  duration_ms: 51.558455
+  type: 'test'
+  ...
+# Subtest: merge retains other remotes, rejects stale revisions and requires explicit conflict replacement
+ok 188 - merge retains other remotes, rejects stale revisions and requires explicit conflict replacement
+  ---
+  duration_ms: 41.657187
+  type: 'test'
+  ...
+# Subtest: UI saves preserve hidden secrets, replace passwords through stdin adapter and can clear secrets
+ok 189 - UI saves preserve hidden secrets, replace passwords through stdin adapter and can clear secrets
+  ---
+  duration_ms: 16.451716
+  type: 'test'
+  ...
+# Subtest: import previews unsupported backends and never reads user SSH paths
+ok 190 - import previews unsupported backends and never reads user SSH paths
+  ---
+  duration_ms: 7.96847
+  type: 'test'
+  ...
+# Subtest: failed atomic replacement leaves original bytes and rejects unsafe file permissions or links
+ok 191 - failed atomic replacement leaves original bytes and rejects unsafe file permissions or links
+  ---
+  duration_ms: 5.505763
+  type: 'test'
+  ...
+# Subtest: old location keeps a persistent history config and old same-name targets migrate idempotently
+ok 192 - old location keeps a persistent history config and old same-name targets migrate idempotently
+  ---
+  duration_ms: 7.894845
+  type: 'test'
+  ...
+# Subtest: encrypted, duplicate, injected and selected unsupported configurations fail without modifying file
+ok 193 - encrypted, duplicate, injected and selected unsupported configurations fail without modifying file
+  ---
+  duration_ms: 3.210649
+  type: 'test'
+  ...
+# Subtest: SFTP migration can resume after file creation even when known_hosts preceded other fields
+ok 194 - SFTP migration can resume after file creation even when known_hosts preceded other fields
+  ---
+  duration_ms: 4.973141
+  type: 'test'
+  ...
+# Subtest: managed SFTP disables shell/hash probes and safely replaces imported cached commands
+ok 195 - managed SFTP disables shell/hash probes and safely replaces imported cached commands
+  ---
+  duration_ms: 4.196503
+  type: 'test'
+  ...
+# Subtest: imports only explicitly selected dependencies against the current registry atomically
+ok 196 - imports only explicitly selected dependencies against the current registry atomically
+  ---
+  duration_ms: 7.547196
+  type: 'test'
+  ...
+# Subtest: freezes complete shared closures and all SFTP host keys without unrelated secrets
+ok 197 - freezes complete shared closures and all SFTP host keys without unrelated secrets
+  ---
+  duration_ms: 22.861402
+  type: 'test'
+  ...
+# Subtest: preserves crypt secrets on blank edits and never obscures imported values twice
+ok 198 - preserves crypt secrets on blank edits and never obscures imported values twice
+  ---
+  duration_ms: 8.189936
+  type: 'test'
+  ...
+# Subtest: flags wrapped S3 browse snapshots for nonempty existence evidence
+ok 199 - flags wrapped S3 browse snapshots for nonempty existence evidence
+  ---
+  duration_ms: 5.157435
+  type: 'test'
+  ...
+# Subtest: missing composite reference is unsupported and cannot be atomically imported
+ok 200 - missing composite reference is unsupported and cannot be atomically imported
+  ---
+  duration_ms: 4.596542
+  type: 'test'
+  ...
+# Subtest: logical closure size is checked before compact host-key files are committed
+ok 201 - logical closure size is checked before compact host-key files are committed
+  ---
+  duration_ms: 27.610321
+  type: 'test'
+  ...
+# Subtest: chain retention rejects PBS snapshot and calendar rules and ambiguous combinations
+ok 202 - chain retention rejects PBS snapshot and calendar rules and ambiguous combinations
+  ---
+  duration_ms: 4.531395
+  type: 'test'
+  ...
+# Subtest: native retention machine output must contain exactly one valid decision and bind its point list
+ok 203 - native retention machine output must contain exactly one valid decision and bind its point list
+  ---
+  duration_ms: 5.053759
+  type: 'test'
+  ...
+# Subtest: schedule parsing requires explicit enablement and copies only valid daily settings
+ok 204 - schedule parsing requires explicit enablement and copies only valid daily settings
+  ---
+  duration_ms: 38.511587
+  type: 'test'
+  ...
+# Subtest: schedule parsing rejects malformed, partial, unknown and extra fields
+ok 205 - schedule parsing rejects malformed, partial, unknown and extra fields
+  ---
+  duration_ms: 3.072446
+  type: 'test'
+  ...
+# Subtest: disabled schedule has no next occurrence
+ok 206 - disabled schedule has no next occurrence
+  ---
+  duration_ms: 0.346045
+  type: 'test'
+  ...
+# Subtest: next occurrence is strictly later than the instant including seconds and milliseconds
+ok 207 - next occurrence is strictly later than the instant including seconds and milliseconds
+  ---
+  duration_ms: 18.385013
+  type: 'test'
+  ...
+# Subtest: Shanghai local midnight crosses UTC calendar dates and leap days
+ok 208 - Shanghai local midnight crosses UTC calendar dates and leap days
+  ---
+  duration_ms: 2.309886
+  type: 'test'
+  ...
+# Subtest: spring DST gap skips the nonexistent local time rather than shifting it
+ok 209 - spring DST gap skips the nonexistent local time rather than shifting it
+  ---
+  duration_ms: 1.255211
+  type: 'test'
+  ...
+# Subtest: autumn DST overlap selects the first local occurrence once per day
+ok 210 - autumn DST overlap selects the first local occurrence once per day
+  ---
+  duration_ms: 1.101245
+  type: 'test'
+  ...
+# Subtest: half-hour DST changes and a wholly skipped local date remain correct
+ok 211 - half-hour DST changes and a wholly skipped local date remain correct
+  ---
+  duration_ms: 2.550734
+  type: 'test'
+  ...
+# Subtest: invalid calculation instants fail closed
+ok 212 - invalid calculation instants fail closed
+  ---
+  duration_ms: 0.727536
+  type: 'test'
+  ...
+# Subtest: due decisions wait, run once within the window, or discard missed and blocked work
+ok 213 - due decisions wait, run once within the window, or discard missed and blocked work
+  ---
+  duration_ms: 1.442087
+  type: 'test'
+  ...
+# Subtest: due decisions reject invalid persisted dates and clock values
+ok 214 - due decisions reject invalid persisted dates and clock values
+  ---
+  duration_ms: 0.424128
+  type: 'test'
+  ...
+# Subtest: cached next-occurrence calculations remain practical for many daily tasks
+ok 215 - cached next-occurrence calculations remain practical for many daily tasks
+  ---
+  duration_ms: 44.406661
+  type: 'test'
+  ...
+# Subtest: simple_modes_compile_to_framework_patterns
+ok 216 - simple_modes_compile_to_framework_patterns
+  ---
+  duration_ms: 1.191003
+  type: 'test'
+  ...
+# Subtest: raw_cron_has_no_minute_only_gate
+ok 217 - raw_cron_has_no_minute_only_gate
+  ---
+  duration_ms: 3.537815
+  type: 'test'
+  ...
+# Subtest: null means no schedule and simple weekdays use ISO numbering
+ok 218 - null means no schedule and simple weekdays use ISO numbering
+  ---
+  duration_ms: 0.082483
+  type: 'test'
+  ...
+# Subtest: new schedule validation preserves disabled configurations and rejects malformed fields
+ok 219 - new schedule validation preserves disabled configurations and rejects malformed fields
+  ---
+  duration_ms: 0.439948
+  type: 'test'
+  ...
+# (node:19029) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: service control rejects linked control state without changing the outside sentinel
+ok 220 - service control rejects linked control state without changing the outside sentinel
+  ---
+  duration_ms: 48.367504
+  type: 'test'
+  ...
+# Subtest: stop discovers an active exact gateway identity even when its PID file is missing
+ok 221 - stop discovers an active exact gateway identity even when its PID file is missing
+  ---
+  duration_ms: 99.950635
+  type: 'test'
+  ...
+# Subtest: production service entry is included in the installed payload layout
+ok 222 - production service entry is included in the installed payload layout
+  ---
+  duration_ms: 2.26526
+  type: 'test'
+  ...
+# Subtest: actual package service entry starts, reports and stops the installed payload without a PID file
+ok 223 - actual package service entry starts, reports and stops the installed payload without a PID file
+  ---
+  duration_ms: 1340.310117
+  type: 'test'
+  ...
+# Subtest: upgrade starts with an owner-only executable legacy log and hardens legacy PID permissions
+ok 224 - upgrade starts with an owner-only executable legacy log and hardens legacy PID permissions
+  ---
+  duration_ms: 467.012473
+  type: 'test'
+  ...
+# Subtest: upgrade rejects linked or group-readable legacy logs without changing their data or permissions
+ok 225 - upgrade rejects linked or group-readable legacy logs without changing their data or permissions
+  ---
+  duration_ms: 36.380723
+  type: 'test'
+  ...
+# Subtest: stop uses verified per-run identities, includes connection tests and preserves lookalike processes
+ok 226 - stop uses verified per-run identities, includes connection tests and preserves lookalike processes
+  ---
+  duration_ms: 307.271643
+  type: 'test'
+  ...
+# Subtest: a strongly killed gateway can stop and restart after verifying its stale socket
+ok 227 - a strongly killed gateway can stop and restart after verifying its stale socket
+  ---
+  duration_ms: 556.266897
+  type: 'test'
+  ...
+# Subtest: lists only live authorized shares with deterministic IDs, deduplication and user ACLs
+ok 228 - lists only live authorized shares with deterministic IDs, deduplication and user ACLs
+  ---
+  duration_ms: 71.28567
+  type: 'test'
+  ...
+# Subtest: legacy declared directories cannot grant access without live administrator authorization
+ok 229 - legacy declared directories cannot grant access without live administrator authorization
+  ---
+  duration_ms: 47.991321
+  type: 'test'
+  ...
+# Subtest: resolve refreshes grants and denies revoked shares and access modes without caching
+ok 230 - resolve refreshes grants and denies revoked shares and access modes without caching
+  ---
+  duration_ms: 17.907012
+  type: 'test'
+  ...
+# Subtest: authorize checks the actual file ACL, its user, and current root containment
+ok 231 - authorize checks the actual file ACL, its user, and current root containment
+  ---
+  duration_ms: 37.579754
+  type: 'test'
+  ...
+# Subtest: missing API token blocks discovery and tokens are fetched again on every request
+ok 232 - missing API token blocks discovery and tokens are fetched again on every request
+  ---
+  duration_ms: 21.249602
+  type: 'test'
+  ...
+# Subtest: missing or malformed ACL records deny rather than granting permission
+ok 233 - missing or malformed ACL records deny rather than granting permission
+  ---
+  duration_ms: 50.813095
+  type: 'test'
+  ...
+# Subtest: malformed authorized root paths fail closed
+ok 234 - malformed authorized root paths fail closed
+  ---
+  duration_ms: 8.753039
+  type: 'test'
+  ...
+# Subtest: invalid user IDs never reach the authorization API
+ok 235 - invalid user IDs never reach the authorization API
+  ---
+  duration_ms: 2.485152
+  type: 'test'
+  ...
+# Subtest: API errors, oversized data and unexpected response shapes have stable redacted diagnostics
+ok 236 - API errors, oversized data and unexpected response shapes have stable redacted diagnostics
+  ---
+  duration_ms: 20.757393
+  type: 'test'
+  ...
+# Subtest: network failures and request timeouts fail closed without disclosing credentials
+ok 237 - network failures and request timeouts fail closed without disclosing credentials
+  ---
+  duration_ms: 2507.223936
+  type: 'test'
+  ...
+# Subtest: SMB probe sends only a negotiate and accepts a complete fragmented SMB2 response
+ok 238 - SMB probe sends only a negotiate and accepts a complete fragmented SMB2 response
+  ---
+  duration_ms: 32.539438
+  type: 'test'
+  ...
+# Subtest: open non-SMB ports, truncated and malformed negotiate responses are rejected
+ok 239 - open non-SMB ports, truncated and malformed negotiate responses are rejected
+  ---
+  duration_ms: 21.513437
+  type: 'test'
+  ...
+# Subtest: total timeout and cancellation close in-flight connections
+ok 240 - total timeout and cancellation close in-flight connections
+  ---
+  duration_ms: 44.245605
+  type: 'test'
+  ...
+# Subtest: available space, rather than input size, controls copying and uses unprivileged availability
+ok 241 - available space, rather than input size, controls copying and uses unprivileged availability
+  ---
+  duration_ms: 8.120729
+  type: 'test'
+  ...
+# Subtest: small filesystems retain a proportional reserve instead of an impossible fixed minimum
+ok 242 - small filesystems retain a proportional reserve instead of an impossible fixed minimum
+  ---
+  duration_ms: 0.314068
+  type: 'test'
+  ...
+# Subtest: actual disk full and quota failures have safe persistent diagnostics
+ok 243 - actual disk full and quota failures have safe persistent diagnostics
+  ---
+  duration_ms: 1.748747
+  type: 'test'
+  ...
+# (node:19353) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: new backup tasks have keep-all, no schedule, execution settings and independent revisions
+ok 244 - new backup tasks have keep-all, no schedule, execution settings and independent revisions
+  ---
+  duration_ms: 74.098555
+  type: 'test'
+  ...
+# Subtest: restore tasks pin old generations and prevent deleting their source
+ok 245 - restore tasks pin old generations and prevent deleting their source
+  ---
+  duration_ms: 29.427455
+  type: 'test'
+  ...
+# Subtest: schedule and concurrency settings persist, waiting requests are canceled on restart
+ok 246 - schedule and concurrency settings persist, waiting requests are canceled on restart
+  ---
+  duration_ms: 125.748851
+  type: 'test'
+  ...
+# Subtest: schema1 upgrade creates a private backup and preserves task/generation identity
+ok 247 - schema1 upgrade creates a private backup and preserves task/generation identity
+  ---
+  duration_ms: 22.714594
+  type: 'test'
+  ...
+# Subtest: restart preserves a durable successful backup checkpoint and marks only cleanup uncertain
+ok 248 - restart preserves a durable successful backup checkpoint and marks only cleanup uncertain
+  ---
+  duration_ms: 25.657607
+  type: 'test'
+  ...
+# (node:19384) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: state stores secrets privately and keeps old generation after an option change
+ok 249 - state stores secrets privately and keeps old generation after an option change
+  ---
+  duration_ms: 60.157426
+  type: 'test'
+  ...
+# Subtest: target edits preserve old location and referenced targets cannot be removed
+ok 250 - target edits preserve old location and referenced targets cannot be removed
+  ---
+  duration_ms: 33.908591
+  type: 'test'
+  ...
+# Subtest: name edits preserve generation, failures persist, running records become interrupted on restart
+ok 251 - name edits preserve generation, failures persist, running records become interrupted on restart
+  ---
+  duration_ms: 33.069994
+  type: 'test'
+  ...
+# Subtest: corrupt database and symlink are rejected without resetting data
+ok 252 - corrupt database and symlink are rejected without resetting data
+  ---
+  duration_ms: 28.01438
+  type: 'test'
+  ...
+# Subtest: changing a rclone endpoint preserves old location while rotating its password keeps identity
+ok 253 - changing a rclone endpoint preserves old location while rotating its password keeps identity
+  ---
+  duration_ms: 73.78664
+  type: 'test'
+  ...
+# Subtest: new private directories remain usable under the gateway 0177 creation mask
+ok 254 - new private directories remain usable under the gateway 0177 creation mask
+  ---
+  duration_ms: 262.059857
+  type: 'test'
+  ...
+# Subtest: query history does not hide the last backup cleanup warning
+ok 255 - query history does not hide the last backup cleanup warning
+  ---
+  duration_ms: 13.521563
+  type: 'test'
+  ...
+# Subtest: syncs transitive changes without duplicate generations and refreshes retired root leaves
+ok 256 - syncs transitive changes without duplicate generations and refreshes retired root leaves
+  ---
+  duration_ms: 43.322835
+  type: 'test'
+  ...
+# (node:19437) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: browsing works before target creation and validates revision and paths without creating records
+ok 257 - browsing works before target creation and validates revision and paths without creating records
+  ---
+  duration_ms: 135.752021
+  type: 'test'
+  ...
+# Subtest: browsing limits concurrency, cancels cleanly and does not lock Remote edits
+ok 258 - browsing limits concurrency, cancels cleanly and does not lock Remote edits
+  ---
+  duration_ms: 43.492553
+  type: 'test'
+  ...
+# Subtest: Remote changes discard pending browsing results and shutdown waits for snapshot cleanup
+ok 259 - Remote changes discard pending browsing results and shutdown waits for snapshot cleanup
+  ---
+  duration_ms: 27.942162
+  type: 'test'
+  ...
+# Subtest: server-side personal preview is redacted and import revalidates UID and source bytes
+ok 260 - server-side personal preview is redacted and import revalidates UID and source bytes
+  ---
+  duration_ms: 25.134965
+  type: 'test'
+  ...
+# Subtest: stale revisions are rejected before executing CLI
+ok 261 - stale revisions are rejected before executing CLI
+  ---
+  duration_ms: 9.840746
+  type: 'test'
+  ...
+# Subtest: source nesting into local repository is rejected before any backup
+ok 262 - source nesting into local repository is rejected before any backup
+  ---
+  duration_ms: 16.022563
+  type: 'test'
+  ...
+# Subtest: restoring unknown recovery point is rejected and failure is recorded
+ok 263 - restoring unknown recovery point is rejected and failure is recorded
+  ---
+  duration_ms: 17.228477
+  type: 'test'
+  ...
+# Subtest: no authorization prevents task creation
+ok 264 - no authorization prevents task creation
+  ---
+  duration_ms: 9.636516
+  type: 'test'
+  ...
+# Subtest: unnamed targets and tasks use the authorized share label on create and edit
+ok 265 - unnamed targets and tasks use the authorized share label on create and edit
+  ---
+  duration_ms: 21.766175
+  type: 'test'
+  ...
+# Subtest: target connection test reads metadata without creating a task or writing backups
+ok 266 - target connection test reads metadata without creating a task or writing backups
+  ---
+  duration_ms: 35.447391
+  type: 'test'
+  ...
+# Subtest: dot-prefixed child names do not bypass source and repository nesting protection
+ok 267 - dot-prefixed child names do not bypass source and repository nesting protection
+  ---
+  duration_ms: 14.812293
+  type: 'test'
+  ...
+# Subtest: request cancellation covers source staging before any CLI write
+ok 268 - request cancellation covers source staging before any CLI write
+  ---
+  duration_ms: 93.223359
+  type: 'test'
+  ...
+# Subtest: restore target is checked before repository extraction
+ok 269 - restore target is checked before repository extraction
+  ---
+  duration_ms: 16.679534
+  type: 'test'
+  ...
+# Subtest: source authorization is rechecked after staging before remote writes
+ok 270 - source authorization is rechecked after staging before remote writes
+  ---
+  duration_ms: 22.080189
+  type: 'test'
+  ...
+# Subtest: managed rclone file edits synchronize targets and retain historical endpoints
+ok 271 - managed rclone file edits synchronize targets and retain historical endpoints
+  ---
+  duration_ms: 55.614375
+  type: 'test'
+  ...
+# Subtest: legacy same-name rclone targets migrate on startup without changing tasks or generations
+ok 272 - legacy same-name rclone targets migrate on startup without changing tasks or generations
+  ---
+  duration_ms: 15.021503
+  type: 'test'
+  ...
+# Subtest: password rotation follows the same managed Remote across historical paths but not independent remotes
+ok 273 - password rotation follows the same managed Remote across historical paths but not independent remotes
+  ---
+  duration_ms: 32.157532
+  type: 'test'
+  ...
+# Subtest: legacy alias migration keeps historical paths connected for future credential rotation
+ok 274 - legacy alias migration keeps historical paths connected for future credential rotation
+  ---
+  duration_ms: 24.270064
+  type: 'test'
+  ...
+# Subtest: accepted executions use their frozen deadline instead of the legacy query budget
+ok 275 - accepted executions use their frozen deadline instead of the legacy query budget
+  ---
+  duration_ms: 56.436755
+  type: 'test'
+  ...
+# Subtest: background restore executes its pinned backup generation and publishes to the requested new path
+ok 276 - background restore executes its pinned backup generation and publishes to the requested new path
+  ---
+  duration_ms: 34.700486
+  type: 'test'
+  ...
+# Subtest: background backup publishes one terminal state together with its retention result
+ok 277 - background backup publishes one terminal state together with its retention result
+  ---
+  duration_ms: 25.045463
+  type: 'test'
+  ...
+# Subtest: background backup publishes one terminal state together with its cleanup warning
+ok 278 - background backup publishes one terminal state together with its cleanup warning
+  ---
+  duration_ms: 28.712992
+  type: 'test'
+  ...
+# Subtest: reports indirect target impact and synchronizes transitive changes on startup exactly once
+ok 279 - reports indirect target impact and synchronizes transitive changes on startup exactly once
+  ---
+  duration_ms: 33.452182
+  type: 'test'
+  ...
+# Subtest: passes composite browse policy and complete snapshot through the engine boundary
+ok 280 - passes composite browse policy and complete snapshot through the engine boundary
+  ---
+  duration_ms: 19.717442
+  type: 'test'
+  ...
+# Subtest: composite execution URLs retain Target paths beneath combine mappings
+ok 281 - composite execution URLs retain Target paths beneath combine mappings
+  ---
+  duration_ms: 27.071583
+  type: 'test'
+  ...
+# Subtest: incomplete current dependencies block new backups while historical restore metadata remains usable
+ok 282 - incomplete current dependencies block new backups while historical restore metadata remains usable
+  ---
+  duration_ms: 30.296397
+  type: 'test'
+  ...
+# Subtest: retired historical closure is size-preflighted before leaf credentials are saved
+ok 283 - retired historical closure is size-preflighted before leaf credentials are saved
+  ---
+  duration_ms: 136.813604
+  type: 'test'
+  ...
+# Subtest: preexisting oversized private snapshots remain repairable through normal Remote edits
+ok 284 - preexisting oversized private snapshots remain repairable through normal Remote edits
+  ---
+  duration_ms: 54.968005
+  type: 'test'
+  ...
+# Subtest: legacy primitive values survive migration initialization restart and unmatched history reads
+ok 285 - legacy primitive values survive migration initialization restart and unmatched history reads
+  ---
+  duration_ms: 20.348803
+  type: 'test'
+  ...
+# Subtest: proxy overwrites forged identity and redirects to the independent product
+ok 286 - proxy overwrites forged identity and redirects to the independent product
+  ---
+  duration_ms: 79.287973
+  type: 'test'
+  ...
+# Subtest: health checks follow explicit bindings and use loopback for wildcard bindings
+ok 287 - health checks follow explicit bindings and use loopback for wildcard bindings
+  ---
+  duration_ms: 4.268895
+  type: 'test'
+  ...
+# Subtest: healthcheck reads readiness from a service bound to its explicit interface
+ok 288 - healthcheck reads readiness from a service bound to its explicit interface
+  ---
+  duration_ms: 62.872845
+  type: 'test'
+  ...
+# Subtest: unchanged share provider uses private bridge and rejects wrong token, UID and unknown calls
+ok 289 - unchanged share provider uses private bridge and rejects wrong token, UID and unknown calls
+  ---
+  duration_ms: 70.020717
+  type: 'test'
+  ...
+# Subtest: SIGTERM during initialization waits for the common cleanup path
+ok 290 - SIGTERM during initialization waits for the common cleanup path
+  ---
+  duration_ms: 572.231668
+  type: 'test'
+  ...
+# Subtest: physical data aliases and parent or child bind sources cannot be shared
+ok 291 - physical data aliases and parent or child bind sources cannot be shared
+  ---
+  duration_ms: 28.087787
+  type: 'test'
+  ...
+# Subtest: parses mount path escapes and separates mount from superblock flags
+ok 292 - parses mount path escapes and separates mount from superblock flags
+  ---
+  duration_ms: 0.845756
+  type: 'test'
+  ...
+# Subtest: only real direct mounted directories grant access, with current ro and nested restrictions
+ok 293 - only real direct mounted directories grant access, with current ro and nested restrictions
+  ---
+  duration_ms: 25.2961
+  type: 'test'
+  ...
+# Subtest: forwards bytes through a private socket and overwrites duplicate and hop-by-hop identities
+ok 294 - forwards bytes through a private socket and overwrites duplicate and hop-by-hop identities
+  ---
+  duration_ms: 79.031371
+  type: 'test'
+  ...
+# Subtest: reports unavailable backend without exposing socket paths
+ok 295 - reports unavailable backend without exposing socket paths
+  ---
+  duration_ms: 15.268839
+  type: 'test'
+  ...
+# Subtest: disconnecting a browser closes its pending backend request
+ok 296 - disconnecting a browser closes its pending backend request
+  ---
+  duration_ms: 12.199264
+  type: 'test'
+  ...
+1..296
+# tests 302
+# suites 0
+# pass 298
+# fail 0
+# cancelled 0
+# skipped 4
+# todo 0
+# duration_ms 62504.905915

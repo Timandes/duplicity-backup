@@ -1,0 +1,6 @@
+Verifying files...
+Packing in progress...
+WARNING: Building an unsigned package for local debugging. Do not distribute or publish this package.
+Packing successfully. The output file duplicity-backup.fpk can be found in the working directory.
+Verified FPK payload, metadata and checksum: dist/composition-reviewed-fpk/.fnpack-9jh6pxno/duplicity-backup.fpk
+dist/composition-reviewed-fpk/duplicity-backup.fpk
