@@ -7,6 +7,7 @@ import http from 'node:http';
 import https from 'node:https';
 import {execFileSync} from 'node:child_process';
 import {checkRcloneUi,checkCompositeImports} from './check-rclone-ui.mjs';
+import {checkRcloneCompositionUi} from './check-rclone-composition-ui.mjs';
 import {checkRcloneImportEdges} from './check-rclone-import-edges.mjs';
 
 const moduleRoot=process.env.DB_MODULE_ROOT??fileURLToPath(new URL('../',import.meta.url));
@@ -28,7 +29,7 @@ try{
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  browser=await chromium.launch({headless:true});const page=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:1050}}),errors=[];page.setDefaultTimeout(7000);page.on('pageerror',error=>errors.push(error.message));
  await page.goto(`${secure?'https':'http'}://127.0.0.1:${server.address().port}${PREFIX}/`);
- await checkCompositeImports({page,workflow,root});await checkRcloneImportEdges(page);await checkRcloneUi({page,workflow,root});assert.deepEqual(errors,[]);
+ await checkCompositeImports({page,workflow,root});await checkRcloneCompositionUi({page,workflow,root});await checkRcloneImportEdges(page);await checkRcloneUi({page,workflow,root});assert.deepEqual(errors,[]);
  await page.getByRole('button',{name:'导入 rclone 配置',exact:true}).click();await page.getByText('已找到个人配置',{exact:true}).waitFor();
  await fs.mkdir('dist/validation',{recursive:true});await page.screenshot({path:`dist/validation/rclone-import-${secure?'https':'http'}-desktop.png`,fullPage:true});
  await page.getByRole('tab',{name:'粘贴文本',exact:true}).click();await page.getByRole('button',{name:'插入 SMB 模板',exact:true}).click();await page.setViewportSize({width:390,height:1000});await page.screenshot({path:`dist/validation/rclone-import-${secure?'https':'http'}-mobile.png`,fullPage:true});
