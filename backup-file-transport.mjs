@@ -94,7 +94,7 @@ export function fileCommand(request){
   }
 }
 
-async function connection(location,engine,ctx){
+export async function fileConnection(location,engine,ctx){
   if(location.kind==='rclone')return {remote:location.remote,base:location.path,config:ctx.generation.remoteConfig};
   const url=new URL(location.url),credentials=location.credentials;
   const remote='artifact',fields={};
@@ -136,7 +136,7 @@ export function createFileTransport({engine,shares,fileOps={},clock=Date.now}){
       if(!dir)return {list:async()=>[],close:async()=>{}};
       return {...dir,read:(info,output)=>dir.read(info,stream=>consume(stream,ctx,info.size,output))};
     }
-    const {remote,config,base}=await connection(loc,engine,ctx);
+    const {remote,config,base}=await fileConnection(loc,engine,ctx);
     const path=[base,'artifacts',task,generation].filter(Boolean).join('/');
     const run=(operation,args={})=>{
       checkContext(ctx);

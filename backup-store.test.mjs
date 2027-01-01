@@ -95,3 +95,17 @@ test('generated names and native URL suffixes survive repeated database reopenin
   }finally{await reopened.close();}
  }
 });
+test('a committed export survives restart while file retention is pending',async t=>{
+ const {store}=await fixture(t);
+ const source=await store.createSource(entity('self-config',{scope:'complete-takeover'}));
+ const pack=await store.createProcessor(entity('archive',{format:'json',direction:'pack'}));
+ const seal=await store.createProcessor(entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential:'synthetic'}));
+ const processor=await store.createProcessor(entity('chain',{nodes:[pack,seal].map(p=>({nodeId:p.id,processorId:p.id}))}));
+ const target=await store.createTarget(entity('file',{location:{kind:'local',shareId:'backup',path:'archive'}}));
+ const task=await store.createTask({name:'export',type:'export-config',processorId:processor.id,targetId:target.id,ext:{schemaVersion:1,sources:[{sourceId:source.id,mountPath:''}]}});
+ const result={kind:'file',artifactId:'artifact',completed:true,completedAt:new Date().toISOString()};
+ await store.saveRun({id:'active',taskId:task.id,generationId:task.generationId,kind:task.type,state:'running',backupSucceededAt:result.completedAt,result});
+ await store.close();
+ const reopened=createStore({stateDir:store.stateDir});t.after(()=>reopened.close());
+ const [run]=await reopened.listRuns(task.id);assert.equal(run.state,'succeeded');assert.equal(run.retention.state,'warning');assert.deepEqual(run.result,result);
+});

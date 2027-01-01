@@ -73,3 +73,12 @@ test('a linked ancestor of the private engine directory uses canonical superviso
  const f=await fixture(t,"process.exit(0);"),physical=join(f.root,'physical'),alias=join(f.root,'alias');await fs.mkdir(physical,{mode:0o700});await fs.symlink(physical,alias);
  const probe=createRcloneProbe({workDir:join(alias,'engine'),findRclone:async()=>join(f.root,'rclone')});t.after(()=>probe.stop());await probe.test(f.args);assert.deepEqual(await fs.readdir(join(physical,'engine')),[]);
 });
+test('only internal SFTP file probes may address a validated absolute path',async t=>{
+ const f=await fixture(t,"if(process.argv.at(-1)!=='cloud:/absolute/path')process.exit(1);");
+ const config='[cloud]\ntype=sftp\nhost=nas.example\nknown_hosts=nas.example ssh-ed25519 PIN\n';
+ const args={...f.args,path:'/absolute/path',config};
+ await assert.rejects(f.probe.test(args),{code:'invalid_path'});
+ await assert.rejects(f.probe.test({...args,config:f.args.config,nativeAbsolute:true}),{code:'invalid_path'});
+ await assert.rejects(f.probe.test({...args,path:'/../other',nativeAbsolute:true}),{code:'invalid_path'});
+ await f.probe.test({...args,nativeAbsolute:true});
+});

@@ -27,9 +27,13 @@ export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath
   if(!Number.isFinite(deadline))fail('cli_timeout',502);
   const check=()=>{if(stopped||signal?.aborted)fail('operation_interrupted',409);if(Date.now()>=deadline)fail('cli_timeout',502);};
   check();if(!validRemoteName(remote))fail('invalid_rclone_config');const command=file?fileCommand(request):null;
-  if(!file)path=rcloneTestPath(path);
+
   const parsed=parseRclone(config,remote);if(parsed.sections.size!==1)fail('invalid_rclone_config');const fields={...parsed.sections.get(remote)};
-  if(file&&fields.type==='sftp')Object.assign(fields,rcloneSftpFixed);
+  if(!file&&request.nativeAbsolute===true){
+   if(fields.type!=='sftp'||typeof path!=='string'||!path.startsWith('/'))fail('invalid_path');
+   relativePath(path.slice(1),{empty:false});
+  }else if(!file)path=rcloneTestPath(path);
+  if((file||request.nativeAbsolute===true)&&fields.type==='sftp')Object.assign(fields,rcloneSftpFixed);
   const cli=await findRclone();if(!cli)fail('rclone_unavailable',503);check();
   await privateDir(workDir);const dir=await fs.realpath(await fs.mkdtemp(join(workDir,'probe-')));await fs.chmod(dir,0o700);
   try{

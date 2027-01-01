@@ -61,7 +61,7 @@ test('download token outlives the operation workspace, expires and never crosses
 
 test('configuration replacement requires the dedicated maintenance context and validated snapshot',async t=>{
   const f=await setup(t),targets=subject.createTargets(f);
-  const snapshot={schemaVersion:3,settings:{scheduledConcurrency:2},sources:[],processors:[],targets:[],tasks:[],generations:[],remoteConfigs:[]};
+  const snapshot={schemaVersion:3,settings:{scheduledConcurrency:2},sources:[],processors:[],targets:[],tasks:[],generations:[],remoteConfigs:[],rcloneDefinitions:[]};
   const data=privateData('validated-config',{snapshot});
   let applied;
   const ctx={...f.ctx,applyConfiguration:async value=>{applied=value;}};

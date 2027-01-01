@@ -98,7 +98,7 @@ test('restore points and temporary uploads use only the supplied private workspa
 test('self-config uses the coherent private snapshot and excludes other filesystem state',async t=>{
   const {ctx,sources,events}=await fixture(t);
   const snapshot={schemaVersion:3,settings:{scheduledConcurrency:3},sources:[],processors:[],targets:[],tasks:[],generations:[],
-    remoteConfigs:[{id:'draft',config:'[draft]\ntype = smb\nhost = nas\npass = PRIVATE\n'}]};
+    remoteConfigs:[],rcloneDefinitions:[{id:'draft',config:'[draft]\ntype = sftp\nhost = nas\npass = PRIVATE\n'}]};
   const source=bind('snapshot',entity('self-config',{scope:'complete-takeover'}));
   ctx.readConfigSnapshot=async()=>snapshot;
   const data=await sources.read([source],ctx);

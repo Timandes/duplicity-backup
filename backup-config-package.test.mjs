@@ -10,7 +10,7 @@ import {backupEntities,duplicity} from './test-fixtures/entities.mjs';
 
 import {encodeConfigPackage,decodeConfigPackage} from './backup-config-package.mjs';
 const password='test passphrase 口令';
-const empty={schemaVersion:3,settings:{scheduledConcurrency:2},sources:[],processors:[],targets:[],tasks:[],generations:[],remoteConfigs:[]};
+const empty={schemaVersion:3,settings:{scheduledConcurrency:2},sources:[],processors:[],targets:[],tasks:[],generations:[],remoteConfigs:[],rcloneDefinitions:[]};
 
 test('complete current store and historical credentials round trip privately with and without gzip',async t=>{
   const stateDir=await fs.mkdtemp(join(tmpdir(),'package-'));
@@ -19,7 +19,7 @@ test('complete current store and historical credentials round trip privately wit
   const {processor}=await backupEntities(store,{processor:duplicity({encryption:{enabled:true,credential:'HISTORICAL'}})});
   await store.updateProcessor(processor.id,{...duplicity({encryption:{enabled:true,credential:'CURRENT'}}),expectedRevision:1});
   const snapshot=await store.exportPrivate();
-  snapshot.remoteConfigs.push({id:'draft',config:'[draft]\ntype = sftp\nhost = example.org\npass = SENSITIVE\n'});
+  snapshot.rcloneDefinitions.push({id:'draft',config:'[draft]\ntype = sftp\nhost = example.org\npass = SENSITIVE\n'});
   assert.equal(snapshot.generations.length,2);
   for(const compression of ['none','gzip']){
     const encoded=await encodeConfigPackage(snapshot,password,{compression});
@@ -126,4 +126,15 @@ test('authenticated snapshots refuse malformed Unicode in current and historical
       await assert.rejects(encodeConfigPackage(snapshot,password),{code:'invalid_snapshot'});
     });
   }
+});
+
+test('authenticated packages require one complete live Remote catalog, independent of the ready cache',async()=>{
+ const make=fixture(),draft={id:'draft',config:'[draft]\ntype = sftp\nhost = host\n'};
+ const decode=configuration=>decodeConfigPackage(make(JSON.stringify({version:1,configuration})),password);
+ const ready={id:'cloud',config:'[cloud]\ntype = s3\nsecret_access_key = ACCESS\n'};
+ const good={...empty,remoteConfigs:[ready],rcloneDefinitions:[ready,draft]};
+ assert.deepEqual(await decode(good),good);
+ for(const rcloneDefinitions of [undefined,[draft,draft],[{...draft,config:draft.config+'known_hosts_file=/unsafe'}],[{...ready,config:ready.config.replace('ACCESS','STALE')}]]){
+  await assert.rejects(decode({...good,rcloneDefinitions}),{code:'invalid_package'});
+ }
 });

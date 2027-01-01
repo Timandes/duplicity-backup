@@ -47,7 +47,7 @@ test('gateway requires administrator identity, origin and session CSRF token',as
  const url='http://127.0.0.1:'+server.address().port+'/app/duplicity-backup/api/';
  assert.equal((await fetch(url+'status')).status,401);
  const headers={'x-trim-userid':'1000','x-trim-isadmin':'true'};const response=await fetch(url+'status',{headers});assert.equal(response.status,200);const csrf=response.headers.get('X-DB-CSRF');assert.match(csrf,/^[a-f0-9]{64}$/);
- const post=(extra)=>fetch(url+'targets',{method:'POST',headers:{...headers,'Content-Type':'application/json',...extra},body:JSON.stringify({name:'a',kind:'local',shareId:'missing',path:''})});
+ const post=(extra)=>fetch(url+'targets',{method:'POST',headers:{...headers,'Content-Type':'application/json',...extra},body:JSON.stringify({name:'a',type:'duplicity',ext:{schemaVersion:1,location:{kind:'local',shareId:'missing',path:''}}})});
  assert.equal((await post({})).status,403);assert.equal((await post({Origin:'https://foreign.test','X-DB-CSRF':csrf})).status,403);
  assert.equal((await post({Origin:'http://127.0.0.1:'+server.address().port,'X-DB-CSRF':csrf})).status,403);
 });
@@ -65,7 +65,7 @@ test('fnOS portless proxy Host accepts management ports with a user-bound CSRF t
   });req.once('error',reject);req.end(body);
  });
  const response=await call('status','GET',identity),token=response.headers['x-db-csrf'];
- const post=extra=>call('targets','POST',{...identity,'Content-Type':'application/json','X-DB-CSRF':token,...extra},JSON.stringify({name:'proxy-test',kind:'native',url:'s3://test-bucket/archive'}));
+ const post=extra=>call('targets','POST',{...identity,'Content-Type':'application/json','X-DB-CSRF':token,...extra},JSON.stringify({name:'proxy-test',type:'duplicity',ext:{schemaVersion:1,location:{kind:'native',url:'s3://test-bucket/archive'}}}));
  for(const origin of ['http://nas.example.test:5666','https://nas.example.test:5667']){
   const saved=await post({Origin:origin});assert.equal(saved.status,200);assert.equal(saved.body.name,'proxy-test');
  }
@@ -93,4 +93,104 @@ test('rclone management stays behind administrator and CSRF checks and redacts i
  const config='[api]\ntype=s3\nsecret_access_key=API-SECRET';assert.equal((await call('rclone/import/preview',{config},{'X-DB-CSRF':''})).status,403);
  const preview=await (await call('rclone/import/preview',{config})).json();assert.equal(preview.remotes[0].name,'api');
  const imported=await (await call('rclone/import',{config,names:['api'],expectedRevision:preview.revision})).json();assert.equal(imported.remotes[0].name,'api');assert.equal(JSON.stringify(imported).includes('API-SECRET'),false);
+});
+import {setTimeout as delay} from 'node:timers/promises';
+import {encodeConfigPackage,decodeConfigPackage,packageLimit} from './backup-config-package.mjs';
+import {entity,chain,taskBody} from './test-fixtures/entities.mjs';
+
+async function serving(t){
+ const root=await fs.mkdtemp(join(os.tmpdir(),'db-config-api-'));
+ const app=createGatewayApp({stateDir:join(root,'state'),tempDir:join(root,'tmp'),shares:{},engine:{status:async()=>({duplicity:{state:'missing'},rclone:{state:'missing'}}),stop:async()=>{}}});
+ const server=http.createServer(app);
+ await new Promise((resolve,reject)=>{server.on('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ t.after(async()=>{await app.locals.workflow.close();await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/app/duplicity-backup/api/';
+ const identity={'x-trim-userid':'1000','x-trim-isadmin':'true'};
+ const token=async user=>(await fetch(url+'status',{headers:{...identity,'x-trim-userid':user}})).headers.get('X-DB-CSRF');
+ const headers={...identity,Origin:origin,'X-DB-CSRF':await token('1000')};
+ const call=(path,body,extra={},method=body===undefined?'GET':'POST')=>fetch(url+path,{method,headers:{...headers,'Content-Type':Buffer.isBuffer(body)?'application/octet-stream':'application/json',...extra},body:Buffer.isBuffer(body)?body:JSON.stringify(body)});
+ const json=async(...args)=>{const response=await call(...args);const value=await response.json();assert.equal(response.status,200,JSON.stringify(value));return value;};
+ return {json,call,url,headers,token,flow:app.locals.workflow};
+}
+test('canonical task execution streams UID-bound encrypted Chinese filename downloads and guarded configuration takeover',async t=>{
+ const {json,call,token}=await serving(t),password='synthetic-export-key';
+ const source=await json('sources',entity('self-config',{scope:'complete-takeover'}));
+ const archive=await json('processors',entity('archive',{direction:'pack',format:'json'}));
+ const seal=await json('processors',entity('encryption',{direction:'encrypt',format:'aes-256-gcm',credential:password}));
+ const processor=await json('processors',chain(archive.id,seal.id));
+ assert.doesNotMatch(JSON.stringify(await json('processors')),/synthetic-export-key/);
+ const target=await json('targets',entity('download',{fileName:'配置 1 (a).bin'}));
+ const task=await json('tasks',taskBody(source.id,processor.id,target.id,{type:'export-config'}));
+ for(const path of ['backup','restore'])assert.equal((await call('tasks/'+task.id+'/'+path,{expectedRevision:1})).status,404);
+ for(const [path,id] of [['sources',source.id],['processors',seal.id]])assert.equal((await call(path+'/'+id,{expectedRevision:1},{},'DELETE')).status,409);
+ const requested=await json('tasks/'+task.id+'/execute',{expectedRevision:1});
+ let run;
+ for(let i=0;i<300;i++){
+  [run]=await json('tasks/'+task.id+'/runs');
+  if(run.id===requested.id&&run.state==='succeeded')break;
+  await delay(10);
+ }
+ assert.equal(run.state,'succeeded',JSON.stringify(run));
+ const download={token:run.result.downloadToken},other={'x-trim-userid':'1001','X-DB-CSRF':await token('1001')};
+ assert.equal((await call('download',download,other)).status,404);
+ assert.equal((await call('download',download,{'X-DB-CSRF':''})).status,403);
+ const response=await call('download',download);
+ assert.equal(response.status,200);
+ assert.match(response.headers.get('content-disposition'),/^attachment; filename="[ -~]+"; filename\*=UTF-8''%E9%85%8D%E7%BD%AE%201%20%28a%29.bin$/);
+ assert.match(response.headers.get('cache-control'),/no-store/);assert.equal(Number(response.headers.get('content-length')),run.result.size);
+ const bytes=Buffer.from(await response.arrayBuffer());
+ assert.equal((await decodeConfigPackage(bytes,password)).tasks[0].id,task.id);
+ const upload='config/import/upload';
+ for(const [extra,status] of [[{'x-trim-isadmin':'false'},403],[{'X-DB-CSRF':''},403],[{Origin:'http://foreign.test'},403],[{'Content-Encoding':'gzip'},415],[{'Content-Type':'text/plain'},415]]){
+  assert.equal((await call(upload,bytes,extra)).status,status);
+ }
+ const {uploadId}=await json(upload,bytes);
+ assert.equal((await call('config/import/preview',{uploadId,password},other)).status,409);
+ const info=await json('config/import/preview',{uploadId,password});
+ assert.equal(info.counts.tasks,1);assert.doesNotMatch(JSON.stringify(info),/synthetic-export-key/);
+ const accepted=await json('config/import/apply',{token:info.token});assert.equal(accepted.state,'running');
+ let result;
+ for(let i=0;i<300;i++){
+  ({operation:result}=await json('config/import/status'));if(result?.state!=='running')break;
+  await delay(10);
+ }
+ assert.equal(result.operationId,accepted.operationId);assert.equal(result.state,'succeeded');
+ assert.deepEqual(await json('tasks/'+task.id+'/runs'),[]);
+ assert.equal((await call('download',download)).status,404);
+});
+test('binary upload accepts more than the JSON limit and rejects excessive declared lengths before body reads',async t=>{
+ const {url,headers,call}=await serving(t),path='config/import/upload';
+ assert.equal((await call(path,Buffer.alloc(150000))).status,200);
+ const code=await new Promise((resolve,reject)=>{
+  const request=http.request(url+path,{method:'POST',headers:{...headers,'Content-Type':'application/octet-stream','Content-Length':packageLimit+1}},res=>{res.resume();resolve(res.statusCode);request.destroy();});
+  request.on('error',reject);request.setTimeout(3000,()=>request.destroy(Error('waited for oversized input')));request.flushHeaders();
+ });
+ assert.equal(code,413);
+});
+
+test('an accepted import survives loss of the HTTP response and retries keep its operation identity',async t=>{
+ const {flow,json,url,headers}=await serving(t),password='synthetic';
+ const bytes=await encodeConfigPackage({schemaVersion:3,sources:[],processors:[],targets:[],tasks:[],generations:[],remoteConfigs:[],rcloneDefinitions:[],settings:{scheduledConcurrency:6}},password);
+ const {uploadId}=await json('config/import/upload',bytes);
+ const {token}=await json('config/import/preview',{uploadId,password});
+ const accepted=Promise.withResolvers(),finish=Promise.withResolvers(),apply=flow.applyConfig;
+ t.mock.method(flow,'applyConfig',async(...args)=>{
+  const result=await apply(...args);
+  accepted.resolve(result);await finish.promise;return result;
+ });
+ const request=http.request(url+'config/import/apply',{method:'POST',headers:{...headers,'Content-Type':'application/json'}});
+ request.on('error',()=>{});request.end(JSON.stringify({token}));
+ const first=await accepted.promise;
+ request.destroy();finish.resolve();
+ for(let i=0;i<200;i++){
+  const {operation}=await json('config/import/status');
+  if(operation?.state==='succeeded')break;
+  await delay(10);
+ }
+ const {operation}=await json('config/import/status');
+ assert.equal(operation.state,'succeeded');assert.equal(operation.operationId,first.operationId);
+ assert.deepEqual(await json('settings'),{scheduledConcurrency:6});
+ await json('settings',{scheduledConcurrency:4},{},'PUT');
+ assert.deepEqual(await json('config/import/apply',{token}),operation);
+ assert.deepEqual(await json('settings'),{scheduledConcurrency:4});
 });

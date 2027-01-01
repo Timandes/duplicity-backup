@@ -20,7 +20,7 @@ const aes=direction=>step(direction,entity('encryption',{format:'aes-256-gcm',di
 const validate=step('validate',entity('configuration-validation',{purpose:'import'}));
 const pack=archive('pack'),unpack=archive('unpack'),compress=gzip('compress'),decompress=gzip('decompress');
 const encrypt=aes('encrypt'),decrypt=aes('decrypt');
-const snapshot={schemaVersion:3,settings:{scheduledConcurrency:2},sources:[],processors:[encrypt],targets:[],tasks:[],generations:[],remoteConfigs:[]};
+const snapshot={schemaVersion:3,settings:{scheduledConcurrency:2},sources:[],processors:[encrypt],targets:[],tasks:[],generations:[],remoteConfigs:[],rcloneDefinitions:[]};
 
 async function fixture(t){
   const workspace=await fs.mkdtemp(join(tmpdir(),'process-'));

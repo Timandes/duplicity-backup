@@ -4,6 +4,7 @@ import {join,isAbsolute,normalize} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {DatabaseSync} from 'node:sqlite';
+import {rcloneFields} from './backup-rclone-schema.mjs';
 import {
  fail,keys,parseId,parseSource,parseProcessor,parseTarget,parseTask,parseBindings,parseRclone,
  publicSource,publicProcessor,publicTarget
@@ -12,6 +13,7 @@ import {
 const live=run=>['queued','running','stopping'].includes(run.state);
 const parse={sources:parseSource,processors:parseProcessor,targets:parseTarget};
 const tables=['sources','processors','targets','tasks','generations','remoteConfigs'];
+const portableTables=[...tables,'rcloneDefinitions'];
 const schemaVersion=3;
 const invalid=()=>fail('invalid_snapshot');
 function revision(n){if(!Number.isSafeInteger(n)||n<1)invalid();}
@@ -21,10 +23,15 @@ function settings(value){
  if(!Number.isInteger(scheduledConcurrency)||scheduledConcurrency<1||scheduledConcurrency>8)fail('invalid_settings');
  return {scheduledConcurrency};
 }
+function readyRemote(fields){
+ return Object.entries(rcloneFields[fields.type]).every(([key,spec])=>!spec.required||!!fields[key]);
+}
 function remoteFields(name,config){
  const {sections}=parseRclone(config,name);
  if(sections.size!==1)fail('invalid_rclone_config');
- return sections.get(name);
+ const fields=sections.get(name);
+ if(!readyRemote(fields))fail('invalid_rclone_config');
+ return fields;
 }
 const remoteSecrets=['access_key_id','secret_access_key','session_token','pass','bearer_token','known_hosts'];
 function remoteConnection(name,config){
@@ -214,7 +221,7 @@ export function createStore({stateDir,clock=Date.now}){
     PRAGMA user_version=3; COMMIT;`);
    if(db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('storage_unavailable',503);
    validateStored();
-   for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',r.kind==='backup'&&typeof r.backupSucceededAt==='string'&&Number.isFinite(Date.parse(r.backupSucceededAt))?{...r,state:'succeeded',detail:undefined,retention:{state:'warning',detail:'retention_uncertain'},finishedAt:new Date(clock()).toISOString()}:{...r,state:r.state==='queued'?'canceled':'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
+   for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',['backup','export-config'].includes(r.kind)&&typeof r.backupSucceededAt==='string'&&Number.isFinite(Date.parse(r.backupSucceededAt))?{...r,state:'succeeded',detail:undefined,retention:{state:'warning',detail:'retention_uncertain'},finishedAt:new Date(clock()).toISOString()}:{...r,state:r.state==='queued'?'canceled':'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
   })().catch(async()=>{db?.close();db=undefined;await handle?.close();handle=undefined;fail('storage_unavailable',503);});return opening;
  }
  function rows(table){
@@ -378,7 +385,10 @@ export function createStore({stateDir,clock=Date.now}){
   const value=settings(body);put('settings',{id:'global',...value});return value;
  }
  function exportPrivate(){
-  return {schemaVersion,settings:getSettings(),...Object.fromEntries(tables.map(table=>[table,rows(table)]))};
+  const data={schemaVersion,settings:getSettings(),...Object.fromEntries(tables.map(table=>[table,rows(table)]))};
+  // Workflow replaces this detached default with the live manager catalog,
+  // including drafts and omitting externally removed sections.
+  return {...data,rcloneDefinitions:structuredClone(data.remoteConfigs)};
  }
  function validateStored(){validatePrivateSnapshot(exportPrivate());}
  function importPrivate(data){
@@ -474,11 +484,11 @@ export function createStore({stateDir,clock=Date.now}){
 // Historical objects stand alone and may intentionally refer to catalog IDs since removed.
 export function validatePrivateSnapshot(data){
  try{
-  keys(data,['schemaVersion','settings',...tables],'invalid_snapshot');
+  keys(data,['schemaVersion','settings',...portableTables],'invalid_snapshot');
   if(data.schemaVersion!==schemaVersion)invalid();
   settings(data.settings);
   const index={};
-  for(const table of tables){
+  for(const table of portableTables){
    const values=data[table];if(!Array.isArray(values))invalid();
    index[table]=new Map();
    for(const value of values){
@@ -498,7 +508,14 @@ export function validatePrivateSnapshot(data){
   }
   for(const remote of data.remoteConfigs){
    keys(remote,['id','config'],'invalid_snapshot');
-   if(parseRclone(remote.config,remote.id,{allowIncomplete:true}).sections.size!==1)invalid();
+   remoteFields(remote.id,remote.config);
+  }
+  for(const remote of data.rcloneDefinitions){
+   keys(remote,['id','config'],'invalid_snapshot');
+   const {sections}=parseRclone(remote.config,remote.id,{allowIncomplete:true});
+   if(sections.size!==1)invalid();
+   const fields=sections.get(remote.id);
+   if(readyRemote(fields)&&!equal(fields,remoteFields(remote.id,get('remoteConfigs',remote.id).config)))invalid();
   }
   for(const table of Object.keys(parse))for(const value of data[table])validateEntity(table,value);
   for(const source of data.sources)point(source);

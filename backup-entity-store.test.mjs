@@ -216,12 +216,13 @@ test('runs reject embedded private generation details before exposing history',a
  assert.deepEqual(await store.listRuns(task.id),[]);
 });
 
-test('draft remotes survive offline import but cannot back a generation without inline known hosts',async t=>{
+test('incomplete Remote definitions are excluded from the ready cache and cannot back a generation',async t=>{
  const store=await fixture(t);
  const snapshot=await store.exportPrivate();
- snapshot.remoteConfigs=[{id:'draft',config:'[draft]\ntype = sftp\nhost = host\n'}];
+ snapshot.rcloneDefinitions=[{id:'draft',config:'[draft]\ntype = sftp\nhost = host\n'}];
  await store.importPrivate(snapshot);
- assert.deepEqual((await store.exportPrivate()).remoteConfigs,snapshot.remoteConfigs);
+ assert.deepEqual((await store.exportPrivate()).remoteConfigs,[]);
+ await assert.rejects(store.importPrivate({...snapshot,remoteConfigs:snapshot.rcloneDefinitions}),{code:'invalid_snapshot'});
  const target=entity('duplicity',{location:{kind:'rclone',remote:'draft',path:'backup'}});
  await assert.rejects(store.createTarget(target),{code:'rclone_not_ready'});
 });
