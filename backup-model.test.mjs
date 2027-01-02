@@ -52,6 +52,47 @@ test('target names are optional, default to the location, and trim explicit name
  assert.equal(parseTarget({...local(),name:'  archive  '}).name,'archive');
  for(const name of [null,42,'a'.repeat(261),'\n'])assert.throws(()=>parseTarget({...local(),name}),{code:'invalid_target'});
 });
+test('unnamed sources derive readable names from their location or content',()=>{
+ const cases=[
+  [entity('directory',{shareId:'data',path:'photos'}),'data/photos'],
+  [entity('directory',{shareId:'data',path:''}),'data'],
+  [entity('file',{input:{kind:'shared-file',shareId:'data',path:'list.txt'}}),'data/list.txt'],
+  [entity('file',{input:{kind:'upload',uploadId:'upload-1'}}),'上传文件'],
+  [entity('self-config',{scope:'complete-takeover'}),'应用配置'],
+  [entity('duplicity-point',{sourceTaskId:'task',generationId:'generation',point:'20270102T010000Z'}),'Duplicity · 20270102T010000Z']
+ ];
+ for(const [body,want] of cases)for(const name of [undefined,'','  '])assert.equal(model.parseSource({...body,name}).name,want);
+});
+test('unnamed processors describe their operation without exposing credentials',()=>{
+ const cases=[
+  [entity('nop'),'NOP · 直接传递'],
+  [entity('archive',{format:'json',direction:'pack'}),'JSON 打包'],
+  [entity('archive',{format:'json',direction:'unpack'}),'JSON 解包'],
+  [entity('compression',{algorithm:'gzip',direction:'compress'}),'gzip 压缩'],
+  [entity('compression',{algorithm:'gzip',direction:'decompress'}),'gzip 解压'],
+  [entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential:'SECRET'}),'AES-256-GCM 加密'],
+  [entity('encryption',{format:'aes-256-gcm',direction:'decrypt',credential:'SECRET'}),'AES-256-GCM 解密'],
+  [duplicity(),'Duplicity · 全量与增量'],
+  [duplicity({mode:'full-only'}),'Duplicity · 仅全量'],
+  [entity('chain',{nodes:[{nodeId:'first',processorId:'nop'}]}),'处理链'],
+  [entity('configuration-validation',{purpose:'import'}),'配置校验']
+ ];
+ for(const [body,want] of cases)for(const name of [undefined,'','  '])assert.equal(model.parseProcessor({...body,name}).name,want);
+});
+test('source and processor names preserve custom values and reject invalid input',()=>{
+ for(const [parse,body,code] of [[model.parseSource,entity('self-config',{scope:'complete-takeover'}),'invalid_source'],[model.parseProcessor,entity('nop'),'invalid_processor']]){
+  assert.equal(parse({...body,name:'  自定义 📷  '}).name,'自定义 📷');
+  for(const name of [null,42,'x'.repeat(261),'\n','bad\ud800'])assert.throws(()=>parse({...body,name}),{code});
+ }
+});
+test('generated source names remain canonical at the Unicode length boundary',()=>{
+ for(const path of ['a'.repeat(254)+'📷','folder ']){
+  const body=entity('directory',{shareId:'data',path},'');
+  const source=model.parseSource(body);
+  assert.ok(source.name.length<=260&&source.name.isWellFormed());
+  assert.equal(model.parseSource(source).name,source.name);
+ }
+});
 test('target defaults normalize trailing space and native slash suffixes in one pass',()=>{
  const target=parseTarget({...native('s3://bucket/path///'),name:''});
  assert.equal(target.ext.location.url,'s3://bucket/path');

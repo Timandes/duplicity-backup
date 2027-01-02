@@ -36,6 +36,25 @@ test('legacy fields and unsupported ext are rejected even on otherwise valid req
  await assert.rejects(store.createSource(entity('directory',{path:'',shareId:'x',schemaVersion:2})),{code:'invalid_source'});
  await assert.rejects(store.createProcessor(entity('nop',{command:'echo'})),{code:'invalid_processor'});
 });
+test('generated names survive reopening and configuration import as canonical metadata',async t=>{
+ const store=await fixture(t),copy=await fixture(t);
+ const source=await store.createSource({...directory('a'.repeat(251)+'📷'),name:''});
+ const processor=await store.createProcessor({...duplicity(),name:undefined});
+ const target=await store.createTarget(local());
+ const task=await store.createTask(taskBody(source.id,processor.id,target.id));
+ await store.close();
+ const reopened=createStore({stateDir:store.stateDir});
+ try{
+  await reopened.init();
+  assert.equal((await reopened.resolveSource(source.id)).name,source.name);
+  assert.equal((await reopened.resolveProcessor(processor.id)).name,'Duplicity · 全量与增量');
+  await reopened.updateProcessor(processor.id,{...duplicity(),name:' 自定义 ',expectedRevision:1});
+  assert.equal((await reopened.resolveTask(task.id)).generationId,task.generationId);
+  await copy.importPrivate(await reopened.exportPrivate());
+  assert.equal((await copy.resolveSource(source.id)).name,source.name);
+  assert.equal((await copy.resolveProcessor(processor.id)).name,'自定义');
+ }finally{await reopened.close();}
+});
 
 test('ordered repeated source bindings reject root and ancestor conflicts, traversal and dangling references',async t=>{
  const store=await fixture(t),{source,body,task}=await backupEntities(store);
