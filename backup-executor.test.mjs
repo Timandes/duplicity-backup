@@ -20,3 +20,29 @@ test('a remapped source grant cannot keep reading through a separately authorize
  const openSource=async(root,path,authorize)=>({path:'/share/original',verify:async(actual='/share/original')=>authorize(actual,'read'),close:async()=>{}});
  await assert.rejects(runtime.executePlan(plan,ctx,{shares,openSource,targets:{write:async(_t,data)=>{changed=true;await data.handle.input.handle.sourceCheck('/share/original');return {completed:true};}}}),{code:'authorization_required'});
 });
+
+function streamingGeneration(target,steps){return {...g,processorSnapshot:{id:'chain',revision:1,...entity('chain',{nodes:steps.map((processor,i)=>({nodeId:'n'+i,processorId:'p'+i,processor:{id:'p'+i,revision:1,...processor}}))})},targetSnapshot:{id:'output',revision:1,...target}};}
+const composite=()=>[entity('archive',{format:'json',direction:'pack'}),entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential:'synthetic'}),entity('compression',{algorithm:'gzip',direction:'compress',level:1}),entity('compression',{algorithm:'gzip',direction:'decompress'}),entity('encryption',{format:'aes-256-gcm',direction:'decrypt',credential:'synthetic'})];
+
+test('executor admits remote capability before consuming composite decryption and awaits failure cleanup',async()=>{
+ const {createExecutionTargets}=await import('./backup-execution-targets.mjs');
+ for(const phase of ['before','during','cancel']){
+  const controller=new AbortController();let pulls=0,opened=false,closed=false;const operations=[];
+  const generation=streamingGeneration(entity('file',{location:{kind:'rclone',remote:'cloud',path:'bucket'}}),composite()),plan=compileExecutionPlan(generation);
+  const ctx={uid:5,runId:'run',generation,deadlineAt:Date.now()+30000,signal:controller.signal};
+  const engine={runFile:async({operation})=>{operations.push(operation);return {Features:{PutStream:false}};}};
+  const actual=createExecutionTargets({engine});
+  const sinks=phase==='before'?actual:{writeFile:async(_location,bytes)=>{await bytes.next();if(phase==='cancel')controller.abort();throw Object.assign(Error(),{code:phase==='cancel'?'operation_interrupted':'filesystem_denied'});}};
+  const readEntries=async function*(){yield {type:'file',path:'large',open:async function*(){opened=true;try{for(let n=0;n<10000;n++){pulls++;yield Buffer.alloc(65536,n%251);}}finally{closed=true;}}};};
+  await assert.rejects(runtime.executePlan(plan,ctx,{readEntries,sinks}),{code:phase==='before'?'execution_capability_unavailable':phase==='cancel'?'operation_interrupted':'filesystem_denied'});
+  assert.equal(opened,phase!=='before');assert.equal(closed,phase!=='before');if(phase==='before'){assert.equal(pulls,0);assert.deepEqual(operations,['stream-capabilities']);}
+  const stopped=pulls;await new Promise(r=>setTimeout(r,30));assert.equal(pulls,stopped);await actual.close();
+ }
+});
+
+test('files-to-files processor chains deliver transformed entries directly to the directory sink',async()=>{
+ const plan=compileExecutionPlan(streamingGeneration(entity('directory',{shareId:'share',path:'new',mode:'create-new'}),[...composite(),entity('archive',{format:'json',direction:'unpack'})])),files=[];
+ const readEntries=async function*(){yield {type:'directory',path:'nested'};yield {type:'file',path:'nested/file',open:async function*(){yield Buffer.from('hello');}};};
+ const result=await runtime.executePlan(plan,{deadlineAt:Date.now()+30000},{readEntries,sinks:{writeTree:async(_target,entries)=>{for await(const entry of entries){const chunks=[];if(entry.open)for await(const b of entry.open())chunks.push(b);files.push([entry.path,Buffer.concat(chunks).toString()]);}return {completed:true};}}});
+ assert.equal(result.completed,true);assert.deepEqual(files,[['nested',''],['nested/file','hello']]);
+});

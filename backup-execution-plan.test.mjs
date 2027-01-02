@@ -51,3 +51,9 @@ test('previews include frozen restore operands, streaming commit commands and gz
  assert.deepEqual(stream.steps.at(-1).commands.filter(c=>c.operation==='stream-upload'||c.operation==='stream-publish').map(c=>c.arguments[0]),['rcat','rcat']);
  assert.ok(stream.cleanup.some(c=>c.type==='remote-owned-objects'));
 });
+
+test('a legal files-to-files stream chain retains its directory target capability',()=>{
+ const nodes=[entity('archive',{format:'json',direction:'pack'}),entity('archive',{format:'json',direction:'unpack'})].map((p,i)=>({nodeId:'n'+i,processorId:'p'+i,processor:{id:'p'+i,revision:1,...p}}));
+ const plan=module.compileExecutionPlan({...generation,processorSnapshot:{id:'roundtrip',revision:1,...entity('chain',{nodes})},targetSnapshot:{id:'directory',revision:1,...entity('directory',{shareId:'share',path:'restored',mode:'create-new'})}});
+ assert.equal(plan.mode,'stream');assert.deepEqual(plan.steps.map(s=>s.type),['archive','archive','directory']);assert.deepEqual(plan.engineWorkFiles,[]);
+});

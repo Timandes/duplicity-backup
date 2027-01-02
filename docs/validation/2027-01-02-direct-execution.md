@@ -25,7 +25,7 @@ Task 通过 `compileExecutionPlan` 组合来源、处理器、目标的冻结定
 | `scripts/check-standalone-ui.mjs` | HTTP 后台执行、设置、计划、恢复任务、导入与宽度/草稿通过 |
 | `scripts/check-execution-plan-ui.mjs` | 桌面/390px 计划预览、参数、凭据脱敏、不支持组合、无 CLI 执行通过 |
 
-Linux 环境为本任务专用临时容器，不访问个人数据。Duplicity 3.2.2 使用官方 ARM64 cp311 wheel，复用产品同一 `gui_worker.py`、`direct_source.py` 与原生监管/发布源码。rclone 1.76.1 ARM64 二进制按官方 SHA256SUMS 核验，SHA-256 `3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698`。离线 Debian 包及 Linux Node 原生测试依赖分别按官方索引 SHA-256、package-lock SHA-512 核验。
+Linux 环境为本任务专用临时容器，不访问个人数据。Duplicity 3.2.2 使用官方 ARM64 cp311 wheel，复用产品同一 `gui_worker.py`、`direct_source.py` 与原生监管/发布源码。本轮复用缓存的 rclone 1.76.1 ARM64 可执行文件，实测 SHA-256 `80f1eda994a7488173c699743d6cfdb03b163ebd7ca39bb782cf0bd2bec889c0`。首轮记录的 `3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698` 未区分发行包与可执行文件，不能作为当前可执行文件摘要；本轮官方摘要列表请求返回 HTTP 403，未重新核验发行来源。离线 Debian 包及 Linux Node 原生测试依赖分别按官方索引 SHA-256、package-lock SHA-512 核验。
 
 没有将 ARM64 源码验收称为最终 amd64 Docker/FPK 的实际执行：本轮未构建/发布最终 amd64 镜像。新增验收已接入 Docker 检查和原有 CI 的源码/实际 FPK 阶段，FPK 工作流仅由 workflow_dispatch 手动触发，本轮没有触发。本轮 Python 制品检查验证了打包布局与摘要。
 
@@ -57,7 +57,7 @@ Linux 环境为本任务专用临时容器，不访问个人数据。Duplicity 3
 
 ## 范围与审阅
 
-代码、脚本、文档只在独立 feature worktree。没有启动生产 NAS 任务、修改原备份脚本、合并主干、推送、部署或发布。整分支独立审阅已完成；重要发现已在一次修正中解决，并完成最终回归。没有再次委派审阅。
+代码、脚本、文档只在独立 feature worktree。没有启动生产 NAS 任务、修改原备份脚本、合并主干、推送、部署或发布。整分支独立审阅已完成；重要发现已在一次修正中解决，并完成最终回归。上述为首轮审阅。用户随后显式请求的追加独立审阅、两项发现及修正见 [追加代码审阅](2027-01-02-requested-code-review.md)。
 
 
 ## 最终审阅修正

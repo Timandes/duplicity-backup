@@ -21,3 +21,17 @@ test('an archive producer does not read the whole file while its consumer is pau
  let read=0;const entries=(async function*(){yield {type:'file',path:'large',open:async function*(){for(let i=0;i<10000;i++){read++;yield Buffer.alloc(65536);}}};})();
  const iterator=codec.packEntries(entries,ctx())[Symbol.asyncIterator]();for(let i=0;i<6;i++)await iterator.next();assert.ok(read<10);await iterator.return();assert.ok(read<10);
 });
+
+test('composite decryption stays lazy until its target consumes and closes every started producer',async()=>{
+ const steps=[{type:'archive',ext:{direction:'pack'}},{type:'encryption',ext:{direction:'encrypt',credential:'synthetic'}},{type:'compression',ext:{direction:'compress',level:1}},{type:'compression',ext:{direction:'decompress'}},{type:'encryption',ext:{direction:'decrypt',credential:'synthetic'}}];
+ for(const recipe of [steps,[...steps,{type:'encryption',ext:{direction:'encrypt',credential:'outer'}}]])for(const phase of ['before','during']){
+  let pulls=0,closed=false;
+  const entries=(async function*(){yield {type:'file',path:'large',open:async function*(){try{for(let n=0;n<10000;n++){pulls++;yield Buffer.alloc(65536,n%251);}}finally{closed=true;}}};})();
+  const result=await codec.transformStream({kind:'files',entries},recipe,ctx());
+  try{
+   assert.equal(pulls,0,'constructing the pipeline must not read any source before target admission');
+   if(phase==='during'){const row=await result.bytes.next();assert.equal(row.done,false);assert.ok(pulls>0);}
+  }finally{await result.close?.();await result.bytes.return?.();}
+  assert.equal(closed,phase==='during');const settled=pulls;await new Promise(r=>setTimeout(r,30));assert.equal(pulls,settled,'no producer remains active after close');
+ }
+});

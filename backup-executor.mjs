@@ -3,7 +3,7 @@ import {checkContext,privateData} from './backup-sources.mjs';
 import {openDirectSource,sourceEntries} from './backup-direct-source.mjs';
 import {transformStream} from './backup-stream-codecs.mjs';
 
-export async function executePlan(plan,ctx,{shares,targets,sinks,openSource=openDirectSource}={}){
+export async function executePlan(plan,ctx,{shares,targets,sinks,openSource=openDirectSource,readEntries=sourceEntries}={}){
  if(plan?.version!==1||!plan.definition)fail('invalid_operation');
  checkContext(ctx);
  const {generation:g,steps,sourceGeneration}=plan.definition,target=g.targetSnapshot;
@@ -29,11 +29,15 @@ export async function executePlan(plan,ctx,{shares,targets,sinks,openSource=open
   });
  }
  const configuration=g.sourcesSnapshot[0]?.source.type==='self-config'?await ctx.readConfigSnapshot():null;
- const input=configuration?{kind:'files',configuration}:{kind:'files',entries:sourceEntries(g.sourcesSnapshot,shares,ctx)};
+ const input=configuration?{kind:'files',configuration}:{kind:'files',entries:readEntries(g.sourcesSnapshot,shares,ctx)};
  if(plan.mode==='tree-copy')return sinks.writeTree(target,input.entries,ctx);
- const result=await transformStream(input,steps,ctx);checkContext(ctx);
- if(result.kind!=='blob'||configuration&&!result.encrypted)fail('incompatible_processor');
- if(target.type==='file')return sinks.writeFile(target.ext.location,result.bytes,ctx);
- if(target.type==='download')return sinks.download(target.ext.fileName,result.bytes,ctx);
- fail('execution_capability_unavailable',409);
+ const result=await transformStream(input,steps,ctx);
+ try{
+  checkContext(ctx);
+  if(target.type==='directory'&&result.kind==='files'&&!configuration)return await sinks.writeTree(target,result.entries,ctx);
+  if(result.kind!=='blob'||configuration&&!result.encrypted)fail('incompatible_processor');
+  if(target.type==='file')return await sinks.writeFile(target.ext.location,result.bytes,ctx);
+  if(target.type==='download')return await sinks.download(target.ext.fileName,result.bytes,ctx);
+  fail('execution_capability_unavailable',409);
+ }finally{await result.close();}
 }

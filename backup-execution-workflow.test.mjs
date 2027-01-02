@@ -14,3 +14,26 @@ test('workflow compiles and executes original-path backup with no application co
  for(let i=0;i<100;i++){result=(await flow.runs(task.id)).find(r=>r.id===run.id);if(!['queued','running'].includes(result.state))break;await new Promise(r=>setTimeout(r,10));}
  assert.equal(result.state,'succeeded',JSON.stringify(result));assert.equal(calls.length,1);assert.deepEqual(await fs.readdir(temp+'/operations'),[]);
 });
+
+test('real files round-trip through stream directory chains without intermediate data and bad authentication never publishes',{skip:process.platform!=='linux'},async t=>{
+ const root=await fs.realpath(await fs.mkdtemp(join(os.tmpdir(),'db-stream-tree-'))),shared=join(root,'share'),temp=join(root,'temporary');let flow;
+ t.after(async()=>{await flow?.close();await fs.rm(root,{recursive:true,force:true});});
+ await fs.mkdir(join(shared,'source/nested'),{recursive:true});await fs.writeFile(join(shared,'source/nested/file'),'hello');
+ const shares={resolve:async()=>({path:shared,label:'share'}),list:async()=>[],authorize:async()=>true},store=createStore({stateDir:join(root,'state')});
+ const engine={status:async()=>({}),stop:async()=>{},run:async()=>assert.fail('a files-to-files chain must not invoke Duplicity')};
+ flow=createWorkflow({engine,store,shares,tempDir:temp});
+ const source=await flow.createSource(5,entity('directory',{shareId:'share',path:'source'}));
+ async function run(name,processors){
+  const rows=[];for(const processor of processors)rows.push(await flow.createProcessor(5,processor));
+  const chain=await flow.createProcessor(5,entity('chain',{nodes:rows.map((p,i)=>({nodeId:'n'+i,processorId:p.id}))}));
+  const target=await flow.createTarget(5,entity('directory',{shareId:'share',path:name,mode:'create-new'})),task=await flow.createTask(5,taskBody(source.id,chain.id,target.id));
+  const admitted=await flow.submit(5,task.id,{expectedRevision:task.revision});
+  for(let n=0;n<500;n++){const row=(await flow.runs(task.id)).find(r=>r.id===admitted.id);if(!['queued','running','stopping'].includes(row.state))return row;await new Promise(r=>setTimeout(r,10));}
+  assert.fail('stream directory task did not finish');
+ }
+ const pack=entity('archive',{format:'json',direction:'pack'}),unpack=entity('archive',{format:'json',direction:'unpack'}),seal=entity('encryption',{format:'aes-256-gcm',direction:'encrypt',credential:'correct'}),open=credential=>entity('encryption',{format:'aes-256-gcm',direction:'decrypt',credential});
+ const simple=await run('simple',[pack,unpack]);assert.equal(simple.state,'succeeded',JSON.stringify(simple));assert.equal(await fs.readFile(join(shared,'simple/nested/file'),'utf8'),'hello');
+ const secure=await run('secure',[pack,seal,open('correct'),unpack]);assert.equal(secure.state,'succeeded',JSON.stringify(secure));assert.equal(await fs.readFile(join(shared,'secure/nested/file'),'utf8'),'hello');
+ const bad=await run('bad',[pack,seal,open('wrong'),unpack]);assert.equal(bad.state,'failed');assert.equal(bad.detail,'invalid_package');await assert.rejects(fs.stat(join(shared,'bad')),{code:'ENOENT'});
+ assert.deepEqual(await fs.readdir(join(temp,'operations')),[]);assert.deepEqual((await fs.readdir(shared)).sort(),['.backup-restore','secure','simple','source']);assert.deepEqual(await fs.readdir(join(shared,'.backup-restore')),[]);
+});

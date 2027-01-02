@@ -22,8 +22,8 @@ export function compileExecutionPlan(generation,{forceFull=false,sourceGeneratio
   if(!single||single.source.type!=='directory'||single.mountPath||effective.length!==1||effective[0].type!=='duplicity')unsupported();
   mode='native-backup';
  }else if(target.type==='directory'){
-  if(effective.length)unsupported();
-  mode='tree-copy';
+  if(input!=='files'||output!=='files')unsupported();
+  mode=effective.length?'stream':'tree-copy';
  }else if(!['file','download'].includes(target.type)||output!=='blob'||input!=='files')unsupported();
  if(bindings.some(b=>b.source.type==='self-config')){
   if(!single||single.mountPath)unsupported();validateConfigRecipe(steps);

@@ -77,7 +77,8 @@ export async function* encryptStream(input,password,{content='files',compression
  }finally{key?.fill(0);}
 }
 export async function decryptStream(input,password,ctx){
- requirePassword(password);const r=new Reader(input,ctx);let key;
+ requirePassword(password);const r=new Reader(input,ctx);let key,closing;
+ const close=()=>closing??=(async()=>{key?.fill(0);await r.close();})();
  try{
   const prefix=await r.take(9);if(!prefix.subarray(0,5).equals(magic))invalid();const size=prefix.readUInt32BE(5);if(size<1||size>4096)invalid();
   const header=await r.take(size),meta=parseArchiveJson(header);
@@ -87,21 +88,47 @@ export async function decryptStream(input,password,ctx){
   async function* bytes(){let tail=Buffer.alloc(0);
    try{while(await r.fill()){const chunk=tail.length?Buffer.concat([tail,r.buffer]):r.buffer;r.buffer=Buffer.alloc(0);const n=Math.max(0,chunk.length-16);if(n)yield cipher.update(chunk.subarray(0,n));tail=Buffer.from(chunk.subarray(n));}
     if(tail.length!==16)invalid();cipher.setAuthTag(tail);let final;try{final=cipher.final();}catch{invalid();}if(final.length)yield final;
-   }finally{key?.fill(0);await r.close();}
+   }finally{await close();}
   }
-  return {bytes:bytes(),content:meta.content,compression:meta.compression,authenticated:true};
- }catch(e){key?.fill(0);await r.close();throw e;}
+  return {bytes:bytes(),content:meta.content,compression:meta.compression,authenticated:true,close};
+ }catch(e){await close();throw e;}
 }
 export async function transformStream(input,steps,ctx){
- let data=input;
+ // Admission only describes the output. Even a decrypt header must wait until
+ // the target starts consuming; zlib can pull well beyond that header.
+ let kind=input.kind,encrypted=input.encrypted===true;
  for(const {type,ext} of steps){
   checkContext(ctx);if(type==='nop')continue;
-  if(type==='archive'){
-   data=ext.direction==='pack'?{kind:'blob',bytes:data.configuration?[configArchive(data.configuration)]:packEntries(data.entries,ctx),content:data.configuration?'configuration':'files',compression:'none'}
-    :{kind:'files',entries:unpackEntries(data.bytes,ctx)};
-  }else if(type==='compression')data={...data,bytes:zlibStream(data.bytes,ext.direction,ctx,ext.level),compression:ext.direction==='compress'?'gzip':'none'};
-  else if(type==='encryption')data=ext.direction==='encrypt'?{kind:'blob',bytes:encryptStream(data.bytes,ext.credential,data,ctx),encrypted:true}:{kind:'blob',...await decryptStream(data.bytes,ext.credential,ctx)};
-  else fail('execution_capability_unavailable',409);
+  if(type==='archive'){kind=ext.direction==='pack'?'blob':'files';encrypted=false;}
+  else if(type==='encryption'){kind='blob';encrypted=ext.direction==='encrypt';}
+  else if(type!=='compression')fail('execution_capability_unavailable',409);
  }
- return data;
+ const controller=new AbortController(),context={...ctx,signal:ctx.signal?AbortSignal.any([ctx.signal,controller.signal]):controller.signal},closers=[];
+ let cleanup;
+ function own(data){
+  const stream=data.bytes??data.entries;if(stream?.return)closers.push(()=>stream.return());
+  if(data.close)closers.push(()=>data.close());return data;
+ }
+ function closeResources(){return cleanup??=(async()=>{
+  controller.abort();
+  const settled=await Promise.allSettled(closers.reverse().map(close=>Promise.resolve().then(close)));
+  const failed=settled.find(row=>row.status==='rejected'&&!['ABORT_ERR','ERR_STREAM_PREMATURE_CLOSE'].includes(row.reason?.code));
+  if(failed)throw failed.reason;
+ })();}
+ async function build(){
+  let data=own(input);
+  for(const {type,ext} of steps){
+   checkContext(context);if(type==='nop')continue;
+   if(type==='archive'){
+    data=ext.direction==='pack'?{kind:'blob',bytes:data.configuration?[configArchive(data.configuration)]:packEntries(data.entries,context),content:data.configuration?'configuration':'files',compression:'none'}
+     :{kind:'files',entries:unpackEntries(data.bytes,context)};
+   }else if(type==='compression')data={...data,bytes:zlibStream(data.bytes,ext.direction,context,ext.level),compression:ext.direction==='compress'?'gzip':'none'};
+   else if(type==='encryption')data=ext.direction==='encrypt'?{kind:'blob',bytes:encryptStream(data.bytes,ext.credential,data,context),encrypted:true}:{kind:'blob',...await decryptStream(data.bytes,ext.credential,context)};
+   else fail('execution_capability_unavailable',409);
+   own(data);
+  }
+  return data;
+ }
+ const stream=(async function*(){try{const result=await build();yield* (kind==='files'?result.entries:result.bytes);}finally{await closeResources();}})();
+ return {kind,...(kind==='files'?{entries:stream}:{bytes:stream,encrypted}),async close(){controller.abort();try{await stream.return();}finally{await closeResources();}}};
 }
