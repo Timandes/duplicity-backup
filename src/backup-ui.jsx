@@ -1,3 +1,4 @@
+import {openWrtNames} from '../backup-openwrt-model.mjs';
 import React,{useEffect,useRef,useState} from 'react';
 import {message,stateName} from './backup-api.mjs';
 export function useNarrow(){const [narrow,set]=useState(false);useEffect(()=>{const media=matchMedia('(max-width:1050px)');const update=()=>set(media.matches);update();media.addEventListener('change',update);return()=>media.removeEventListener('change',update);},[]);return narrow;}
@@ -15,10 +16,11 @@ export function HeaderLinks(){return <div className="header-links" role="group" 
   <a href="https://github.com/Timandes/duplicity-backup/issues" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .3c0 1.7-2.5 2-2.5 3.7"/><circle cx="12" cy="16.5" r=".9" fill="currentColor" stroke="none"/></svg>提问题</a>
 </div>;}
 
-export const targetKind=kind=>({local:'本地目录',native:'原生远端',rclone:'rclone 远端',file:'独立文件',directory:'新目录',download:'浏览器下载',duplicity:'Duplicity 仓库','application-config':'应用配置'}[kind]??kind);
+export const targetKind=kind=>({...openWrtNames,local:'本地目录',native:'原生远端',rclone:'rclone 远端',file:'独立文件',directory:'新目录',download:'浏览器下载',duplicity:'Duplicity 仓库','application-config':'应用配置'}[kind]??kind);
 export const taskKind=kind=>({backup:'备份',restore:'恢复','export-config':'导出配置',points:'读取恢复点',clean:'清理旧链'}[kind]??kind);
 export function targetLocation(target,shares=[]){
  const ext=target?.ext,loc=ext?.location??ext;
+ if(ext?.connection)return 'root@'+ext.connection.host+':'+ext.connection.port;
  if(loc?.shareId)return [shares.find(s=>s.id===loc.shareId)?.label??loc.shareId,loc.path].filter(Boolean).join(' / ');
  return loc?.kind==='rclone'?loc.remote+':/'+loc.path:loc?.url??ext?.fileName??'—';
 }
@@ -61,7 +63,8 @@ export function TaskSummary({task,data}){
  return <div className="summary"><b>{task.name||taskKind(task.type)}</b><dl className="kv">
   <dt>类型</dt><dd>{taskKind(task.type)}</dd><dt>来源</dt><dd>{sourceLabel(task,data.sources)}</dd>
   <dt>处理器</dt><dd>{processor?.name??'不可用'}</dd><dt>目标</dt><dd>{targetLabel(target,data.shares)}</dd>
+  {openWrtNames[target?.type]&&<><dt>配置类别</dt><dd>{openWrtNames[target.type]}</dd></>}
   <dt>计划</dt><dd>{task.schedule?.enabled?'定时已启用 · '+task.schedule.timeZone:'手动执行'}</dd>
  </dl></div>;
 }
-export function RunDetail({run,generations=[]}){const generation=generations.find(g=>g.id===run.generationId);return <div className="summary"><b>{taskKind(run.kind)} · {run.trigger==='schedule'?'定时':'手动'} <Badge state={run.state}/></b><dl className="kv"><dt>执行时目标</dt><dd>{generation?.targetSnapshot.name??run.targetName??'历史目标未知'}{generation&&generation.targetSnapshot.name!==targetLocation(generation.targetSnapshot)&&<p>{targetLocation(generation.targetSnapshot)}</p>}</dd><dt>仓库代次</dt><dd>{run.generationId}</dd><dt>开始时间</dt><dd><Time value={run.startedAt}/></dd><dt>结束时间</dt><dd><Time value={run.finishedAt}/></dd></dl>{run.backupSucceededAt&&<p>备份成功：<Time value={run.backupSucceededAt}/></p>}{run.retention&&<p className={run.retention.state==='warning'?'note warning':'caption'}>保留清理：{run.retention.state==='warning'?'结果待核对，备份已成功':`已删除 ${run.retention.deleted} 个恢复点`}</p>}<ErrorBox code={run.detail}/></div>;}
+export function RunDetail({run,generations=[]}){const generation=generations.find(g=>g.id===run.generationId);return <div className="summary"><b>{taskKind(run.kind)} · {run.trigger==='schedule'?'定时':'手动'} <Badge state={run.state}/></b><dl className="kv"><dt>执行时目标</dt><dd>{generation?.targetSnapshot.name??run.targetName??'历史目标未知'}{generation&&generation.targetSnapshot.name!==targetLocation(generation.targetSnapshot)&&<p>{targetLocation(generation.targetSnapshot)}</p>}</dd><dt>仓库代次</dt><dd>{run.generationId}</dd><dt>开始时间</dt><dd><Time value={run.startedAt}/></dd><dt>结束时间</dt><dd><Time value={run.finishedAt}/></dd></dl>{run.result?.kind==='openwrt-configuration'&&<p>已恢复 {run.result.recordCount} 条记录 · {run.result.running?'已重载服务':'服务保持停止'}</p>}{run.backupSucceededAt&&<p>{run.kind==='restore'?'恢复完成':'备份成功'}：<Time value={run.backupSucceededAt}/></p>}{run.retention&&<p className={run.retention.state==='warning'?'note warning':'caption'}>保留清理：{run.retention.state==='warning'?'结果待核对，备份已成功':`已删除 ${run.retention.deleted} 个恢复点`}</p>}<ErrorBox code={run.detail}/></div>;}

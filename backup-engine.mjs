@@ -29,6 +29,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
  async function privateDir(path){const made=await fs.mkdir(path,{recursive:true,mode:0o700});if(made)await fs.chmod(path,0o700);const st=await fs.lstat(path);if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)fail('storage_unavailable',503);return path;}
  function kill(child){try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}}
  return {
+  workerPath:cliPath,
   async status(){if(statusCache&&Date.now()<statusUntil)return structuredClone(statusCache);return statusPending??=(async()=>{try{const path=await rclone(),cli=await version(cliPath,['--version']);if(cli.state==='ready'&&!/^duplicity 3\.2\.2(?:\s|$)/.test(cli.version))cli.state='unsupported';statusCache={duplicity:cli,rclone:path?{...await version(path,['version']),path}:{state:'missing'}};statusUntil=Date.now()+(cli.state==='ready'?60000:2000);return structuredClone(statusCache);}finally{statusPending=null;}})();},
   obscure:value=>obscurePassword(value,rclonePaths),
   browseRclone:args=>browser.list(args),

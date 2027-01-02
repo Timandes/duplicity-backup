@@ -65,14 +65,15 @@ export async function createWithDefinitions(request,build){
   throw error;
  }
 }
-export function createRestore(request,data,panel,{shareId,destination,point}){
+export function createRestore(request,data,panel,{shareId,destination,point,targetId}){
  const {taskId:sourceTaskId,generationId}=panel;
  return createWithDefinitions(request,async add=>{
   const source=data.sources.find(s=>s.type==='duplicity-point'&&s.ext.sourceTaskId===sourceTaskId&&s.ext.generationId===generationId&&s.ext.point===point)
    ??await add('sources','恢复点 '+point,'duplicity-point',{sourceTaskId,generationId,point});
   const processor=data.processors.find(p=>p.type==='nop')??await add('processors','直接传递','nop');
-  const target=data.targets.find(t=>t.type==='directory'&&t.ext.shareId===shareId&&t.ext.path===destination)
+  const target=targetId?data.targets.find(t=>t.id===targetId):data.targets.find(t=>t.type==='directory'&&t.ext.shareId===shareId&&t.ext.path===destination)
    ??await add('targets','','directory',{shareId,path:destination,mode:'create-new'});
+  if(!target)throw Object.assign(Error(),{code:'invalid_target'});
   return {type:'restore',name:'恢复'+point,processorId:processor.id,targetId:target.id,ext:{schemaVersion:1,sources:[{sourceId:source.id,mountPath:''}]}};
  });
 }
@@ -88,3 +89,5 @@ Object.assign(messages,{
  rclone_in_use:'Remote 仍被其他 Remote 或备份目标引用，无法删除。',
  invalid_rclone_config:'rclone 配置不受支持：仅接受 S3、SFTP、WebDAV、SMB、crypt、alias、union、combine 及允许的字段。'
 });
+
+Object.assign(messages,{invalid_openwrt_connection:'请填写 SSH 主机、认证凭据和已核对的主机密钥。',invalid_openwrt_configuration:'OpenWrt 配置格式无效、字段不支持或恢复类别不匹配。',openwrt_unsupported:'设备缺少受支持的 OpenWrt、UCI 或 dnsmasq 能力。',openwrt_host_key_mismatch:'SSH 主机密钥不匹配，请通过可信渠道核对设备身份。',openwrt_auth_failed:'SSH root 认证失败，请检查密码、私钥和私钥口令。',openwrt_connection_failed:'SSH 连接或读取失败，请检查地址、端口和网络。',openwrt_uncommitted_changes:'设备存在尚未提交的 DHCP/DNS 修改，请先处理后重试。',openwrt_dependency_mismatch:'目标缺少兼容的标签策略或 DNS 实例；未修改任何配置。',openwrt_target_changed:'备份或目标配置已变化，请重新预检并确认。',openwrt_recovery_required:'设备有未完成的恢复操作，请核对 /etc/config/.duplicity-openwrt-lock 中的恢复状态。',openwrt_restore_uncertain:'恢复结果待核对。请先检查设备配置和服务状态，不要直接重试。',openwrt_rollback_failed:'恢复失败且回退未能确认，请核对设备与受限回退材料。',openwrt_restore_rolled_back:'恢复验证失败，已回退到执行前配置。',openwrt_confirmation_required:'请先预检恢复并确认替换条数。',openwrt_confirmation_expired:'恢复确认已过期或不可复用，请重新预检。'});

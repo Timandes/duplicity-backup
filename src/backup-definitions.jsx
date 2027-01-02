@@ -1,8 +1,10 @@
 import React,{useState} from 'react';
 import {expand,fail,pipeline} from '../backup-entity-validation.mjs';
 import {Empty,ErrorBox,RequiredMark} from './backup-ui.jsx';
+import {isOpenWrt,openWrtNames} from '../backup-openwrt-model.mjs';
+import {OpenWrtFields,readOpenWrtConnection} from './backup-openwrt.jsx';
 
-const sourceTypes={directory:'共享目录',file:'共享文件','self-config':'应用配置','duplicity-point':'Duplicity 恢复点'};
+const sourceTypes={directory:'共享目录',file:'共享文件',...openWrtNames,'self-config':'应用配置','duplicity-point':'Duplicity 恢复点'};
 const processorTypes={duplicity:'Duplicity',nop:'NOP · 直接传递',archive:'JSON 归档',compression:'gzip 压缩',encryption:'AES-256-GCM 加密',chain:'处理链','configuration-validation':'配置校验'};
 const directions={archive:{pack:'打包',unpack:'解包'},compression:{compress:'压缩',decompress:'解压'},encryption:{encrypt:'加密',decrypt:'解密'}};
 const kinds={files:'文件树',blob:'单个文件','repository-plan':'Duplicity 仓库','validated-config':'已验证配置'};
@@ -14,6 +16,7 @@ export function recipe(processor,processors){
 export function describe(item,data){
  if(!item)return '不可用';
  const {ext,type}=item,location=ext.input??ext;
+ if(isOpenWrt(type))return 'root@'+ext.connection.host+':'+ext.connection.port;
  if(type==='configuration-validation')return '仅用于配置导入';
  if(type==='self-config')return '完整接管 · 含私有凭据';
  if(type==='duplicity-point')return (data.tasks.find(t=>t.id===ext.sourceTaskId)?.name??'历史任务')+' · '+ext.point;
@@ -22,7 +25,7 @@ export function describe(item,data){
  if(type==='chain')return ext.nodes.map(n=>data.processors.find(p=>p.id===n.processorId)?.name??'不可用').join(' → ');
  return directions[type]?.[ext.direction]??'保持输入不变';
 }
-export function DefinitionWorkspace({collection,data,selectedId,disabled,onSelect,onTask,open}){
+export function DefinitionWorkspace({collection,data,selectedId,disabled,onSelect,onTask,onTest,open}){
  const isSource=collection==='sources',label=isSource?'来源':'处理器',types=isSource?sourceTypes:processorTypes;
  const items=data[collection],item=items.find(i=>i.id===selectedId)??items[0];
  const refs=data.tasks.filter(t=>isSource?t.ext.sources.some(s=>s.sourceId===item?.id):t.processorId===item?.id);
@@ -37,6 +40,7 @@ export function DefinitionWorkspace({collection,data,selectedId,disabled,onSelec
     </tr>)}</tbody>
    </table></section>
    <section className="card"><div className="section-head"><h3>{item.name}</h3><div className="actions">
+    {isSource&&isOpenWrt(item.type)&&<button className="small" disabled={disabled} onClick={()=>onTest(item)}>测试连接</button>}
     <button className="small" disabled={disabled} onClick={()=>open(collection+'-edit',{collection,item})}>编辑{label}</button>
     <button className="small danger" disabled={disabled} onClick={()=>open('definition-delete',{collection,item})}>删除{label}</button>
    </div></div>
@@ -67,6 +71,7 @@ export function CredentialFields({configured}){
  </>;
 }
 function sourceExt(type,fields,old){
+ if(isOpenWrt(type))return {connection:readOpenWrtConnection(fields)};
  if(type==='duplicity-point')return old;
  if(type==='self-config')return {scope:'complete-takeover'};
  const location={shareId:fields.shareId,path:fields.path};
@@ -137,7 +142,7 @@ export function DefinitionForm({collection,item,data,onDirty,onSave,onCancel,bus
   <label>{label}类型<select aria-label={label+'类型'} disabled={!!item} value={type} onChange={e=>setType(e.target.value)}>
    {Object.entries(isSource?sourceTypes:processorTypes).filter(([id])=>!['duplicity-point','configuration-validation'].includes(id)||type===id).map(([id,text])=><option key={id} value={id}>{text}</option>)}
   </select></label>
-  {isSource?(type==='self-config'?<p className="note warning">完整接管包含任务、历史代次、私有凭据和 Remote 配置。必须加密导出。</p>:type==='duplicity-point'?<p>{describe(item,data)}</p>:<>
+  {isSource?(isOpenWrt(type)?<OpenWrtFields key={type} type={type} connection={ext.connection}/>:type==='self-config'?<p className="note warning">完整接管包含任务、历史代次、私有凭据和 Remote 配置。必须加密导出。</p>:type==='duplicity-point'?<p>{describe(item,data)}</p>:<>
    <label>来源共享<RequiredMark/><select aria-label="来源共享" name="shareId" required defaultValue={location.shareId??(readable.length===1?readable[0].id:'')}><option value="">选择已授权可读共享</option>{readable.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
    <label>共享内相对路径{type==='file'&&<RequiredMark/>}<input aria-label="共享内相对路径" name="path" required={type==='file'} maxLength="1024" defaultValue={location.path} placeholder={type==='file'?'例如 Documents/list.txt':'留空为共享根目录'}/></label>
   </>):<ProcessorInputs key={type} {...{type,ext,processors:data.processors,item,nodes}} setNodes={rows=>{onDirty();setNodes(rows);}}/>}
