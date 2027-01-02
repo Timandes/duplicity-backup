@@ -26,6 +26,24 @@ UCI=/sbin/uci
 DNSMASQ=/usr/sbin/dnsmasq
 fail() { printf 'DB_ERROR %s\n' "$1"; exit 1; }
 hash() { sha256sum "$1" | cut -d ' ' -f 1; }
+unchanged() {
+ [ -f "$CONFIG" ] && [ ! -L "$CONFIG" ] && [ "$(ls -dn "$CONFIG" | awk '{print $2}')" = 1 ] || return 1
+ pending=$("$UCI" changes dhcp) || return 1
+ [ -z "$pending" ] && [ "$(hash "$CONFIG")" = "$1" ]
+}
+service_configuration() {
+ instances=$("$UCI" -q -X show dhcp) || return 1
+ found=0
+ for instance in $(printf '%s\n' "$instances" | sed -n 's/^dhcp\.\([^.=]*\)=dnsmasq$/\1/p'); do
+  disabled=$("$UCI" -q get "dhcp.$instance.disabled" 2>/dev/null || :)
+  case "$disabled" in 1|on|true|yes|enabled) continue;; esac
+  conf="/var/etc/dnsmasq.conf.$instance"
+  [ -s "$conf" ] || return 1
+  "$DNSMASQ" --test --conf-file="$conf" >/dev/null 2>&1 || return 1
+  found=1
+ done
+ [ "$found" = 1 ]
+}
 wait_running() {
  attempts=0
  while ! "$SERVICE" running >/dev/null 2>&1; do
@@ -41,7 +59,8 @@ check() {
  [ "$(wc -c < "$CONFIG")" -le 4194304 ] || fail size_limit
  changes=$("$UCI" changes dhcp) || fail openwrt_unsupported
  [ -z "$changes" ] || fail openwrt_uncommitted_changes
- "$UCI" -q export dhcp >/dev/null || fail invalid_openwrt_configuration
+ parsed=$("$UCI" -q export dhcp) || fail invalid_openwrt_configuration
+ case "$parsed" in 'package dhcp'*) :;; *) fail invalid_openwrt_configuration;; esac
 }
 check
 '''
@@ -73,14 +92,20 @@ cp -p "$CONFIG" "$LOCK/candidate"
 cat <<'CANDIDATE_DELIMITER' | head -c CANDIDATE_LENGTH > "$LOCK/candidate"
 CANDIDATE_TEXT
 CANDIDATE_DELIMITER
-desired=$(hash "$LOCK/candidate")
+desired='CANDIDATE_DIGEST'
+[ "$(hash "$LOCK/candidate")" = "$desired" ] || fail invalid_openwrt_configuration
 mkdir -m 700 "$LOCK/check"
 cp "$LOCK/candidate" "$LOCK/check/dhcp"
-"$UCI" -c "$LOCK/check" -t "$LOCK/check" export dhcp >/dev/null 2>&1 || fail invalid_openwrt_configuration
+"$UCI" -c "$LOCK/check" -t "$LOCK/check" export dhcp > "$LOCK/canonical" 2>/dev/null || fail invalid_openwrt_configuration
+grep -q '^package dhcp$' "$LOCK/canonical" || fail invalid_openwrt_configuration
 running=0; "$SERVICE" running >/dev/null 2>&1 && running=1
 enabled=0; "$SERVICE" enabled >/dev/null 2>&1 && enabled=1
+[ "$running" != 1 ] || service_configuration || fail openwrt_unsupported
+# Prepare and verify rollback material before the final publication guard.
+cp -p "$LOCK/before" "$LOCK/rollback"
+[ "$(hash "$LOCK/rollback")" = 'EXPECTED_DIGEST' ] || fail openwrt_target_changed
 check
-[ "$(hash "$CONFIG")" = 'EXPECTED_DIGEST' ] || fail openwrt_target_changed
+unchanged 'EXPECTED_DIGEST' || fail openwrt_target_changed
 # From publication onward a dropped SSH channel must not interrupt verification
 # or make a future run overwrite an unresolved operation.
 trap '' HUP INT TERM PIPE
@@ -93,31 +118,28 @@ if [ "$running" = 1 ]; then
  "$SERVICE" reload >/dev/null 2>&1 || valid=0
  if [ "$valid" = 1 ]; then
   wait_running || valid=0
-  for conf in /var/etc/dnsmasq.conf.*; do
-   [ -f "$conf" ] || continue
-   "$DNSMASQ" --test --conf-file="$conf" >/dev/null 2>&1 || valid=0
-  done
+  service_configuration || valid=0
  fi
 fi
 now_enabled=0; "$SERVICE" enabled >/dev/null 2>&1 && now_enabled=1
 [ "$now_enabled" = "$enabled" ] || valid=0
 [ "$(hash "$CONFIG")" = "$desired" ] || fail openwrt_restore_uncertain
-changes=$("$UCI" changes dhcp) || valid=0
-[ -z "$changes" ] || valid=0
-"$UCI" -q export dhcp >/dev/null 2>&1 || valid=0
+"$UCI" -q export dhcp > "$LOCK/actual" 2>/dev/null || valid=0
+[ "$(hash "$LOCK/actual")" = "$(hash "$LOCK/canonical")" ] || valid=0
 if [ "$valid" != 1 ]; then
  printf 'rolling-back\n' > "$LOCK/state"
- [ "$(hash "$CONFIG")" = "$desired" ] || fail openwrt_restore_uncertain
- cp -p "$LOCK/before" "$LOCK/rollback"
+ unchanged "$desired" || fail openwrt_restore_uncertain
  mv "$LOCK/rollback" "$CONFIG"
  if [ "$running" = 1 ]; then
   "$SERVICE" reload >/dev/null 2>&1 || fail openwrt_rollback_failed
   wait_running || fail openwrt_rollback_failed
+  service_configuration || fail openwrt_rollback_failed
  fi
- [ "$(hash "$CONFIG")" = 'EXPECTED_DIGEST' ] || fail openwrt_rollback_failed
+ unchanged 'EXPECTED_DIGEST' || fail openwrt_rollback_failed
  published=0
  fail openwrt_restore_rolled_back
 fi
+unchanged "$desired" || fail openwrt_restore_uncertain
 printf 'verified\n' > "$LOCK/state"
 published=0
 printf 'DB_APPLIED_V1\n%s\n' "$running"
@@ -134,7 +156,7 @@ def remote_script(operation, expected=None, candidate=None, operation_id=None):
     delimiter = 'DB_CANDIDATE_' + operation_id
     while delimiter in candidate.splitlines():
         delimiter += 'X'
-    return COMMON + APPLY.replace('OPERATION_ID', operation_id).replace('EXPECTED_DIGEST', expected).replace('CANDIDATE_DELIMITER', delimiter).replace('CANDIDATE_LENGTH', str(len(candidate.encode()))).replace('CANDIDATE_TEXT', candidate)
+    return COMMON + APPLY.replace('OPERATION_ID', operation_id).replace('EXPECTED_DIGEST', expected).replace('CANDIDATE_DELIMITER', delimiter).replace('CANDIDATE_LENGTH', str(len(candidate.encode()))).replace('CANDIDATE_DIGEST', hashlib.sha256(candidate.encode()).hexdigest()).replace('CANDIDATE_TEXT', candidate)
 
 
 def parse_snapshot(output):
@@ -209,6 +231,8 @@ def execute(request):
     try:
         transport = client.get_transport()
         fingerprint = 'SHA256:' + base64.b64encode(hashlib.sha256(transport.get_remote_server_key().asbytes()).digest()).decode().rstrip('=')
+        if operation == 'apply' and request.get('expectedFingerprint') != fingerprint:
+            raise WorkerError('openwrt_host_key_mismatch')
         channel = transport.open_session(timeout=min(timeout, 15))
         channel.settimeout(timeout)
         channel.exec_command('/bin/sh -s')

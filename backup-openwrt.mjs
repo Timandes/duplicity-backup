@@ -84,7 +84,7 @@ export function createOpenWrt({cliPath=defaultCli,launcherPath=defaultLauncher,w
   },
   async apply(definition,prepared,ctx){
    check(ctx);if(prepared.category!==categoryFor(definition.type))fail('invalid_openwrt_configuration');
-   return call({operation:'apply',connection:definition.ext.connection,expected:prepared.targetDigest,candidate:prepared.candidate,operationId:randomBytes(16).toString('hex')},ctx);
+   return call({operation:'apply',connection:definition.ext.connection,expected:prepared.targetDigest,expectedFingerprint:prepared.fingerprint,candidate:prepared.candidate,operationId:randomBytes(16).toString('hex')},ctx);
   },
   async close(){stopped=true;for(const {child} of active)child.kill('SIGTERM');await Promise.all([...active].map(item=>item.done));},
  };

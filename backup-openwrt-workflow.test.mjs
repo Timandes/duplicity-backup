@@ -40,6 +40,7 @@ test('preview is read-only and execution requires a bound one-use confirmation',
  await assert.rejects(f.flow.submit(1000,f.restore.id,body),{code:'openwrt_confirmation_required'});
  assert.equal(typeof f.flow.previewOpenWrtRestore,'function');
  const preview=await f.flow.previewOpenWrtRestore(1000,f.restore.id,body);
+ assert.equal(preview.point,point);
  assert.equal(preview.sourceCount,1);assert.equal(preview.targetCount,1);assert.equal(f.writes,0);
  assert.doesNotMatch(JSON.stringify(preview),/PRIVATE-SSH|candidate|knownHosts/);
  await assert.rejects(f.flow.submit(1001,f.restore.id,{...body,confirmationToken:preview.token}),{code:'openwrt_confirmation_expired'});

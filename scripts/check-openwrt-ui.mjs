@@ -52,8 +52,12 @@ try{
   await field('目标名称').fill(label+'目标');await field('SSH主机').fill('router.test');await field('SSH密码').fill('UI-SSH-SECRET');await field('SSH主机密钥').fill('router.test ssh-ed25519 AAAA');await closeSaved('保存目标');
  }
  const source=(await flow.sources()).find(s=>s.type===type),processor=await flow.createProcessor(1000,duplicity());
+ const file=await store.createSource(entity('file',{input:{kind:'shared-file',shareId:'fixture',path:'sample.txt'}},'测试文件来源'));
  const repository=await flow.createTarget(1000,entity('duplicity',{location:{kind:'native',url:'webdavs://archive.test/backups',credentials:{}}}));
- await page.reload();await click('备份任务');await click('新建任务');await field('任务名称').fill('DNS配置备份');await field('来源 1').selectOption(source.id);
+ await page.reload();await click('备份任务');await click('新建任务');await field('任务名称').fill('DNS配置备份');
+ await field('来源 1').selectOption(file.id);await field('挂载路径 1').fill('old-mount');await click('添加来源');
+ assert.equal(await field('来源 1').locator('option[value="'+source.id+'"]').evaluate(option=>option.disabled),true);await click('移除来源 2');
+ await field('来源 1').selectOption(source.id);
  await click('下一步');await field('处理器').selectOption(processor.id);await click('下一步');await field('备份目标').selectOption(repository.id);await click('下一步');await closeSaved('保存任务');
  const backup=(await flow.tasks()).find(t=>t.name==='DNS配置备份');assert.ok(backup);
  await click('恢复点与恢复');await click('读取恢复点');
@@ -64,6 +68,8 @@ try{
  await click('执行设置');assert.equal(await page.locator('option[value="replace"]').evaluate(option=>option.disabled),true);await click('取消');
  await click('立即恢复');await click('预检恢复');
  await page.getByText('将用备份中的 0 条记录替换目标 1 条记录',{exact:true}).waitFor();
+ const confirmation=page.locator('.panel .summary').filter({hasText:'固定恢复点'});
+ await confirmation.getByText('OpenWrt DNS静态解析（SSH）',{exact:true}).waitFor();await confirmation.getByText(point,{exact:true}).waitFor();
  await page.getByText('将清空本类别全部记录。',{exact:true}).waitFor();assert.equal(writes,0);
  await fs.mkdir(join('dist','validation'),{recursive:true});await page.screenshot({path:join('dist','validation','openwrt-empty-confirmation.png'),fullPage:true});
  await click('确认替换并恢复');await page.locator('.panel').waitFor({state:'hidden'});

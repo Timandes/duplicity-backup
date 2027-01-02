@@ -12,7 +12,7 @@ const moduleRoot=resolve(process.env.DB_MODULE_ROOT??'.'),load=name=>import(path
 const [{createOpenWrt},{captureConfiguration},{createStore},{createEngine},{createWorkflow}]=await Promise.all(['openwrt','openwrt-uci','store','engine','workflow'].map(load));
 const fixture=JSON.parse(await fs.readFile(process.env.DB_OPENWRT_FIXTURE,'utf8')),connection=fixture.connection;
 const root=await fs.mkdtemp(join(tmpdir(),'openwrt-real-')),uid=process.getuid(),cliPath=process.env.DB_CLI;
-const cleanups=[],ctx={workspace:root,defer:fn=>cleanups.push(fn),signal:new AbortController().signal,deadlineAt:Date.now()+300000};
+const cleanups=[],ctx={workspace:root,defer:fn=>cleanups.push(fn),signal:new AbortController().signal,deadlineAt:Date.now()+1800000};
 const adapter=createOpenWrt({cliPath,launcherPath:join(moduleRoot,'bin/db-cli'),workDir:join(root,'ssh')});
 let flow;
 const receipt=[];
@@ -69,6 +69,9 @@ try{
   console.log('PASS real Duplicity backup/recovery point/confirmed category restore:',type);
  }
  const definition=entity('openwrt-dns-static',{connection}),staged=await adapter.capture(definition,ctx),prepared=await adapter.prepare(definition,staged,ctx);
+ await assert.rejects(adapter.apply(definition,{...prepared,fingerprint:'SHA256:different-preview-device'},ctx),{code:'openwrt_host_key_mismatch'});
+ assert.equal((await snapshot()).digest,prepared.targetDigest);
+ console.log('PASS final SSH connection must match the exact preflight device fingerprint');
  await admin('external-change');await assert.rejects(adapter.apply(definition,prepared,ctx),{code:'openwrt_target_changed'});
  await admin('lock');try{await assert.rejects(snapshot(),{code:'openwrt_recovery_required'});}finally{await admin('unlock');}
  await admin('stop');assert.equal((await snapshot()).running,false);

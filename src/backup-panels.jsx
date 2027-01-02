@@ -102,8 +102,8 @@ export function TaskForm({task,data,onSave,onCancel,onDirty,busy}){
   {rows.map((row,i)=>{
    const source=sources.find(s=>s.id===row.sourceId),required=rows.length>1||source?.type==='file';
    return <OrderedRow key={i} index={i} label="来源" rows={rows} onChange={update}>
-    <label>来源 {i+1}<RequiredMark/><select aria-label={'来源 '+(i+1)} value={row.sourceId} required onChange={e=>edit(row,{sourceId:e.target.value})}><option value="">选择已保存来源</option>
-     {sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+    <label>来源 {i+1}<RequiredMark/><select aria-label={'来源 '+(i+1)} value={row.sourceId} required onChange={e=>edit(row,{sourceId:e.target.value,...(isOpenWrt(sources.find(s=>s.id===e.target.value)?.type)?{mountPath:''}:{})})}><option value="">选择已保存来源</option>
+     {sources.map(s=><option key={s.id} value={s.id} disabled={rows.length>1&&isOpenWrt(s.type)}>{s.name}</option>)}
     </select></label>
     {source&&<small className="caption">{describe(source,data)}</small>}
     {type==='backup'&&!isOpenWrt(source?.type)&&<label>挂载路径{required&&<RequiredMark/>}<input aria-label={'挂载路径 '+(i+1)} required={required} value={row.mountPath} maxLength="1024" placeholder={required?'例如 photos 或 docs/list.txt':'留空挂载至根目录'} onChange={e=>edit(row,{mountPath:e.target.value})}/></label>}

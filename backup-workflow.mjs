@@ -367,7 +367,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    if(openWrtPreviews.size>=32)fail('operation_busy',409);
    const token=randomUUID(),expires=Date.now()+300000;
    openWrtPreviews.set(token,{uid,taskId:id,revision:task.revision,generationId:g.id,sourceGenerationId:sourceGeneration.id,prepared,expires});
-   return {token,category:prepared.category,sourceCount:prepared.sourceCount,targetCount:prepared.targetCount,host:g.targetSnapshot.ext.connection.host,expiresAt:new Date(expires).toISOString()};
+   return {token,category:prepared.category,point:g.sourcesSnapshot[0].source.ext.point,sourceCount:prepared.sourceCount,targetCount:prepared.targetCount,host:g.targetSnapshot.ext.connection.host,expiresAt:new Date(expires).toISOString()};
   }));
  }
  const api={

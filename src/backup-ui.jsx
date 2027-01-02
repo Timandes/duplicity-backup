@@ -63,6 +63,7 @@ export function TaskSummary({task,data}){
  return <div className="summary"><b>{task.name||taskKind(task.type)}</b><dl className="kv">
   <dt>类型</dt><dd>{taskKind(task.type)}</dd><dt>来源</dt><dd>{sourceLabel(task,data.sources)}</dd>
   <dt>处理器</dt><dd>{processor?.name??'不可用'}</dd><dt>目标</dt><dd>{targetLabel(target,data.shares)}</dd>
+  {openWrtNames[target?.type]&&<><dt>配置类别</dt><dd>{openWrtNames[target.type]}</dd></>}
   <dt>计划</dt><dd>{task.schedule?.enabled?'定时已启用 · '+task.schedule.timeZone:'手动执行'}</dd>
  </dl></div>;
 }

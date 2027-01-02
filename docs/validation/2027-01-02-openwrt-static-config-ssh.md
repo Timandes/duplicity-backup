@@ -22,8 +22,8 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| macOS `npm test` | 481 项，415 通过、66 项平台/运行环境跳过、0 失败 |
-| Python `unittest discover` | 27 项全部通过（macOS 与 Linux） |
+| macOS `npm test` | 483 项，417 通过、66 项平台/运行环境跳过、0 失败 |
+| Python `unittest discover` | 35 项全部通过（macOS 与 Linux） |
 | `npm run build` | 普通 UI 与 fnOS UI 均通过 |
 | `check-openwrt-ui.mjs` | 两类来源/目标、必填校验、保留凭据、只读连接测试、备份任务、同类别恢复目标及零条清空确认通过 |
 | 既有 `check-source-processor-ui.mjs` | 来源、处理器、目标界面回归通过 |
@@ -35,8 +35,8 @@
 在 Linux 普通用户下运行：
 
 ```sh
-DB_MODULE_ROOT=/tmp/openwrt-fpk-stage/app/server \
-DB_CLI=/tmp/openwrt-fpk-stage/app/bin/duplicity-backup-worker \
+DB_MODULE_ROOT=/tmp/openwrt-fpk-accepted/app/server \
+DB_CLI=/tmp/openwrt-fpk-accepted/app/bin/duplicity-backup-worker \
 DB_OPENWRT_ACCEPTANCE=isolated-fixture \
 DB_OPENWRT_FIXTURE=/workspace/fixture/connection.json \
 node scripts/check-openwrt-linux.mjs
@@ -56,6 +56,18 @@ fixture 文件为私有测试连接数据；脚本要求显式选择隔离 fixtu
 额外真实设备检查通过：预检不改变目标文件；预检后外部改动拒绝写入；远端锁拒绝并行操作；停止 dnsmasq 后清空 DNS 保持服务停止；注入一次真实 reload 失败后恢复原文件，并返回回滚结果。
 
 实际精简 OpenWrt 暴露的兼容问题已修复并增加回归：不依赖可选 base64/stat 命令；Python `-P` 安全模块路径下正确加载 SSH worker；等待异步 reload 后的服务就绪；同一域名的 IPv4/IPv6 双栈记录均可保存。
+
+## 独立审查与修复
+
+由独立的新上下文审查者只读检查完整分支；无搁置判断。所有 Critical/Important 问题均有先失败后通过的复现测试：
+
+- 实例接口、禁用状态以及标签关联的实例语义须匹配；缺失标签和 networkid 引用拒绝迁移。
+- 最终 apply 连接须匹配预检的确切 SSH 指纹，即使另一个密钥也在 known_hosts 中受信。
+- 回退副本在发布前准备并校验。回滚前再次检查文件类型、摘要及 UCI 待提交变更；发现外部编辑保留锁与材料，返回待核对。成功分支在最后原生解析后也复核摘要。
+- 核对本地候选摘要与远端内容、候选/实际 UCI 导出结果，以及每个运行实例的生成配置。兼容匿名 dnsmasq 的原生节标识。
+- 确认页明确显示类别和固定恢复点，说明 hosts、ethers 与插件边界；来源切换清除隐藏挂载路径，多来源时不允许加入 OpenWrt。
+
+保留的 Minor 整理项：重复恢复会累积一个无语义的空行；上方关于“同名节冲突拒绝”的旧验收描述待统一，实际行为依批准设计为安全重命名所恢复的冲突节。两项不影响分类恢复及其他配置的保留。
 
 ## 验证限制
 

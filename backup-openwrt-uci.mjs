@@ -52,6 +52,7 @@ export function parseUci(text){
  return sections;
 }
 const values=(record,name)=>record.fields.filter(f=>f.name===name).flatMap(f=>f.value.split(/\s+/).filter(Boolean));
+const tags=record=>['tag','match_tag','networkid'].flatMap(name=>values(record,name));
 function validateRecord(record,type){
  keys(record,['sectionName','fields'],'invalid_openwrt_configuration');
  if(record.sectionName!==null&&!ident(record.sectionName)||!Array.isArray(record.fields)||record.fields.length>256)bad();
@@ -64,7 +65,7 @@ function validateRecord(record,type){
  for(const name of values(record,'name'))if(!domain(name))bad();
  for(const ip of values(record,'ip'))if(!isIP(ip)&&!(type==='host'&&ip==='ignore'))bad();
  for(const mac of values(record,'mac'))if(!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac))bad();
- for(const tag of [...values(record,'tag'),...values(record,'match_tag')])if(!/^[A-Za-z0-9_-]{1,100}$/.test(tag))bad();
+ for(const tag of tags(record))if(!/^[A-Za-z0-9_-]{1,100}$/.test(tag))bad();
  for(const instance of values(record,'instance'))if(!ident(instance))bad();
  if(type==='domain'&&(values(record,'name').length!==1||!values(record,'ip').length))bad();
  if(type==='host'&&!['name','ip','hostid'].some(name=>values(record,name).length))bad();
@@ -74,18 +75,19 @@ function dependencyProjection(sections,kind,name){
  if(kind==='instance'){
   const matches=sections.filter(s=>s.type==='dnsmasq'&&s.sectionName===name);
   if(matches.length!==1)fail('openwrt_dependency_mismatch',409);
-  return {name};
+  return {name,fields:matches[0].fields};
  }
  const rules=sections.filter(s=>s.type==='tag'&&s.sectionName===name).map(s=>s.fields);
  for(const section of sections.filter(s=>s.type==='dnsmasq')){
   const fields=section.fields.filter(f=>['dhcp_option','dhcp_option_force'].includes(f.name)&&f.value.split(',').some(token=>token==='tag:'+name||token==='net:'+name));
-  if(fields.length)rules.push({instance:section.sectionName,fields});
+  if(fields.length)rules.push({instance:section.sectionName,fields:section.fields});
  }
- return rules;
+ if(!rules.length)fail('openwrt_dependency_mismatch',409);
+ return {rules,instances:sections.filter(s=>s.type==='dnsmasq').map(({sectionName,fields})=>({sectionName,fields}))};
 }
 function dependencies(sections,records){
  const out=[];const refs=new Set();
- for(const record of records)for(const [kind,names]of [['tag',[...values(record,'tag'),...values(record,'match_tag')]],['instance',values(record,'instance')]]){
+ for(const record of records)for(const [kind,names]of [['tag',tags(record)],['instance',values(record,'instance')]]){
   for(const name of names)if(!refs.has(kind+':'+name)){refs.add(kind+':'+name);out.push({kind,name,value:dependencyProjection(sections,kind,name)});}
  }
  return out.sort((a,b)=>(a.kind+':'+a.name).localeCompare(b.kind+':'+b.name));
@@ -106,7 +108,7 @@ function validate(data,type){
   }
  }
  const refs=new Set();
- for(const record of data.records){for(const name of [...values(record,'tag'),...values(record,'match_tag')])refs.add('tag:'+name);for(const name of values(record,'instance'))refs.add('instance:'+name);}
+ for(const record of data.records){for(const name of tags(record))refs.add('tag:'+name);for(const name of values(record,'instance'))refs.add('instance:'+name);}
  for(const dep of data.dependencies){keys(dep,['kind','name','value'],'invalid_openwrt_configuration');const key=dep.kind+':'+dep.name;if(!['tag','instance'].includes(dep.kind)||!refs.delete(key))bad();if(Buffer.byteLength(JSON.stringify(dep.value))>OPENWRT_LIMIT)bad();}
  if(refs.size)bad();
  return data;

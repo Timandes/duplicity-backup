@@ -13,7 +13,7 @@ test('capture and prepare validate real configuration while preparing never writ
  const root=await fs.mkdtemp(join(os.tmpdir(),'openwrt-adapter-'));const cleanup=[];
  const ctx={workspace:root,defer:fn=>cleanup.push(fn),signal:new AbortController().signal,deadlineAt:Date.now()+30000};
  let published=false;
- const adapter=api.createOpenWrt({execute:async request=>{if(request.operation==='apply'){published=true;return {applied:true,running:false};}return {text,digest:digest(text),running:false,enabled:false,fingerprint:'SHA256:fixture'};}});
+ const adapter=api.createOpenWrt({execute:async request=>{if(request.operation==='apply'){assert.equal(request.expectedFingerprint,'SHA256:fixture');published=true;return {applied:true,running:false};}return {text,digest:digest(text),running:false,enabled:false,fingerprint:'SHA256:fixture'};}});
  try{
   const captured=await adapter.capture({type,ext:{connection}},ctx);
   const packageData=JSON.parse(await fs.readFile(join(captured,type+'.json'),'utf8'));

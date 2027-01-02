@@ -56,3 +56,19 @@ test('DNS hostnames can retain both IPv4 and IPv6 addresses',()=>{
  const data=api.captureConfiguration(text,'openwrt-dns-static');assert.equal(data.records.length,2);
  const restored=api.replaceConfiguration('',data).text;assert.match(restored,/192\.168\.1\.2/);assert.match(restored,/2001:db8::2/);
 });
+test('named DNS instance dependencies bind interface and service semantics',()=>{
+ const text="config dnsmasq 'main'\n list interface 'lan'\n option disabled '0'\nconfig domain\n option name 'nas.home'\n option ip '192.168.1.2'\n option instance 'main'\n";
+ const data=api.captureConfiguration(text,'openwrt-dns-static');
+ for(const changed of [text.replace("'lan'","'guest'"),text.replace("disabled '0'","disabled '1'")])assert.throws(()=>api.replaceConfiguration(changed,data),{code:'openwrt_dependency_mismatch'});
+});
+test('unresolved tags and legacy networkid references cannot be silently migrated',()=>{
+ const host="config host\n option name 'pc'\n option ip '192.168.1.2'\n";
+ for(const field of ['tag','match_tag','networkid'])assert.throws(()=>api.captureConfiguration(host+" option "+field+" 'missing'\n",type),{code:'openwrt_dependency_mismatch'});
+ const text="config tag 'proxy'\n list dhcp_option '3,192.168.1.1'\n"+host+" option networkid 'proxy'\n";
+ const data=api.captureConfiguration(text,type);
+ assert.equal(data.dependencies.length,1);
+ assert.throws(()=>api.replaceConfiguration(text.replace('3,192.168.1.1','3,192.168.1.254'),data),{code:'openwrt_dependency_mismatch'});
+ const scoped="config dnsmasq 'main'\n list interface 'lan'\n"+text;
+ const scopedData=api.captureConfiguration(scoped,type);
+ assert.throws(()=>api.replaceConfiguration(scoped.replace("'lan'","'guest'"),scopedData),{code:'openwrt_dependency_mismatch'});
+});
