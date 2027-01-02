@@ -1,3 +1,6 @@
+import {rcloneFileArguments} from './backup-execution-commands.mjs';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import fs from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {join,isAbsolute} from 'node:path';
@@ -42,12 +45,12 @@ export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath
    const env={LC_ALL:'C',LANG:'C',PATH:'/usr/bin:/bin',HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home};
    for(const [name,original] of sections){const fields={...original};if((file||request.nativeAbsolute===true)&&fields.type==='sftp')Object.assign(fields,rcloneSftpFixed);if(fields.known_hosts){const hosts=join(dir,'known_hosts-'+name);await fs.writeFile(hosts,fields.known_hosts+'\n',{mode:0o600,flag:'wx'});fields.known_hosts_file=hosts;delete fields.known_hosts;}sections.set(name,fields);}
    const snapshot=join(dir,'rclone.conf');await fs.writeFile(snapshot,serializeRclone(sections),{mode:0o600,flag:'wx'});
-   const args=command?[...command.args,'--config',snapshot,'--retries','1','--low-level-retries','1','--stats','0','--log-level','ERROR']:['lsf','--config',snapshot,'--max-depth','1','--include','**','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
-   if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
-   args.push('--',...(command?.operands??[remote+':'+path]));check();
+   const args=command?rcloneFileArguments(command,snapshot,caFile):['lsf','--config',snapshot,'--max-depth','1','--include','**','--retries','1','--low-level-retries','1','--contimeout','10s','--timeout','20s','--max-duration','30s','--cutoff-mode','HARD','--stats','0','--log-level','ERROR'];
+   if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');if(!command)args.push('--ca-cert',caFile);}
+   if(!command)args.push('--',remote+':'+path);check();
    return await new Promise((resolve,reject)=>{
-    let failure,diagnostic='',starting=Promise.resolve();
-    const child=spawn(launcherPath,[cli,...args],{cwd:dir,env,detached:true,shell:false,stdio:['ignore',command?.consume?'pipe':'ignore','pipe','ignore','ignore','pipe']});
+    let failure,diagnostic='',starting=Promise.resolve(),upload=Promise.resolve();
+    const child=spawn(launcherPath,[cli,...args],{cwd:dir,env,detached:true,shell:false,stdio:[command?.input?'pipe':'ignore',command?.consume?'pipe':'ignore','pipe','ignore','ignore','pipe']});
     const done=new Promise(r=>child.once('close',r));
     const stop=code=>{failure??=code;try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}};
     const output=command?.consume?.(child.stdout).catch(error=>stop(['size_limit','insufficient_space','invalid_collections'].includes(error.code)?error.code:'cli_failed'));
@@ -62,9 +65,10 @@ export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath
      await recordProcess(child.pid,dir,launcherPath,cli);
      if(failure||stopped||signal?.aborted){stop(failure??'operation_interrupted');return;}
      child.stdio[5].end('G');
+     if(command?.input){upload=pipeline(Readable.from(command.input,{objectMode:false,highWaterMark:65536}),child.stdin,{signal});upload.catch(error=>stop(['unsafe_path','authorization_required','operation_interrupted','insufficient_space'].includes(error.code)?error.code:'cli_failed'));}
     })().catch(()=>stop('cli_failed'));});
     child.once('close',async code=>{
-     clearTimeout(timer);signal?.removeEventListener('abort',abort);await starting;const result=await output;active.delete(item);
+     clearTimeout(timer);signal?.removeEventListener('abort',abort);await starting;await upload.catch(()=>{});const result=await output;active.delete(item);
      if(failure||code!==0){const error=failure??diagnosticCode(diagnostic);reject(Object.assign(new Error(error),{code:error,status:error==='operation_interrupted'?409:502}));}else {try{resolve(command?.decode?command.decode(result):result);}catch(error){reject(error);}}
     });
    });

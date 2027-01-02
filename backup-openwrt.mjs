@@ -69,13 +69,19 @@ export function createOpenWrt({cliPath=defaultCli,launcherPath=defaultLauncher,w
    return {data:parseOpenWrtPackage(bytes,type),digest:openWrtDigest(bytes)};
   }finally{await handle.close();}
  }
+ async function captureValue(definition,ctx){
+  const current=await snapshot(definition.ext.connection,ctx),data=captureConfiguration(current.text,definition.type,{capturedAt:new Date().toISOString(),origin:current.origin??{}});
+  const bytes=Buffer.from(JSON.stringify(data));if(bytes.length>OPENWRT_LIMIT)fail('size_limit',413);
+  return {path:fileFor(definition.type),bytes};
+ }
  return {
   snapshot,
+  async *entries(definition,ctx){const value=await captureValue(definition,ctx);yield {type:'file',path:value.path,open:async function*(){check(ctx);yield value.bytes;}};},
   async test(definition,ctx){const current=await snapshot(definition.ext.connection,ctx);const data=captureConfiguration(current.text,definition.type);return {state:'ready',count:data.records.length,category:data.category};},
   async capture(definition,ctx){
-   const current=await snapshot(definition.ext.connection,ctx),data=captureConfiguration(current.text,definition.type,{capturedAt:new Date().toISOString(),origin:current.origin??{}});
+   const value=await captureValue(definition,ctx);
    const root=await fs.mkdtemp(join(ctx.workspace,'openwrt-'));await fs.chmod(root,0o700);ctx.defer(()=>fs.rm(root,{recursive:true,force:true}));
-   await fs.writeFile(join(root,fileFor(definition.type)),JSON.stringify(data),{mode:0o600,flag:'wx'});return root;
+   await fs.writeFile(join(root,value.path),value.bytes,{mode:0o600,flag:'wx'});return root;
   },
   async prepare(definition,root,ctx){
    const {data,digest}=await read(root,definition.type,ctx),current=await snapshot(definition.ext.connection,ctx);

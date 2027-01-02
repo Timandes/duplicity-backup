@@ -15,10 +15,10 @@ const invalid=()=>fail('invalid_package');
 export function checkSize(length,limit=archiveLimit){
   if(length>limit)fail('size_limit',413);
 }
-function requirePassword(password){
+export function requirePassword(password){
   if(typeof password!=='string'||!password.length||Buffer.byteLength(password)>4096||!password.isWellFormed())fail('credential_missing');
 }
-function deriveKey(password,salt){
+export function deriveKey(password,salt){
   return derive(password,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
 }
 

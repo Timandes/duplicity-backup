@@ -32,7 +32,7 @@ async function fixture(t,{empty=false}={}){
  const recovery=await flow.createSource(1000,entity('duplicity-point',{sourceTaskId:backup.id,generationId:backup.generationId,point}));
  const nop=await flow.createProcessor(1000,entity('nop')),target=await flow.createTarget(1000,entity(type,{connection}));
  const restore=await flow.createTask(1000,taskBody(recovery.id,nop.id,target.id,{type:'restore'}));
- return {flow,store,source,target,restore,get text(){return text;},get writes(){return writes;},changeTarget:()=>{text+='\n# external change\n';},changePackage:()=>{saved=JSON.stringify(captureConfiguration(role,type));}};
+ return {flow,store,source,target,restore,backup,engine,root,get text(){return text;},get writes(){return writes;},changeTarget:()=>{text+='\n# external change\n';},changePackage:()=>{saved=JSON.stringify(captureConfiguration(role,type));}};
 }
 async function finish(flow,run){for(let i=0;i<200;i++){const current=(await flow.runs(run.taskId)).find(r=>r.id===run.id);if(!['queued','running','stopping'].includes(current.state))return current;await new Promise(r=>setTimeout(r,10));}assert.fail('run did not finish');}
 test('preview is read-only and execution requires a bound one-use confirmation',async t=>{
@@ -80,4 +80,15 @@ test('restart marks an in-flight SSH restore as uncertain instead of implying it
  await f.store.saveRun(run);await f.flow.close();
  const reopened=createStore({stateDir:f.store.stateDir});
  try{await reopened.init();const result=(await reopened.listRuns(f.restore.id))[0];assert.equal(result.detail,'openwrt_restore_uncertain');}finally{await reopened.close();}
+});
+
+
+test('SSH category backup retains original guarding and uses only bounded control source files',{skip:process.platform!=='linux'},async t=>{
+ const f=await fixture(t),run=f.engine.run;let observed;
+ f.engine.run=async args=>{if(args.operation==='backup'){
+  observed=args;assert.ok(Number.isInteger(args.sourceFd));assert.equal(args.allowSourceMismatch,true);await args.sourceCheck(args.source+'/'+type+'.json');
+  const names=await fs.readdir(args.source);assert.deepEqual(names,[type+'.json']);assert.equal(JSON.parse(await fs.readFile(join(args.source,names[0]))).category,'dns-domain');
+ }return run(args);};
+ const completed=await finish(f.flow,await f.flow.submit(1000,f.backup.id,{expectedRevision:f.backup.revision}));assert.equal(completed.state,'succeeded',JSON.stringify(completed));assert.ok(observed);
+ assert.deepEqual(await fs.readdir(join(f.root,'tmp/operations')),[]);
 });

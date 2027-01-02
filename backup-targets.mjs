@@ -1,3 +1,4 @@
+import {duplicityOptions} from './backup-execution-commands.mjs';
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
@@ -128,8 +129,7 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
     checkContext(ctx);
     const {taskId,id,remoteConfig}=ctx.generation;
     parseId(taskId);parseId(id);
-    const options={encryption:settings.encryption.enabled,passphrase:settings.encryption.credential,
-      compression:settings.compression,volumeSize:settings.volumeSizeMiB,fullIfOlderThan:settings.fullIfOlderThan};
+    const options=duplicityOptions(settings);
     const suffix='tasks/'+taskId+'/generations/'+id;
     let pinned,url,rcloneConfigPath;
     try{
@@ -153,7 +153,7 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
       }
       checkContext(ctx);
       return await engine.run({operation,generation:{id,taskId,target:location,options},repository:url,
-        repositoryFd:pinned?.fd,monitorPaths:pinned&&operation==='backup'?['/proc/self/fd/'+pinned.fd]:[],
+        repositoryFd:pinned?.fd,monitorPaths:operation==='restore'?[dirname(args.destination)]:pinned&&operation==='backup'?['/proc/self/fd/'+pinned.fd]:[],
         rcloneConfigPath,deadlineAt:ctx.deadlineAt,signal:ctx.signal,...args});
     }finally{await pinned?.close();}
   }
@@ -190,7 +190,7 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
       case 'duplicity':{
         const {ext:settings}=parseProcessor({name:'duplicity',type:'duplicity',ext:handle.settings});
         if(ctx.generation.processorSnapshot&&!equal(settings,settingsFor(ctx.generation)))incompatible();
-        const result=await repository(ext.location,ctx,'backup',{source:handle.input.handle.root,
+        const result=await repository(ext.location,ctx,'backup',{source:handle.input.handle.root,sourceFd:handle.input.handle.sourceFd,sourceCheck:handle.input.handle.sourceCheck,allowSourceMismatch:handle.input.handle.controlSnapshot===true?true:undefined,
           forceFull:settings.mode==='full-only'||ctx.forceFull===true},settings);
         if(result?.completed!==true)fail('publication_uncertain',409);
         return receipt('restore-point');
@@ -268,6 +268,6 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
     }
     return {state:'succeeded',deleted:deleteCount};
   }
-  return {write:(...args)=>write(...args).catch(rethrowStagingError),list,read,preview,clean,
+  return {restoreInto:async(target,id,destination,ctx)=>{const {ext}=definition(target,ctx);const points=await list(target,ctx);if(!points.some(p=>p.id===id))fail('snapshot_not_allowed',409);return repository(ext.location,ctx,'restore',{destination,time:id});},write:(...args)=>write(...args).catch(rethrowStagingError),list,read,preview,clean,
     readDownload:download.readDownload,close:download.close};
 }

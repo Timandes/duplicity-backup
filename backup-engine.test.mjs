@@ -31,9 +31,9 @@ test('Linux supervisor reaps detached descendants after a successful CLI exit',{
  const pidfile=join(dir,'descendant');await engine.run({operation:'backup',generation,repository:pidfile,source:'/synthetic'});const pid=Number(await fs.readFile(pidfile,'utf8'));assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
 });
 test('active CLI monitors destination free space and stops when reserve is exhausted',async t=>{
- const {engine}=await fixture(t,`setInterval(()=>{},1000);`),original=fs.statfs.bind(fs);
- t.mock.method(fs,'statfs',async(path,options)=>path==='/synthetic-write-volume'?{blocks:100000n,bavail:0n,bsize:4096n}:original(path,options));
- await assert.rejects(engine.run({operation:'backup',generation,repository:'file:///synthetic',source:'/synthetic',monitorPaths:['/synthetic-write-volume']}),{code:'insufficient_space'});
+ const {engine}=await fixture(t,`setInterval(()=>{},1000);`),original=fs.statfs.bind(fs);let checks=0;
+ t.mock.method(fs,'statfs',async(path,options)=>path==='/synthetic-write-volume'?{blocks:100000n,bavail:++checks>1?0n:90000n,bsize:4096n}:original(path,options));
+ for(const operation of ['backup','restore']){checks=0;await assert.rejects(engine.run({operation,generation,repository:'file:///synthetic',source:'/synthetic',destination:'/synthetic/new',time:'20260101T000000Z',monitorPaths:['/synthetic-write-volume']}),{code:'insufficient_space'});assert.ok(checks>1,'must pass the startup reserve check before the active monitor stops the CLI');}
 });
 test('Linux parent death cleans the supervisor and its detached descendants',{skip:process.platform!=='linux'},async t=>{
  const {spawn}=await import('node:child_process'),{pathToFileURL}=await import('node:url');
@@ -94,4 +94,35 @@ test('managed file operations honor their own deadline, registry and permanent s
  await assert.rejects(engine.runFile(args),{code:'invalid_collections'}); // zero exit, no JSON
  await engine.stop();
  await assert.rejects(engine.runFile(args),{code:'operation_interrupted'});
+});
+
+test('restore uses its frozen volume size for Duplicity temporary-space estimates',async t=>{
+ const point='20260101T000000Z',frame='INFO 3\nbackend local\narchive-dir private\nchain-complete\n full '+point+' 1 enc\norphaned-sets-num 0\nincomplete-sets-num 0\n\n';
+ const {dir,engine}=await fixture(t,`import fs from 'node:fs';fs.writeFileSync(process.argv.at(-1),JSON.stringify(process.argv.slice(2)));fs.writeSync(3,${JSON.stringify(frame)});`),capture=join(dir,'capture');
+ await engine.run({operation:'restore',generation,repository:'file:///synthetic',destination:capture,time:point});
+ const args=JSON.parse(await fs.readFile(capture,'utf8'));assert.equal(args[args.indexOf('--volsize')+1],'10');assert.ok(args.includes('--no-restore-ownership'));
+});
+
+test('zero-exit data-loss warnings never count as completed backups or restores',async t=>{
+ const point='20260101T000000Z',frame='INFO 3\nbackend local\narchive-dir private\nchain-complete\n full '+point+' 1 enc\norphaned-sets-num 0\nincomplete-sets-num 0\n\n';
+ for(const warning of [8,9,10,12,13]){
+  const {engine}=await fixture(t,`import fs from 'node:fs';fs.writeSync(3,${JSON.stringify('WARNING '+warning+'\n. synthetic failure\n\n'+frame)});`);
+  for(const operation of ['backup','restore'])await assert.rejects(engine.run({operation,generation,source:'/synthetic',repository:'file:///synthetic',destination:'/synthetic/new',time:point}),{code:'filesystem_denied'});
+ }
+});
+
+test('compiled native backup and historical restore previews match launched argv',async t=>{
+ const {compileExecutionPlan}=await import('./backup-execution-plan.mjs'),{entity,duplicity}=await import('./test-fixtures/entities.mjs');
+ const source={id:'source',revision:1,...entity('directory',{shareId:'share',path:'original'})},processor={id:'processor',revision:1,...duplicity({encryption:{enabled:true,credential:'SECRET'},compression:false,volumeSizeMiB:10,fullIfOlderThan:'1W'})};
+ const backup={id:'g1',taskId:'t1',sourcesSnapshot:[{sourceId:'source',source,mountPath:''}],processorSnapshot:processor,targetSnapshot:{id:'target',revision:1,...entity('duplicity',{location:{kind:'local',shareId:'share',path:'repo'}})}};
+ const point='20260101T000000Z',restore={...backup,id:'restore',sourcesSnapshot:[{sourceId:'point',mountPath:'',source:{id:'point',revision:1,...entity('duplicity-point',{sourceTaskId:'t1',generationId:'g1',point})}}],processorSnapshot:{id:'copy',revision:1,...entity('nop',{})},targetSnapshot:{id:'out',revision:1,...entity('directory',{shareId:'share',path:'new',mode:'create-new'})}};
+ for(const operation of ['backup','restore']){
+  const {dir,engine}=await fixture(t,''),capture=join(dir,'capture'),fd=await fs.open(dir);
+  const frame='INFO 3\nbackend local\narchive-dir private\nchain-complete\n full '+point+' 1 enc\norphaned-sets-num 0\nincomplete-sets-num 0\n\n';
+  await fs.writeFile(join(dir,'cli'),'#!'+process.execPath+`\nimport fs from 'node:fs';fs.writeFileSync(${JSON.stringify(capture)},JSON.stringify(process.argv.slice(2)));fs.writeSync(3,${JSON.stringify(frame)});${operation==='backup'?`fs.writeSync(7,'{"ready":"source-guard"}\\n');`:''}`,{mode:0o700});
+  try{await engine.run({operation,generation,repository:operation==='backup'?'$TARGET_REPOSITORY':'$SOURCE_REPOSITORY',source:'$SOURCE_ORIGINAL',destination:'$TARGET_NEW_DIRECTORY',time:point,forceFull:true,...(operation==='backup'?{sourceFd:fd.fd,sourceCheck:async()=>{}}:{})});}finally{await fd.close();}
+  const actual=JSON.parse(await fs.readFile(capture,'utf8'));actual[actual.indexOf('--archive-dir')+1]='$ENGINE_CACHE';actual[actual.indexOf('--tempdir')+1]='$ENGINE_TMP';
+  const plan=compileExecutionPlan(operation==='backup'?backup:restore,{forceFull:true,sourceGeneration:backup});
+  assert.deepEqual(plan.steps.at(-1).arguments,actual);
+ }
 });

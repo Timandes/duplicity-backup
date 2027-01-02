@@ -1,3 +1,4 @@
+import {ExecutionPlanPreview} from './backup-execution-plan.jsx';
 import {ScheduleForm} from './backup-schedule-form.jsx';
 import {ExecutionForm} from './backup-execution-form.jsx';
 import {RetentionForm,ConcurrencyForm,scheduleLabel} from './backup-automation.jsx';
@@ -214,7 +215,7 @@ export function BackupApp(){
  function taskDetails(){
   if(!task)return null;
   return <section className="card"><div className="section-head"><h3>{task.name}</h3>
-   <div className="actions"><button className="small danger" disabled={disabled||historyLoading||!!historyError} onClick={()=>open('delete-task',{task})}>删除任务</button>
+   <div className="actions"><button className="small" disabled={disabled} onClick={()=>open('execution-plan',{task})}>查看执行计划</button><button className="small danger" disabled={disabled||historyLoading||!!historyError} onClick={()=>open('delete-task',{task})}>删除任务</button>
     {task.type!=='restore'&&<button className="small" disabled={disabled} onClick={()=>open('task-edit',{task})}>编辑任务</button>}</div></div>
    <div className="tabs" role="tablist" aria-label="任务详情">{[['overview','任务概览'],['runs','运行记录']].map(([id,label])=><button role="tab" aria-selected={tab===id} key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}>{label}</button>)}</div>
    <div className="detail">{tab==='runs'?<RunList runs={runs} loading={historyLoading} error={historyError} disabled={disabled}
@@ -295,6 +296,7 @@ export function BackupApp(){
   if(panel.kind==='remote-delete')return <RcloneDelete remote={currentRemote} revision={panel.rcloneRevision??remoteConfig.revision} busy={busy} onCancel={close} onDelete={body=>action('rclone/remotes/'+encodeURIComponent(currentRemote.name),'DELETE',body,()=>{setPanel(null);setNotice('Remote 已从应用配置删除。');})}/>;
   if(['target-new','target-edit'].includes(panel.kind))return <TargetForm suspended={!!maintenance} target={panel.target} tasks={data.tasks} shares={data.shares} remotes={data.rclone?.remotes??[]} rcloneRevision={data.rclone?.revision} onBrowseRemote={browseRemote} onValidateRemote={validateRemote} onManage={()=>open('remote-new')} busy={busy} onDirty={()=>{setDirty(true);setPanelError('');}} onCancel={close} onSave={body=>action('targets'+(panel.target?'/'+panel.target.id:''),panel.target?'PUT':'POST',body,result=>{setSelectedTarget(result.id);setPanel(null);setNotice('备份目标已保存。');})}/>;
   if(['task-new','task-edit'].includes(panel.kind))return <TaskForm task={panel.task} data={data} busy={busy} onDirty={()=>{setDirty(true);setPanelError('');}} onCancel={close} onSave={body=>action('tasks'+(panel.task?'/'+panel.task.id:''),panel.task?'PUT':'POST',body,result=>{setSelected(result.id);setFilter('all');setTab('overview');setPoints(null);setGeneration('');setPanel(null);setNotice(panel.task?'任务修改已保存，运行时将重新检查授权。':'任务已保存，尚未执行。');})}/>;
+  if(panel.kind==='execution-plan')return <ExecutionPlanPreview task={panel.task} instance={panel.instance} onIdentityError={identityError}/>;
   if(panel.kind==='backup'){
    const destination=data.targets.find(t=>t.id===panel.task.targetId);
    if(isOpenWrt(destination?.type))return <><TaskSummary task={panel.task} data={data}/><OpenWrtRestoreExecution busy={busy} onCancel={close} onPreview={signal=>request('tasks/'+panel.task.id+'/openwrt-preview',{method:'POST',body:{expectedRevision:panel.task.revision},signal})} onConfirm={confirmationToken=>operation(panel.task,'execute',{confirmationToken})}/></>;
@@ -323,7 +325,7 @@ export function BackupApp(){
    return <><div className="summary"><b>{item.name??'运行记录'}</b>{kind==='run'&&<Time value={item.startedAt}/>}</div>{blocked?<><div className="note warning">此目标有关联任务，禁止删除。请先删除任务或修改其目标。</div>{refs.map(t=><p key={t.id}>{t.name}</p>)}</>:<p>{kind==='task'?`将删除任务、旧代次及 ${runs.length} 条运行记录。来源、处理器和目标及其凭据将保留。`:kind==='target'?'将删除当前目标配置及其凭据。已有代次中的目标快照及其凭据将保留。':'将删除此条运行记录，并重新计算任务最近结果。'}用户源文件、已恢复文件和备份仓库中的数据均保留。</p>}<div className="panel-footer"><button disabled={busy} onClick={close}>取消</button>{!blocked&&<button className="danger" disabled={busy} onClick={()=>action(kind==='run'?'tasks/'+task.id+'/runs/'+item.id:(kind==='task'?'tasks/':'targets/')+item.id,'DELETE',{expectedRevision:kind==='run'?task.revision:item.revision},(_result,fresh)=>{setPanel(null);if(kind==='task'){setFilter('all');setSelected(fresh.tasks[0]?.id??'');setPoints(null);setGeneration('');setTab('overview');}setNotice('已删除应用记录；用户文件和备份均保留。');})}>确认删除</button>}</div></>;
   }
  }
- const panelTitle=panel?({
+ const panelTitle=panel?({'execution-plan':'执行计划',
   'sources-new':'新建来源','sources-edit':'编辑来源','processors-new':'新建处理器','processors-edit':'编辑处理器','definition-delete':panel.collection==='sources'?'删除来源':'删除处理器',
   'config-export':'导出配置','config-import':'导入配置','remote-test':'测试 rclone 连接','remote-new':'新建 Remote','remote-edit':'编辑 Remote','remote-import':'导入 rclone 配置','remote-delete':'删除 Remote','target-new':'新建目标','target-edit':'编辑目标','task-new':'新建任务','task-edit':'编辑任务',backup:panel.task?.type==='restore'?'立即恢复':panel.task?.type==='export-config'?'立即导出':'立即备份',restore:'恢复到新目录',result:'操作结果','delete-task':'删除任务','delete-target':'删除目标','delete-run':'删除运行记录','points-reading':'读取恢复点','source-testing':'测试SSH来源','source-test-result':'测试SSH来源','target-testing':'测试连接','target-test-result':'测试连接',run:'运行详情',schedule:'执行计划',execution:'执行设置',retention:'保留策略'}[panel.kind]):'';
  const subtitles={tasks:'管理备份、恢复与配置导出任务，查看最近运行与恢复点。',sources:'管理可复用的共享目录、文件、应用配置和恢复点。',processors:'管理备份方式和处理链，按顺序组合已保存的处理器。',targets:'统一管理本地、原生远端与 rclone 目标。',points:'查看恢复点，恢复到授权共享中的新目录。',status:'检查运行环境和共享授权，管理应用配置与调度。'};

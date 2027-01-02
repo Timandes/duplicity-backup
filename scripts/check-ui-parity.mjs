@@ -1,3 +1,4 @@
+import {syntheticDirectSource,syntheticOutputOps} from '../test-fixtures/direct-execution.mjs';
 import {backupTask} from '../test-fixtures/acceptance.mjs';
 import {entity} from '../test-fixtures/entities.mjs';
 import assert from 'node:assert/strict';
@@ -25,7 +26,7 @@ try{
  const engine={obscure:async value=>'TEST-OBSCURE-'+value,status:async()=>({duplicity:{state:'ready',version:'duplicity 3.2.2'},rclone:{state:'missing'}}),stop:async()=>{},run:async({operation})=>{if(releaseOperation)await releaseOperation.promise;if(engineFailure)throw Object.assign(Error(),{code:'cli_auth_failed',status:502});return operation==='points'?[{id:'20261212T010000Z',time:'2026-12-12T01:00:00.000Z',type:'full',chain:'20261212T010000Z'}]:{completed:true};}};
  await fs.writeFile(join(root,'personal.conf'),'[personal_fixture]\ntype=s3\nsecret_access_key=PERSONAL-BROWSER-SECRET\n');
  const rcloneSources=createRcloneSources({shares,personal:{discover:async uid=>{assert.equal(uid,1000);return {sources:[{id:'standard',path:'/home/synthetic-user-with-a-long-account-name/.config/rclone/rclone.conf',state:'ready'},{id:'legacy',path:'/home/synthetic/.rclone.conf',state:'missing'}]};},read:async uid=>{assert.equal(uid,1000);return fs.readFile(join(root,'personal.conf'),'utf8');}},readNas:async(base,path,authorize)=>{await authorize(join(base,path),'read');return fs.readFile(join(base,path),'utf8');}});
- workflow=createWorkflow({store,shares,engine,rcloneSources,tempDir:join(root,'temp'),fileOps:{stageSource:async(_r,_s,stage)=>({sourcePath:stage})}});
+ workflow=createWorkflow({store,shares,engine,rcloneSources,tempDir:join(root,'temp'),fileOps:{openDirectSource:syntheticDirectSource,...syntheticOutputOps}});
  const target=name=>workflow.createTarget(1000,entity('duplicity',{location:{kind:'native',url:'s3://example-'+name.toLowerCase()+'/archive'}},'目标 '+name));
  const a=await target('A'),b=await target('B');
  const first=await backupTask(workflow,1000,'data',a.id,{name:'任务 A',path:'alpha'});
