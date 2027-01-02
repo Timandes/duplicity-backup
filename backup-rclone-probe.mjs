@@ -1,3 +1,5 @@
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import fs from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {join,isAbsolute} from 'node:path';
@@ -46,8 +48,8 @@ export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath
    if(caFile!==undefined){if(!isAbsolute(caFile)||(await fs.lstat(caFile)).isSymbolicLink())fail('unsafe_path');args.push('--ca-cert',caFile);}
    args.push('--',...(command?.operands??[remote+':'+path]));check();
    return await new Promise((resolve,reject)=>{
-    let failure,diagnostic='',starting=Promise.resolve();
-    const child=spawn(launcherPath,[cli,...args],{cwd:dir,env,detached:true,shell:false,stdio:['ignore',command?.consume?'pipe':'ignore','pipe','ignore','ignore','pipe']});
+    let failure,diagnostic='',starting=Promise.resolve(),upload=Promise.resolve();
+    const child=spawn(launcherPath,[cli,...args],{cwd:dir,env,detached:true,shell:false,stdio:[command?.input?'pipe':'ignore',command?.consume?'pipe':'ignore','pipe','ignore','ignore','pipe']});
     const done=new Promise(r=>child.once('close',r));
     const stop=code=>{failure??=code;try{child.kill('SIGTERM');}catch(e){if(e.code!=='ESRCH')throw e;}};
     const output=command?.consume?.(child.stdout).catch(error=>stop(['size_limit','insufficient_space','invalid_collections'].includes(error.code)?error.code:'cli_failed'));
@@ -62,9 +64,10 @@ export function createRcloneProbe({workDir,findRclone,launcherPath=fileURLToPath
      await recordProcess(child.pid,dir,launcherPath,cli);
      if(failure||stopped||signal?.aborted){stop(failure??'operation_interrupted');return;}
      child.stdio[5].end('G');
+     if(command?.input){upload=pipeline(Readable.from(command.input,{objectMode:false,highWaterMark:65536}),child.stdin,{signal});upload.catch(error=>stop(['unsafe_path','authorization_required','operation_interrupted','insufficient_space'].includes(error.code)?error.code:'cli_failed'));}
     })().catch(()=>stop('cli_failed'));});
     child.once('close',async code=>{
-     clearTimeout(timer);signal?.removeEventListener('abort',abort);await starting;const result=await output;active.delete(item);
+     clearTimeout(timer);signal?.removeEventListener('abort',abort);await starting;await upload.catch(()=>{});const result=await output;active.delete(item);
      if(failure||code!==0){const error=failure??diagnosticCode(diagnostic);reject(Object.assign(new Error(error),{code:error,status:error==='operation_interrupted'?409:502}));}else {try{resolve(command?.decode?command.decode(result):result);}catch(error){reject(error);}}
     });
    });

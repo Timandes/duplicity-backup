@@ -20,6 +20,8 @@ async function fixture(t){
     const root=${JSON.stringify(cloud)};
     const [from,to]=argv.slice(argv.indexOf('--')+1).map(value=>value.replace(/^[^/:]+:/,root+'/'));
     if(fs.existsSync(root+'.hang'))setInterval(()=>{},1000);
+    else if(command==='backend')console.log(JSON.stringify({Features:{PutStream:true}}));
+    else if(command==='rcat'){fs.mkdirSync(path.dirname(from),{recursive:true});const chunks=[];for await(const b of process.stdin)chunks.push(b);fs.writeFileSync(from,Buffer.concat(chunks),{flag:'wx'});}
     else if(command==='copyto'){fs.mkdirSync(path.dirname(to),{recursive:true});fs.copyFileSync(from,to,fs.constants.COPYFILE_EXCL);}
     else if(command==='moveto'){fs.renameSync(from,to);if(fs.existsSync(root+'.corrupt'))fs.writeFileSync(to,'WRONG');}
     else if(command==='lsjson'){
@@ -176,9 +178,17 @@ test('remote configuration acceptance exercises production commands against an i
   await checkRemotePackages({flow,store,engine,uid:5,workspace:f.root,remote:'s3fixture',backend:f.cloud});
   assert.ok((await fs.readdir(f.root)).includes('cloud'),'remote package was never published');
   const commands=(await f.log()).map(row=>row.argv[0]);
-  assert.equal(commands.filter(c=>c==='copyto').length,2);
+  assert.equal(commands.filter(c=>c==='rcat').length,2);
   assert.equal(commands.filter(c=>c==='moveto').length,2);
   assert.equal(commands.filter(c=>c==='deletefile').length,1);
   assert.ok(commands.includes('lsjson')&&commands.includes('cat'));
  }finally{await flow.close();}
+});
+
+test('stream-only publication rejects a backend without PutStream before consuming its input',async t=>{
+ const f=await fixture(t);let consumed=false;
+ const cli=join(f.root,'rclone'),code=await fs.readFile(cli,'utf8');await fs.writeFile(cli,code.replace('PutStream:true','PutStream:false'),{mode:0o700});
+ const input=(async function*(){consumed=true;yield Buffer.from('private');})();
+ await assert.rejects(subject.createFileTransport(f).writeStream(sftp,input,f.ctx),{code:'execution_capability_unavailable'});
+ assert.equal(consumed,false);assert.deepEqual((await f.log()).map(row=>row.argv[0]),['backend']);
 });

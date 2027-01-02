@@ -78,7 +78,17 @@ export function fileCommand(request){
   if(namespace!=='artifacts')fail('invalid_path');
   parseId(task);parseId(generation);
   const root=remote+':'+path;
+  if(operation==='stream-capabilities')return {args:['backend','features'],operands:[root],consume:listing,decode:bytes=>{try{return JSON.parse(bytes.toString('utf8'));}catch{fail('execution_capability_unavailable',409);}}};
   if(operation==='list')return {args:['lsjson','--files-only','--max-depth','1'],operands:[root],consume:listing,decode:parseListing};
+  if(['stream-upload','stream-publish','stream-delete'].includes(operation)){
+    if(typeof request.stage!=='string'||!/^db-stream-[a-f0-9]{32}[.]partial$/.test(request.stage))fail('invalid_path');
+    if(operation==='stream-upload'){
+      if(!request.input)fail('invalid_operation');return {args:['rcat'],operands:[root+'/'+request.stage],input:request.input};
+    }
+    if(operation==='stream-delete')return {args:['deletefile'],operands:[root+'/'+request.stage]};
+    if(!artifact(name,task,generation))fail('invalid_path');
+    return {args:['moveto','--ignore-existing'],operands:[root+'/'+request.stage,root+'/'+name]};
+  }
   if(!['upload','publish','read','delete'].includes(operation))fail('invalid_operation');
   const item=artifact(name,task,generation);
   if(!item)fail('invalid_path');
@@ -153,6 +163,15 @@ export function createFileTransport({engine,shares,fileOps={},clock=Date.now}){
         checkContext(ctx);
         try{await run('publish',{name});}catch{fail('publication_uncertain',409);}
       },
+      async publishStream(makeName,input){
+        const features=await run('stream-capabilities');if(features?.Features?.PutStream!==true)fail('execution_capability_unavailable',409);
+        const stage='db-stream-'+randomUUID().replaceAll('-','')+'.partial',hash=createHash('sha256');let size=0;
+        async function* counted(){for await(const chunk of input){checkContext(ctx);hash.update(chunk);size+=chunk.length;yield chunk;}}
+        let published=false;
+        try{await run('stream-upload',{stage,input:counted()});checkContext(ctx);const name=makeName({size,digest:hash.digest('hex')});
+          await run('stream-publish',{stage,name});published=true;return name;
+        }finally{if(!published)await run('stream-delete',{stage}).catch(()=>{});}
+      },
       read:({name},output)=>run('read',{name,output}),
       remove:({name})=>run('delete',{name}),
     };
@@ -181,6 +200,12 @@ export function createFileTransport({engine,shares,fileOps={},clock=Date.now}){
     return items;
   }
   return {
+    writeStream:(location,input,ctx)=>operate(location,ctx,'create',async dir=>{
+      const id=scope(ctx.generation.taskId,ctx.generation.id)+createHash('sha256').update(ctx.runId).update(randomUUID()).digest('hex').slice(0,32);
+      const name=await dir.publishStream(({size,digest})=>'db1-'+String(clock()).padStart(13,'0')+'-'+id+'-'+size+'-'+digest+'.bin',input);
+      try{const current=(await candidates(dir,ctx)).get(id);if(current?.row.name!==name||!await verified(dir,current.row))fail('publication_uncertain',409);checkContext(ctx);return current.value;}
+      catch{fail('publication_uncertain',409);}
+    }),
     write:(location,source,ctx)=>operate(location,ctx,'create',async dir=>{
       const {size,digest}=await copyPrivateBlob(source,ctx);
       const id=scope(ctx.generation.taskId,ctx.generation.id)+createHash('sha256').update(ctx.runId).update(randomUUID()).digest('hex').slice(0,32);

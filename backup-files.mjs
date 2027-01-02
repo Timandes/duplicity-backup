@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
@@ -553,6 +553,21 @@ export async function openArtifactDirectory(rootPath, relative, taskId, generati
       } catch (error) { throw sanitize(error); }
       finally { await file?.close(); }
     },
+    async publishStream(makeName,input) {
+      const stage='.stream-'+randomUUID()+'.partial';let output;
+      try{
+        await verify('write');output=await fs.open(entry(stage),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+        const hash=createHash('sha256');let size=0;
+        for await(const chunk of input){
+          if(signal?.aborted)throw failure('operation_interrupted');await verify('write');await ensureSpace(anchored(current),chunk.length);
+          hash.update(chunk);size+=chunk.length;await output.writeFile(chunk);
+        }
+        await output.sync();await output.close();output=null;await verify('write');
+        const name=makeName({size,digest:hash.digest('hex')});entry(name);
+        await atomicPublish(publishPath,current,stage,current,name,true);return name;
+      }catch(error){throw sanitize(error);}
+      finally{await output?.close();await fs.unlink(entry(stage)).catch(()=>{});}
+    },
     async publish(name,source) {
       const stage = '.stage-'+randomUUID()+'.partial';
       let parent;
@@ -589,4 +604,31 @@ export async function openArtifactDirectory(rootPath, relative, taskId, generati
       finally { await file?.close(); }
     },
   };
+}
+
+/** Final target allocation. The payload is written once and renamed on-device. */
+export async function createDirectOutput(rootPath,relative,authorize,ctx){
+ requirePlatformAndAuthorization(authorize);assertRelative(relative);
+ if(relative.split('/').includes('.backup-restore'))throw failure('invalid_path');
+ let root,parent,privateParent,session,output,published=false;
+ const parts=relative.split('/'),name=parts.pop(),payload='.db-direct-'+randomUUID();
+ try{
+  root=await openAbsoluteDirectory(rootPath);parent=await walkDirectory(root,parts.join('/'));
+  const expected=path.join(rootPath,parts.join('/'));
+  async function verify(){
+   if(ctx.signal?.aborted)throw failure('operation_interrupted');
+   if(await fs.readlink(anchored(parent))!==expected)throw failure('unsafe_path');
+   await authorizeHandle(parent,'write',authorize);
+  }
+  await verify();const exists=await fs.lstat(anchored(parent,name)).catch(e=>{if(e.code!=='ENOENT')throw e;});
+  if(exists)throw failure('target_exists');
+  privateParent=await openAbsoluteDirectory(ctx.workspace);
+  session=await publisherSession(fileURLToPath(new URL('./bin/db-publish',import.meta.url)),privateParent,parent,payload,name);
+  output=await createDirectory(session.workspace,payload);
+  return {fd:output.fd,path:'/proc/'+process.pid+'/fd/'+session.workspace.fd+'/'+payload,verify,
+   async publish(){await verify();await output.chmod(0o700);await session.publish();published=true;},
+   async close(){await session.stop();if(!published)await fs.rm(anchored(session.workspace,payload),{recursive:true,force:true}).catch(()=>{});
+    for(const h of [output,session.workspace,privateParent,parent,root])await h.close();}
+  };
+ }catch(error){await session?.stop();for(const h of [output,session?.workspace,privateParent,parent,root])await h?.close();throw sanitize(error);}
 }
