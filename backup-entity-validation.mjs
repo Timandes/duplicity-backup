@@ -20,6 +20,25 @@ function shortenName(name){
  const prefix=name.trim().slice(0,260);
  return (prefix.isWellFormed()?prefix:prefix.slice(0,-1)).trimEnd();
 }
+export function defaultSourceName(source,shareLabel){
+ const {type,ext}=source;
+ if(type==='self-config')return '应用配置';
+ if(type==='duplicity-point')return 'Duplicity · '+ext.point;
+ if(ext.input?.kind==='upload')return '上传文件';
+ const loc=ext.input??ext;
+ return shortenName([shareLabel??loc.shareId,loc.path].filter(Boolean).join('/'));
+}
+export function defaultProcessorName({type,ext}){
+ switch(type){
+  case 'nop':return 'NOP · 直接传递';
+  case 'archive':return ext.direction==='pack'?'JSON 打包':'JSON 解包';
+  case 'compression':return ext.direction==='compress'?'gzip 压缩':'gzip 解压';
+  case 'encryption':return ext.direction==='encrypt'?'AES-256-GCM 加密':'AES-256-GCM 解密';
+  case 'duplicity':return ext.mode==='full-only'?'Duplicity · 仅全量':'Duplicity · 全量与增量';
+  case 'chain':return '处理链';
+  case 'configuration-validation':return '配置校验';
+ }
+}
 export function defaultTargetName(target,shareLabel){
  const {ext}=target,loc=ext.location;
  if(!loc)return shortenName(ext.fileName??ext.path??'应用配置');

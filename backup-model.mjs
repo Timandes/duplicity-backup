@@ -1,5 +1,5 @@
-import {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings} from './backup-entity-validation.mjs';
-export {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultTargetName,parseBindings};
+import {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultSourceName,defaultProcessorName,defaultTargetName,parseBindings} from './backup-entity-validation.mjs';
+export {keys,text,fail,relativePath,remoteDirectoryPath,optionalName,parseId,defaultSourceName,defaultProcessorName,defaultTargetName,parseBindings};
 import {parseSchedule} from './backup-schedule.mjs';
 import {inspectRcloneSection} from './backup-rclone-schema.mjs';
 import {parseRcloneFile} from './backup-rclone-format.mjs';
@@ -28,7 +28,7 @@ export function parseExecution(value={timeoutSeconds:21600,overlapPolicy:'skip'}
 function definition(body,code,extra=[]){
  keys(body,['name','type','ext','expectedRevision',...extra],code);
  const name=optionalName(body.name,{code});
- if(!name&&code!=='invalid_target')fail(code);
+ if(!name&&code==='invalid_task')fail(code);
  if(body.ext?.schemaVersion!==1)fail(code);
  return {name,type:body.type,ext:body.ext};
 }
@@ -60,6 +60,7 @@ export function parseSource(body){
    break;
   default:fail(code);
  }
+ source.name ||= defaultSourceName(source);
  return structuredClone(source);
 }
 export function publicSource(source){return structuredClone(source);}
@@ -112,6 +113,7 @@ export function parseProcessor(body,old){
    fields(ext,['purpose'],code);if(ext.purpose!=='import')fail(code);break;
   default:fail(code);
  }
+ processor.name ||= defaultProcessorName(processor);
  return processor;
 }
 export function publicProcessor(value){

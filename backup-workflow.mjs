@@ -6,7 +6,7 @@ import {createStore} from './backup-store.mjs';
 import {createConfigRestore,recoverConfiguration} from './backup-config-restore.mjs';
 import {createAutomation} from './backup-automation.mjs';
 import {nextOccurrence} from './backup-schedule.mjs';
-import {fail,keys,parseTask,parseTarget,parseSource,optionalName,defaultTargetName,remoteDirectoryPath} from './backup-model.mjs';
+import {fail,keys,parseTask,parseTarget,parseSource,optionalName,defaultSourceName,defaultTargetName,remoteDirectoryPath} from './backup-model.mjs';
 import {createSources,checkContext} from './backup-sources.mjs';
 import {createProcessors} from './backup-processors.mjs';
 import {fileConnection} from './backup-file-transport.mjs';
@@ -99,8 +99,9 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   if(location?.shareId)return shares.resolve(uid,location.shareId,permission);
  }
  async function saveSource(uid,body,id){
-  await grant(uid,sourceLocation(parseSource(body)),'read');
-  return id===undefined?store.createSource(body):store.updateSource(id,body);
+  const source=parseSource(body),access=await grant(uid,sourceLocation(source),'read');
+  const input={...body,name:optionalName(body.name,{code:'invalid_source'})||defaultSourceName(source,access?.label)};
+  return id===undefined?store.createSource(input):store.updateSource(id,input);
  }
  async function saveTarget(uid,body,id){
   const target=parseTarget(body,id===undefined?undefined:await store.resolveTarget(id));

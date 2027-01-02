@@ -133,7 +133,7 @@ export function DefinitionForm({collection,item,data,onDirty,onSave,onCancel,bus
   onSave({name:fields.name,type,ext:{schemaVersion:1,...value},...(item?{expectedRevision:item.revision}:{})});
  }
  return <form onSubmit={submit} autoComplete="off" onChange={onDirty}><fieldset disabled={busy}>
-  <label>{label}名称<RequiredMark/><input name="name" aria-label={label+'名称'} required maxLength="260" defaultValue={item?.name}/></label>
+  <label>{label}名称<input name="name" aria-label={label+'名称'} placeholder={isSource?'留空根据来源自动命名':'留空根据处理方式自动命名'} maxLength="260" defaultValue={item?.name}/></label>
   <label>{label}类型<select aria-label={label+'类型'} disabled={!!item} value={type} onChange={e=>setType(e.target.value)}>
    {Object.entries(isSource?sourceTypes:processorTypes).filter(([id])=>!['duplicity-point','configuration-validation'].includes(id)||type===id).map(([id,text])=><option key={id} value={id}>{text}</option>)}
   </select></label>

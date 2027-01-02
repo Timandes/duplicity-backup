@@ -86,6 +86,17 @@ try{
   assert.equal(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]).includes('private-ui-test-value')),false);
   ready=true;await click('刷新共享授权');await shown('数据');
   await click('来源');
+  await click('新建来源');await field('共享内相对路径').fill('auto/photos');await saved('保存来源');
+  await click('数据/auto/photos');await click('编辑来源');
+  await field('共享内相对路径').fill('auto/documents');await saved('保存来源');
+  assert.ok(await button('数据/auto/photos').isVisible(),'editing other fields preserves the saved name');
+  await click('编辑来源');await field('来源名称').fill('  ');await saved('保存来源');
+  await button('数据/auto/documents').waitFor();
+  assert.ok(await button('数据/auto/documents').isVisible(),'clearing a name regenerates from the current source');
+  await click('新建来源');await field('来源类型').selectOption('file');
+  await field('共享内相对路径').fill('auto/list.txt');await saved('保存来源');
+  await button('数据/auto/list.txt').waitFor();
+  assert.ok(await button('数据/auto/list.txt').isVisible());
   for(const [name,type,path] of [['照片','directory','photos'],['清单','file','list.txt']]){
    await click('新建来源');await field('来源类型').selectOption(type);
    await field('来源名称').fill(name);await field('共享内相对路径').fill(path);await saved('保存来源');
@@ -93,6 +104,22 @@ try{
   const sources=await flow.sources(),photos=sources.find(s=>s.name==='照片'),list=sources.find(s=>s.name==='清单');
   assert.deepEqual(list.ext.input,{kind:'shared-file',path:'list.txt',shareId:'data'});
   await click('处理器');
+  await click('新建处理器');await field('处理器类型').selectOption('nop');await saved('保存处理器');
+  await click('NOP · 直接传递');await click('编辑处理器');
+  await field('处理器名称').fill(' 自定义处理器 ');await saved('保存处理器');
+  await click('自定义处理器');await click('编辑处理器');
+  await field('处理器名称').fill('');await saved('保存处理器');
+  const autoNop=(await flow.processors()).find(p=>p.name==='NOP · 直接传递');
+  assert.ok(autoNop);
+  await click('新建处理器');await field('处理器类型').selectOption('compression');
+  await page.locator('select[name=direction]').selectOption('decompress');await saved('保存处理器');
+  await button('gzip 解压').waitFor();
+  assert.ok(await button('gzip 解压').isVisible());
+  await click('新建处理器');await field('处理器类型').selectOption('chain');
+  await field('节点 1').selectOption(autoNop.id);await saved('保存处理器');
+  await button('处理链').waitFor();
+  assert.ok(await button('处理链').isVisible());
+  await page.reload();await click('处理器');assert.ok(await button('gzip 解压').isVisible());
   const all=await flow.processors(),seal=all.find(p=>p.type==='encryption'),archive=all.find(p=>p.type==='archive');
   assert.equal(seal.ext.credentialConfigured,true);
   await click(seal.name);await click('编辑处理器');assert.equal(await field('加密口令').inputValue(),'');
@@ -408,7 +435,7 @@ try{
   await press(idle,'刷新共享授权');await idle.getByText('已刷新共享授权与任务状态。').waitFor();
   await press(idle,'备份任务');
   await idle.getByRole('button',{name:once,exact:true}).waitFor();
-  assert.deepEqual(errors,[]);console.log('PASS canonical UI: empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile, concurrent import, filtered empty state, archive bounds, S3 token removal, idle execute/schedule conflicts, coherent refresh, committed form lifecycle and stale draft discard');
+  assert.deepEqual(errors,[]);console.log('PASS canonical UI: automatic source/processor names, name clearing and reload, empty install export/download/import, masked edits, ordered chain and bindings, conflict draft, restore rollback, reconnect and reload, scheduled file exports, retention, mobile, concurrent import, filtered empty state, archive bounds, S3 token removal, idle execute/schedule conflicts, coherent refresh, committed form lifecycle and stale draft discard');
  }
 }finally{
  pointGate?.release.resolve();await browser?.close();await new Promise(resolve=>server.close(resolve));await flow.close();await fs.rm(root,{recursive:true,force:true});

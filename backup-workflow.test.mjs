@@ -99,6 +99,19 @@ test('unnamed targets and tasks use the authorized share label on create and edi
  const cleared=await flow.updateTarget(1000,a.id,{...local('archive',''),expectedRevision:a.revision});assert.equal(cleared.name,'数据/archive');
  await assert.rejects(flow.createTask(1000,{...body,name:'\n'}),{code:'invalid_task'});
 });
+test('unnamed sources use authorized share labels and regenerate only when cleared',async t=>{
+ const {flow}=await fixture(t);
+ const body={type:'directory',ext:{schemaVersion:1,shareId:'share-a',path:'photos'}};
+ const source=await flow.createSource(1000,body);
+ assert.equal(source.name,'数据/photos');
+ const moved=await flow.updateSource(1000,source.id,{...body,name:source.name,ext:{...body.ext,path:'documents'},expectedRevision:1});
+ assert.equal(moved.name,'数据/photos');
+ const reset=await flow.updateSource(1000,source.id,{...body,ext:moved.ext,name:'  ',expectedRevision:2});
+ assert.equal(reset.name,'数据/documents');
+ const file=await flow.createSource(1000,{type:'file',ext:{schemaVersion:1,input:{kind:'shared-file',shareId:'share-a',path:'list.txt'}}});
+ assert.equal(file.name,'数据/list.txt');
+ await assert.rejects(flow.createSource(1000,{...body,ext:{...body.ext,shareId:'missing'}}),{code:'authorization_required'});
+});
 test('target connection test reads metadata without creating a task or writing backups',async t=>{
  const {flow,store,calls}=await fixture(t);const remote=await flow.createTarget(1000,native());
  assert.deepEqual(await flow.testTarget(1000,remote.id,{expectedRevision:remote.revision}),{state:'readable'});
