@@ -3,11 +3,13 @@ import {fail,keys} from './backup-model.mjs';
 import {validateProcessorSnapshot} from './backup-store.mjs';
 import {createCronAdapter} from './backup-cron-adapter.mjs';
 import {nextOccurrence,parseSchedule} from './backup-schedule.mjs';
+import {openWrtErrors} from './backup-openwrt.mjs';
 const live=r=>['queued','running','stopping'].includes(r.state);
 const iso=()=>new Date().toISOString();
 const details=new Set(['operation_interrupted','cli_timeout','cli_auth_failed','cli_permission_denied','cli_tls_failed','authorization_required','authorization_unavailable','unsafe_path','target_exists','nested_repository','insufficient_space','invalid_collections','snapshot_not_allowed','publication_uncertain','storage_unavailable','cli_unavailable','rclone_unavailable','rclone_not_ready','filesystem_denied','size_limit','rclone_remote_missing','invalid_path','invalid_snapshot','path_conflict','invalid_package','invalid_target','invalid_source','incompatible_processor','platform_unsupported','credential_missing']);
+openWrtErrors.forEach(code=>details.add(code));
 /** Durable admission; only this process owns in-memory promises and repository leases. */
-export function createAutomation({store,execute,admission=fn=>fn(),cron=createCronAdapter(),uid=process.getuid?.()??1000}){
+export function createAutomation({store,execute,authorizeRun=async()=>undefined,admission=fn=>fn(),cron=createCronAdapter(),uid=process.getuid?.()??1000}){
  let closed=false,initializing,serial=Promise.resolve(),pumping=false;
  const queue=[],active=new Map(),registrations=new Map();
  const locked=fn=>{const p=serial.then(fn);serial=p.catch(()=>{});return p;};
@@ -35,8 +37,8 @@ export function createAutomation({store,execute,admission=fn=>fn(),cron=createCr
     await persist(job,{state:'running',startedAt:iso()});
     job.timer=setTimeout(()=>abort(job,'cli_timeout'),Math.max(1,Date.parse(job.run.deadlineAt)-Date.now()));
     job.done=(async()=>{
-     try{const result=await execute(job.uid,job.task,job.generation,job.run,job.controller.signal,job.sourceGeneration);if(job.reason&&!job.run.backupSucceededAt)throw Error(job.reason);await persist(job,{state:'succeeded',finishedAt:iso(),...(result?.receipt?{result:result.receipt}:{}),...(result?.retention?{retention:result.retention}:{})});}
-     catch(e){const reason=job.reason??(details.has(e.code)?e.code:'cli_failed');await persist(job,job.run.backupSucceededAt?{state:'succeeded',retention:{state:'warning',detail:'retention_uncertain'},finishedAt:iso()}:{state:reason==='operation_interrupted'?'interrupted':'failed',detail:reason,finishedAt:iso()});}
+     try{const result=await execute(job.uid,job.task,job.generation,job.run,job.controller.signal,job.sourceGeneration,job.authorization);if(job.reason&&!job.run.backupSucceededAt)throw Error(job.reason);await persist(job,{state:'succeeded',finishedAt:iso(),...(result?.receipt?{result:result.receipt}:{}),...(result?.retention?{retention:result.retention}:{})});}
+     catch(e){const reason=['openwrt_restore_uncertain','openwrt_rollback_failed'].includes(e.code)?e.code:job.reason??(details.has(e.code)?e.code:'cli_failed');await persist(job,job.run.backupSucceededAt?{state:'succeeded',retention:{state:'warning',detail:'retention_uncertain'},finishedAt:iso()}:{state:reason==='operation_interrupted'?'interrupted':'failed',detail:reason,finishedAt:iso()});}
      finally{clearTimeout(job.timer);active.delete(job.run.id);void locked(pump);}
     })();
    }
@@ -48,7 +50,7 @@ export function createAutomation({store,execute,admission=fn=>fn(),cron=createCr
   status:()=>({available:!closed,state:closed?'stopped':'running',active:active.size,queued:queue.length}),
   async submit(user,id,body,{trigger='manual',occurrence,scheduleRevision}={}){
    await init();return admission(validate=>locked(async()=>{
-    if(closed)fail('operation_interrupted',409);keys(body,['expectedRevision','forceFull'],'invalid_task');
+    if(closed)fail('operation_interrupted',409);keys(body,['expectedRevision','forceFull','confirmationToken'],'invalid_task');
     const {task,generation,sourceGeneration}=await store.resolveExecution(id,trigger==='manual'?body.expectedRevision:undefined);
     if(Object.hasOwn(body,'forceFull')&&(trigger!=='manual'||typeof body.forceFull!=='boolean'||task.type!=='backup'||generation.targetSnapshot.type!=='duplicity'||validateProcessorSnapshot(generation.processorSnapshot).steps.at(-1)?.type!=='duplicity'))fail('invalid_task');
     if(trigger==='schedule'){
@@ -58,6 +60,7 @@ export function createAutomation({store,execute,admission=fn=>fn(),cron=createCr
     }else if(task.revision!==body.expectedRevision)fail('task_changed',409);
     const repository=sourceGeneration??generation,same=[...active.values(),...queue].filter(j=>j.task.id===id),run={id:randomUUID(),taskId:id,generationId:generation.id,kind:task.type,trigger,state:'queued',requestedAt:iso(),deadlineAt:new Date(Date.now()+task.execution.timeoutSeconds*1000).toISOString(),executionUid:user,executionRevision:task.executionRevision,scheduleRevision:task.scheduleRevision,targetName:generation.targetSnapshot.name,...occurrence};
     if(trigger==='manual')validate?.(generation);
+    const authorization=await authorizeRun({uid:user,task,generation,sourceGeneration,body,trigger});
     if(same.length&&task.execution.overlapPolicy==='skip'){await store.saveRun({...run,state:'skipped',detail:'operation_busy',finishedAt:iso()});return {...run,state:'skipped'};}
     // A scheduled occurrence that cannot use the current connection is
     // terminal. Record it under the same lock as duplicate detection,
@@ -69,7 +72,7 @@ export function createAutomation({store,execute,admission=fn=>fn(),cron=createCr
      return failure;
     }
     for(const old of same){if(active.has(old.run.id)){abort(old,'operation_interrupted');await persist(old,{state:'stopping'});}else{queue.splice(queue.indexOf(old),1);await persist(old,{state:'canceled',detail:'operation_interrupted',finishedAt:iso()});}}
-    const job={uid:user,task,generation,sourceGeneration,run,key:repository.taskId+':'+repository.id,controller:new AbortController()};
+    const job={uid:user,task,generation,sourceGeneration,authorization,run,key:repository.taskId+':'+repository.id,controller:new AbortController()};
     run.forceFull=body.forceFull===true;
     await store.saveRun(run);queue.push(job);queueMicrotask(()=>void locked(pump));return {...run};
    }));

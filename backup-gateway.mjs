@@ -81,6 +81,8 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
   }finally{await file.close();}
  });
  app.post(PREFIX+'/api/targets/:id/test',action(r=>r.api.testTarget(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/sources/:id/test',action(r=>r.api.testSource(r.uid,r.params.id,r.body,r.operationSignal)));
+ app.post(PREFIX+'/api/tasks/:id/openwrt-preview',action(r=>r.api.previewOpenWrtRestore(r.uid,r.params.id,r.body,r.operationSignal)));
  app.get(PREFIX+'/api/rclone/remotes',action(r=>r.api.rcloneRemotes()));
  app.get(PREFIX+'/api/rclone/discovery/defaults',action(r=>r.api.discoveryDefaults()));
  app.get(PREFIX+'/api/rclone/discovery',action(r=>r.api.discoveryCurrent()));

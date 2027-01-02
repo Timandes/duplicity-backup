@@ -176,7 +176,7 @@ export function createStore({stateDir,clock=Date.now}){
     PRAGMA user_version=3; COMMIT;`);
    if(db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('storage_unavailable',503);
    validateStored();
-   for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',['backup','export-config'].includes(r.kind)&&typeof r.backupSucceededAt==='string'&&Number.isFinite(Date.parse(r.backupSucceededAt))?{...r,state:'succeeded',detail:undefined,retention:{state:'warning',detail:'retention_uncertain'},finishedAt:new Date(clock()).toISOString()}:{...r,state:r.state==='queued'?'canceled':'interrupted',detail:'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
+   for(const r of rows('runs'))if(['running','queued','stopping'].includes(r.state))put('runs',['backup','export-config'].includes(r.kind)&&typeof r.backupSucceededAt==='string'&&Number.isFinite(Date.parse(r.backupSucceededAt))?{...r,state:'succeeded',detail:undefined,retention:{state:'warning',detail:'retention_uncertain'},finishedAt:new Date(clock()).toISOString()}:{...r,state:r.state==='queued'?'canceled':'interrupted',detail:r.state!=='queued'&&isOpenWrt(get('generations',r.generationId).targetSnapshot.type)?'openwrt_restore_uncertain':'operation_interrupted',finishedAt:new Date(clock()).toISOString()});
   })().catch(async()=>{db?.close();db=undefined;await handle?.close();handle=undefined;fail('storage_unavailable',503);});return opening;
  }
  function rows(table){

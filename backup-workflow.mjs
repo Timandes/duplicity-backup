@@ -19,6 +19,8 @@ import {validRemoteName} from './backup-rclone-schema.mjs';
 import {createLanDiscovery} from './backup-lan-discovery.mjs';
 import {rcloneTestPath} from './backup-rclone-probe.mjs';
 import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
+import {isOpenWrt} from './backup-openwrt-model.mjs';
+import {createOpenWrt,openWrtErrors} from './backup-openwrt.mjs';
 
 const within=(root,p)=>{const r=relative(root,p);return r===''||r!=='..'&&!r.startsWith('../')&&!isAbsolute(r);};
 const interrupted=()=>fail('operation_interrupted',409);
@@ -28,6 +30,7 @@ const targetLocation=target=>target.type==='directory'?target.ext:target.ext.loc
 const remoteOf=target=>target.ext.location?.remote;
 const section=(current,name)=>serializeRclone(new Map([[name,current.sections.get(name)]]));
 const safeDetails=new Set(['rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention','invalid_target','operation_busy']);
+openWrtErrors.forEach(code=>safeDetails.add(code));
 
 async function privateRoot(path){
  if(!isAbsolute(path)||normalize(path)!==path||path==='/')fail('storage_unavailable',503);
@@ -52,10 +55,11 @@ async function prepareTemp(tempDir){
  }
 }
 
-function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps={},operationTimeout=6*60*60*1000,personalImport=true,lanDiscovery,lanNetwork}){
+function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps={},operationTimeout=6*60*60*1000,personalImport=true,lanDiscovery,lanNetwork,openwrt=createOpenWrt({cliPath:engine.workerPath,workDir:join(tempDir,'ssh')})}){
  const configurationInstance=randomUUID();
  const lifetime=new AbortController(),leases=new Map(),browses=new Set(),previews=new Map();
- const targets=createTargets({store,engine,shares,rcloneConfig,fileOps,downloadDir:join(tempDir,'downloads')});
+ const targets=createTargets({store,engine,shares,rcloneConfig,fileOps,openwrt,downloadDir:join(tempDir,'downloads')});
+ const openWrtPreviews=new Map();
  const processors=createProcessors({store});
  let discovery=lanDiscovery,probing=false,serial=Promise.resolve();
  const discoveryService=()=>{checkSignal(lifetime.signal);return discovery??=createLanDiscovery(lanNetwork);};
@@ -99,7 +103,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   if(location?.shareId)return shares.resolve(uid,location.shareId,permission);
  }
  async function saveSource(uid,body,id){
-  const source=parseSource(body),access=await grant(uid,sourceLocation(source),'read');
+  const source=parseSource(body,id===undefined?undefined:await store.resolveSource(id)),access=await grant(uid,sourceLocation(source),'read');
   const input={...body,name:optionalName(body.name,{code:'invalid_source'})||defaultSourceName(source,access?.label)};
   return id===undefined?store.createSource(input):store.updateSource(id,input);
  }
@@ -125,7 +129,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   const target=await store.resolveTarget(task.targetId);
   await grant(uid,targetLocation(target),'write');
   await syncRclone();
-  const fallback=task.type==='restore'?'恢复到'+target.ext.path:task.type==='export-config'?'导出配置':'备份'+first;
+  const fallback=task.type==='restore'?'恢复到'+(target.ext.connection?.host??target.ext.path):task.type==='export-config'?'导出配置':'备份'+first;
   const input={...body,name:name||fallback.slice(0,260).toWellFormed()};
   return old?store.updateTask(id,input):store.createTask(input);
  }
@@ -200,17 +204,17 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    checkContext(ctx);
   }
   const scoped={resolve,authorize:(_user,path,permission)=>auth(path,permission)};
-  const sources=createSources({shares:scoped,fileOps:{stageSource,stageFile,...fileOps}});
+  const sources=createSources({shares:scoped,fileOps:{stageSource,stageFile,...fileOps},openwrt});
   // Keep grant identity checks in force inside the last publication/read,
   // including the target's own re-resolution after preflight.
   const destinations=targetLocation(target)?.shareId
-   ?createTargets({store,engine,shares:scoped,rcloneConfig,fileOps}):targets;
+   ?createTargets({store,engine,shares:scoped,rcloneConfig,fileOps,openwrt}):targets;
   if(destinations!==targets)ctx.defer(()=>destinations.close());
   return {validate,sources,destinations,resolve};
  }
- async function execute(uid,task,g,run,requestSignal,sourceGeneration){
+ async function execute(uid,task,g,run,requestSignal,sourceGeneration,authorization){
   const signal=AbortSignal.any([lifetime.signal,requestSignal]),repository=sourceGeneration??g;
-  const context={uid,runId:run.id,generation:g,forceFull:run.forceFull,trigger:run.trigger,signal,deadlineAt:Date.parse(run.deadlineAt)};
+  const context={uid,runId:run.id,generation:g,forceFull:run.forceFull,trigger:run.trigger,signal,deadlineAt:Date.parse(run.deadlineAt),openWrtPrepared:authorization};
   return lease(repository,signal,true,()=>workspace(context,async ctx=>{
    const target=g.targetSnapshot,{validate,sources,destinations,resolve}=guardedInputs(ctx,sourceGeneration);
    await validate();await readiness(repository.targetSnapshot);
@@ -263,7 +267,13 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    }catch{return {receipt,retention:{state:'warning',detail:'retention_uncertain'}};}
   }));
  }
- const automation=createAutomation({store,execute,admission:fn=>configuration(async()=>{
+ const automation=createAutomation({store,execute,authorizeRun:async({uid,task,generation,sourceGeneration,body,trigger})=>{
+  if(!isOpenWrt(generation.targetSnapshot.type)){if(body.confirmationToken!==undefined)fail('invalid_task');return;}
+  if(trigger!=='manual'||!body.confirmationToken)fail('openwrt_confirmation_required',409);
+  const preview=openWrtPreviews.get(body.confirmationToken);
+  if(!preview||preview.uid!==uid||preview.taskId!==task.id||preview.revision!==task.revision||preview.generationId!==generation.id||preview.sourceGenerationId!==sourceGeneration?.id||preview.expires<=Date.now())fail('openwrt_confirmation_expired',409);
+  openWrtPreviews.delete(body.confirmationToken);return preview.prepared;
+ },admission:fn=>configuration(async()=>{
   let current;
   try{current=await syncRclone();}
   catch(error){return fn(()=>{throw error;});}
@@ -299,6 +309,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
  async function testTarget(uid,id,body,requestSignal){
   keys(body,['expectedRevision'],'invalid_target');const signal=operationSignal(requestSignal);checkSignal(signal);
   const target=await store.resolveTarget(id);if(target.revision!==body.expectedRevision)fail('target_changed',409);
+  if(isOpenWrt(target.type))return testOpenWrt(target,uid,signal,async()=>{if((await store.resolveTarget(id)).revision!==body.expectedRevision)fail('target_changed',409);});
   const loc=target.ext.location;if(!loc)fail('invalid_target');
   const current=loc.kind==='rclone'?await rcloneConfig.read():null;
   if(current&&!current.remotes.some(r=>r.ready&&r.name===loc.remote))fail('rclone_not_ready',409);
@@ -332,6 +343,32 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   if(current&&(await rcloneConfig.read()).revision!==current.revision)fail('rclone_changed',409);
   if(failure)fail(safeDetails.has(failure.code)||failure.code==='rclone_path_missing'?failure.code:'cli_failed',failure.status??502);
   return {state:'readable'};
+ }
+ async function testOpenWrt(definition,uid,signal,validate){
+  const result=await workspace({uid,signal,deadlineAt:Date.now()+30000},ctx=>openwrt.test(definition,ctx));
+  checkSignal(signal);await validate();return result;
+ }
+ async function previewOpenWrtRestore(uid,id,body,requestSignal){
+  keys(body,['expectedRevision'],'invalid_task');
+  const signal=operationSignal(requestSignal),deadlineAt=Date.now()+operationTimeout;
+  const {task,generation:g,sourceGeneration}=await configuration(async()=>{await syncRclone();return store.resolveExecution(id,body.expectedRevision);});
+  if(task.type!=='restore'||!isOpenWrt(g.targetSnapshot.type)||!sourceGeneration)fail('invalid_task');
+  return lease(sourceGeneration,signal,false,()=>workspace({uid,signal,deadlineAt,generation:g},async ctx=>{
+   const {validate,sources,destinations}=guardedInputs(ctx,sourceGeneration);
+   await validate();await readiness(sourceGeneration.targetSnapshot);
+   ctx.restorePoint=async({point})=>{
+    await configuration(()=>refreshAccess(sourceGeneration));
+    const data=await destinations.read(sourceGeneration.targetSnapshot,point,{...ctx,generation:sourceGeneration});return data.handle.root;
+   };
+   const input=await sources.read(g.sourcesSnapshot,ctx),prepared=await openwrt.prepare(g.targetSnapshot,input.handle.root,ctx);
+   checkSignal(signal);
+   if((await store.resolveTask(id)).revision!==task.revision)fail('task_changed',409);
+   for(const [key,value]of openWrtPreviews)if(value.expires<=Date.now())openWrtPreviews.delete(key);
+   if(openWrtPreviews.size>=32)fail('operation_busy',409);
+   const token=randomUUID(),expires=Date.now()+300000;
+   openWrtPreviews.set(token,{uid,taskId:id,revision:task.revision,generationId:g.id,sourceGenerationId:sourceGeneration.id,prepared,expires});
+   return {token,category:prepared.category,sourceCount:prepared.sourceCount,targetCount:prepared.targetCount,host:g.targetSnapshot.ext.connection.host,expiresAt:new Date(expires).toISOString()};
+  }));
  }
  const api={
   scheduling:()=>automation.status(),
@@ -380,6 +417,11 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   saveRclone:(_uid,name,body)=>editRemote(async()=>{await syncRclone();await rcloneConfig.saveRemote(name,body);return remoteList();}),
   deleteRclone:(_uid,name,body)=>editRemote(async()=>{keys(body,['expectedRevision'],'invalid_rclone_config');await syncRclone();if((await store.listTargets()).some(t=>t.ext.location?.remote===name))fail('rclone_in_use',409);await rcloneConfig.deleteRemote(name,body.expectedRevision);return remoteList();}),
   createSource:(uid,body)=>configuration(()=>saveSource(uid,body)),
+  testSource:(uid,id,body,requestSignal)=>probe(async()=>{
+   keys(body,['expectedRevision'],'invalid_source');const source=await store.resolveSource(id);
+   if(source.revision!==body.expectedRevision)fail('source_changed',409);if(!isOpenWrt(source.type))fail('invalid_source');
+   return testOpenWrt(source,uid,operationSignal(requestSignal),async()=>{if((await store.resolveSource(id)).revision!==body.expectedRevision)fail('source_changed',409);});
+  }),
   updateSource:(uid,id,body)=>configuration(()=>saveSource(uid,body,id)),
   deleteSource:(_uid,id,body)=>configuration(()=>store.deleteSource(id,body.expectedRevision)),
   createProcessor:(_uid,body)=>configuration(()=>store.createProcessor(body)),
@@ -388,6 +430,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   createTarget:(uid,body)=>configuration(()=>saveTarget(uid,body)),
   updateTarget:(uid,id,body)=>configuration(()=>saveTarget(uid,body,id)),
   testTarget:(...args)=>probe(()=>testTarget(...args)),
+  previewOpenWrtRestore,
   deleteTarget:(_uid,id,body)=>configuration(()=>store.deleteTarget(id,body.expectedRevision)),
   createTask:(uid,body)=>configuration(()=>saveTask(uid,body)),
   updateTask:(uid,id,body)=>configuration(()=>saveTask(uid,body,id)),
@@ -421,7 +464,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
  return {
   api,configurationInstance,configuration,snapshot,targets,
   async init(){await store.init();await syncRclone();await automation.init();},
-  async stop(){lifetime.abort();await Promise.all([automation.close(),discovery?.close()]);await serial;},
+  async stop(){lifetime.abort();openWrtPreviews.clear();await Promise.all([automation.close(),discovery?.close(),openwrt.close()]);await serial;},
   async dispose(){
    rcloneSources.close();
    try{await targets.close();}finally{try{await rcloneConfig.close();}finally{await store.close();}}
