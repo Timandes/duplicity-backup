@@ -45,6 +45,11 @@ jobs:
         run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-config.mjs
       - name: Real managed rclone configuration and historical restore
         run: DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-real-rclone.mjs
+      - name: Direct execution, legacy identity and streaming file targets
+        run: |
+          DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-direct-execution.mjs
+          DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-direct-legacy.mjs
+          DB_CLI="$PWD/dist/runtime-stage/app/bin/duplicity-backup-worker" node scripts/check-direct-remote.mjs
       - name: Real remote directory browsing
         run: node scripts/check-real-directory-browser.mjs
       - name: Browser configuration and HTTP integration
@@ -54,6 +59,7 @@ jobs:
           node scripts/check-browser.mjs
           node scripts/check-browser.mjs --https
           node scripts/check-source-processor-ui.mjs
+          node scripts/check-execution-plan-ui.mjs
           node scripts/check-ui-parity.mjs
           node scripts/check-ui-parity.mjs --https
           node scripts/check-rclone-imports.mjs
@@ -81,6 +87,9 @@ jobs:
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-engine.mjs
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-config.mjs
           DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-rclone.mjs
+          DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-direct-execution.mjs
+          DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-direct-legacy.mjs
+          DB_CLI="$PWD/dist/payload/bin/duplicity-backup-worker" DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-direct-remote.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-real-directory-browser.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node --test backup-packaging.test.mjs
           DB_MODULE_ROOT="$PWD/dist/payload/server" node scripts/check-browser.mjs

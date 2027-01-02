@@ -146,3 +146,5 @@ docker run --rm --init -e DB_CLI=/opt/duplicity/app/bin/duplicity-backup-worker 
 ```
 
 原创/GUI 沿用 [Apache-2.0](LICENSE)，运行环境构建器沿用原 MIT；Duplicity、rclone、运行库各自许可及源码来源随制品保留，见 [NOTICE](NOTICE) 和 `licenses/`。
+
+直接执行的实现边界和验证结果见 [直接读取与流式执行验收](docs/validation/2027-01-02-direct-execution.md)。Docker 检查包含 32 MiB 只读来源在 16 MiB 应用工作盘中的备份/恢复、旧暂存代次迁移，以及真实未知长度远端文件上传与保留。
