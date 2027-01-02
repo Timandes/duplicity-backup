@@ -57,7 +57,7 @@
 **Interfaces:** Consumes Task 1. Produces `createOpenWrt({cliPath?, launcherPath?, workDir?, execute?})` with `snapshot(connection, ctx)`, `test(definition, ctx)`, `capture(definition, ctx)`, `prepare(definition, root, ctx)` and `apply(definition, prepared, ctx)`, `close()`. Prepared value binds package digest, target digest and candidate. Worker stdin JSON is private; stdout is bounded JSON with safe error codes.
 
 - [ ] Write failing tests for strict host-key/password/key handling, bounded subprocess output, abort/deadline, read-only snapshot, stale digest/lock rejection, original stopped service, reload failure rollback and disconnect uncertainty. Remote fixture must execute real transaction shell scripts against isolated paths, not assert mocked method calls.
-- [ ] Run `node --test backup-openwrt.test.mjs` and `python3 -m unittest tests.test_openwrt_worker -v`. Expected: missing feature failures.
+- [ ] Run `node --test backup-openwrt.test.mjs` and `python3 -m unittest discover -s tests -p test_openwrt_worker.py -v`. Expected: missing feature failures.
 - [ ] Implement supervised worker launch, Paramiko with no local agent/key discovery, fixed remote scripts, remote configuration lock/journal and atomic candidate replace. Verify UCI in an isolated directory, conditional service reload and guarded rollback. Keep secrets out of argv/logs.
 - [ ] Run both commands. Expected: all pass.
 - [ ] Commit `feat(openwrt): add verified SSH configuration transactions`.

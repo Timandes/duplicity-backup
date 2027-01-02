@@ -11,10 +11,10 @@ export function parseConnection(value,previous){
  if(!/^[A-Za-z0-9][A-Za-z0-9.:-]*$/.test(host)||host.includes('..'))fail(code);
  const port=value.port??22,username=value.username??'root',auth=value.auth;
  if(!Number.isInteger(port)||port<1||port>65535||username!=='root'||!['password','private-key'].includes(auth))fail(code);
- const reuse=previous?.host===host&&previous.port===port&&previous.auth===auth;
+ const sameEndpoint=previous?.host===host&&previous.port===port,reuse=sameEndpoint&&previous.auth===auth;
  const result={host,port,username,auth};
  for(const name of ['knownHosts',...(auth==='password'?['password']:['privateKey','passphrase'])]){
-  const data=value[name]??(reuse?previous[name]:undefined);
+  const data=value[name]??((name==='knownHosts'?sameEndpoint:reuse)?previous[name]:undefined);
   if(data===undefined&&name==='passphrase')continue;
   if(typeof data!=='string'||!data.trim()||!data.isWellFormed()||data.includes('\0')||Buffer.byteLength(data)>(name==='privateKey'?65536:name==='knownHosts'?16384:4096))fail(code);
   if(name==='knownHosts'&&!data.split('\n').some(line=>/^\S+\s+(?:ssh-|ecdsa-)[\w@.-]+\s+[A-Za-z0-9+/=]+(?:\s|$)/.test(line.trim())))fail(code);

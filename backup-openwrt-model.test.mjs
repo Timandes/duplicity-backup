@@ -17,3 +17,8 @@ test('private keys accept multiline data and public connections omit every crede
  assert.equal(api.parseConnection({host:connection.host,auth:'private-key'},value).privateKey,value.privateKey);
  assert.throws(()=>api.parseConnection({host:'other.example',auth:'private-key'},value));
 });
+test('changing login method on the same device retains its verified host key',()=>{
+ const previous=api.parseConnection(connection);
+ const changed=api.parseConnection({host:connection.host,auth:'private-key',privateKey:'-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----'},previous);
+ assert.equal(changed.knownHosts,previous.knownHosts);assert.equal(changed.password,undefined);
+});
