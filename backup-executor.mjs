@@ -1,0 +1,39 @@
+import {fail} from './backup-model.mjs';
+import {checkContext,privateData} from './backup-sources.mjs';
+import {openDirectSource,sourceEntries} from './backup-direct-source.mjs';
+import {transformStream} from './backup-stream-codecs.mjs';
+
+export async function executePlan(plan,ctx,{shares,targets,sinks,openSource=openDirectSource}={}){
+ if(plan?.version!==1||!plan.definition)fail('invalid_operation');
+ checkContext(ctx);
+ const {generation:g,steps,sourceGeneration}=plan.definition,target=g.targetSnapshot;
+ if(plan.mode==='native-backup'){
+  const {source}=g.sourcesSnapshot[0],loc=source.ext,grant=await shares.resolve(ctx.uid,loc.shareId,'read');
+  const authorize=async(actual,permission)=>{
+   checkContext(ctx);if((await shares.resolve(ctx.uid,loc.shareId,'read')).path!==grant.path)fail('authorization_required',403);
+   if(actual!==grant.path&&!actual.startsWith(grant.path+'/'))fail('authorization_required',403);
+   if(await shares.authorize(ctx.uid,actual,permission)===false)fail('authorization_required',403);
+  };
+  const input=await openSource(grant.path,loc.path,authorize,ctx);
+  try{
+   await input.verify();const data=privateData('files',{root:input.path,sourceFd:input.fd,sourceCheck:input.verify});
+   const settings=steps.find(p=>p.type==='duplicity').ext;
+   return await targets.write(target,privateData('repository-plan',{input:data,settings}),{...ctx,forceFull:plan.definition.forceFull});
+  }finally{await input.close();}
+ }
+ if(plan.mode==='native-restore'){
+  const ext=g.sourcesSnapshot[0].source.ext;
+  return sinks.restoreInto(target,ctx,async destination=>{
+   const result=await targets.restoreInto(sourceGeneration.targetSnapshot,ext.point,destination,{...ctx,generation:sourceGeneration});
+   if(result?.completed!==true)fail('publication_uncertain',409);
+  });
+ }
+ const configuration=g.sourcesSnapshot[0]?.source.type==='self-config'?await ctx.readConfigSnapshot():null;
+ const input=configuration?{kind:'files',configuration}:{kind:'files',entries:sourceEntries(g.sourcesSnapshot,shares,ctx)};
+ if(plan.mode==='tree-copy')return sinks.writeTree(target,input.entries,ctx);
+ const result=await transformStream(input,steps,ctx);checkContext(ctx);
+ if(result.kind!=='blob'||configuration&&!result.encrypted)fail('incompatible_processor');
+ if(target.type==='file')return sinks.writeFile(target.ext.location,result.bytes,ctx);
+ if(target.type==='download')return sinks.download(target.ext.fileName,result.bytes,ctx);
+ fail('execution_capability_unavailable',409);
+}

@@ -5,7 +5,7 @@ import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {fail} from './backup-model.mjs';
 import {assertRelative} from './backup-files.mjs';
 import {checkContext} from './backup-sources.mjs';
-import {configArchive,deriveKey,parseArchiveJson} from './backup-config-package.mjs';
+import {configArchive,deriveKey,requirePassword,parseArchiveJson} from './backup-config-package.mjs';
 const magic=Buffer.from([0x44,0x42,0x50,0x4b,1]);
 const invalid=()=>fail('invalid_package');
 
@@ -30,7 +30,7 @@ export async function* packEntries(entries,ctx){
 // A bounded look-ahead reader. File data is never accumulated as a JSON token.
 class Reader{
  constructor(input,ctx){this.iterator=input[Symbol.asyncIterator]?.()??input[Symbol.iterator]();this.buffer=Buffer.alloc(0);this.ctx=ctx;this.done=false;}
- async fill(){checkContext(this.ctx);if(this.buffer.length)return true;const row=await this.iterator.next();this.done=!!row.done;if(!row.done)this.buffer=Buffer.from(row.value);return !row.done;}
+ async fill(){while(!this.buffer.length){checkContext(this.ctx);const row=await this.iterator.next();this.done=!!row.done;if(row.done)return false;this.buffer=Buffer.from(row.value);}return true;}
  async take(n){const chunks=[];let left=n;while(left){if(!await this.fill())invalid();const size=Math.min(left,this.buffer.length);chunks.push(this.buffer.subarray(0,size));this.buffer=this.buffer.subarray(size);left-=size;}return Buffer.concat(chunks,n);}
  async expect(text){if(!(await this.take(Buffer.byteLength(text))).equals(Buffer.from(text)))invalid();}
  async string(){await this.expect('"');let text='"',escaped=false;while(true){const char=(await this.take(1))[0];text+=String.fromCharCode(char);if(text.length>16384)fail('invalid_path');if(char===34&&!escaped)break;if(char===92&&!escaped)escaped=true;else escaped=false;}
@@ -68,7 +68,7 @@ export async function* zlibStream(input,direction,ctx,level){
  finally{source.destroy();transform.destroy();await pumping.catch(()=>{});}
 }
 export async function* encryptStream(input,password,{content='files',compression='none'},ctx){
- const salt=randomBytes(16),nonce=randomBytes(12),header=Buffer.from(JSON.stringify({content,compression,salt:salt.toString('base64'),nonce:nonce.toString('base64')}));
+ requirePassword(password);const salt=randomBytes(16),nonce=randomBytes(12),header=Buffer.from(JSON.stringify({content,compression,salt:salt.toString('base64'),nonce:nonce.toString('base64')}));
  const prefix=Buffer.alloc(9);magic.copy(prefix);prefix.writeUInt32BE(header.length,5);const aad=Buffer.concat([prefix,header]);let key;
  try{key=await deriveKey(password,salt);const cipher=createCipheriv('aes-256-gcm',key,nonce,{authTagLength:16});cipher.setAAD(aad);yield aad;
   for await(const bytes of input){checkContext(ctx);const output=cipher.update(bytes);if(output.length)yield output;}
@@ -76,7 +76,7 @@ export async function* encryptStream(input,password,{content='files',compression
  }finally{key?.fill(0);}
 }
 export async function decryptStream(input,password,ctx){
- const r=new Reader(input,ctx);let key;
+ requirePassword(password);const r=new Reader(input,ctx);let key;
  try{
   const prefix=await r.take(9);if(!prefix.subarray(0,5).equals(magic))invalid();const size=prefix.readUInt32BE(5);if(size<1||size>4096)invalid();
   const header=await r.take(size),meta=parseArchiveJson(header);

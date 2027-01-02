@@ -164,7 +164,7 @@ try{
   await click('下一步');await field('处理器').selectOption(chain.id);await click('下一步');
   const downloadTarget=(await flow.targets()).find(t=>t.type==='download');
   await field('备份目标').selectOption(downloadTarget.id);await click('下一步');
-  assert.match(await page.locator('.limits').textContent(),/64 MiB.*65536.*128/);
+  assert.match(await page.locator('.limits').textContent(),/流式处理.*128/);assert.doesNotMatch(await page.locator('.limits').textContent(),/64 MiB|65536|暂存/);
   await click('关闭操作面板');await click('放弃修改');
   const backup=(await flow.tasks()).find(t=>t.type==='backup');
   assert.deepEqual(backup.ext.sources,[{sourceId:list.id,mountPath:'list.txt'},{sourceId:photos.id,mountPath:'photos'}]);

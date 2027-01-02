@@ -1,3 +1,4 @@
+import {syntheticDirectSource,syntheticOutputOps} from '../test-fixtures/direct-execution.mjs';
 import {browserSteps} from '../test-fixtures/browser.mjs';
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import {join} from 'node:path';import http from 'node:http';import https from 'node:https';import {execFileSync} from 'node:child_process';
 import {createStore} from '../backup-store.mjs';import {createWorkflow} from '../backup-workflow.mjs';import {createGatewayApp,PREFIX} from '../backup-gateway.mjs';
@@ -6,7 +7,7 @@ const root=await fs.mkdtemp(join(os.tmpdir(),'db-ui-independent-'));let server,b
 const shares={list:async()=>[{id:'data',label:'数据',path:root,readable:true,writable:true}],resolve:async()=>({id:'data',label:'数据',path:root,readable:true,writable:true}),authorize:async()=>true};
 const points=[{id:'20261229T010000Z',time:'2026-12-29T01:00:00.000Z',type:'full',chain:'20261229T010000Z'}];
 const engine={status:async()=>({duplicity:{state:'ready',version:'duplicity 3.2.2'},rclone:{state:'ready',version:'rclone v1.76.1'}}),stop:async()=>{},obscure:async()=> 'fixture-obscured',run:async({operation})=>{await new Promise(r=>setTimeout(r,120));return operation==='points'?points:{completed:true};}};
-const store=createStore({stateDir:join(root,'state')}),workflow=createWorkflow({store,engine,shares,personalImport:false,tempDir:join(root,'tmp'),fileOps:{stageSource:async()=>({sourcePath:root})}});
+const store=createStore({stateDir:join(root,'state')}),workflow=createWorkflow({store,engine,shares,personalImport:false,tempDir:join(root,'tmp'),fileOps:{openDirectSource:syntheticDirectSource,...syntheticOutputOps}});
 const app=createGatewayApp({workflow});app.use((e,_req,res,_next)=>res.status(500).json({error:e.code}));
 const handler=(req,res)=>{req.headers['x-trim-userid']='1000';req.headersDistinct['x-trim-userid']=['1000'];req.headers['x-trim-isadmin']='true';req.headersDistinct['x-trim-isadmin']=['true'];app(req,res);};
 const secure=process.argv.includes('--https');

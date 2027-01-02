@@ -1,3 +1,4 @@
+import {syntheticDirectSource,syntheticOutputOps} from './test-fixtures/direct-execution.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -8,7 +9,7 @@ import {createWorkflow} from './backup-workflow.mjs';
 async function fixture(t,options={}){const root=await fs.mkdtemp(join(os.tmpdir(),'db-flow-'));const store=createStore({stateDir:join(root,'state')});const calls=[];
 const shares={list:async()=>[{id:'share-a',label:'数据',path:join(root,'shared'),readable:true,writable:true}],resolve:async(uid,id)=>{if(id!=='share-a')throw Object.assign(new Error(),{code:'authorization_required'});return (await shares.list())[0];},authorize:async()=>true};
 await fs.mkdir(join(root,'shared'));await fs.mkdir(join(root,'shared','source'));const engine={status:async()=>({duplicity:{state:'ready'},rclone:{state:'missing'}}),stop:async()=>{},run:async args=>{calls.push(args);if(args.operation==='points')return [{id:'20261212T010000Z',time:'2026-12-12T01:00:00.000Z',type:'full'}];return {completed:true};}};
-const flow=createWorkflow({store,engine,shares,tempDir:join(root,'tmp'),...options});t.after(async()=>{await flow.close();await fs.rm(root,{recursive:true,force:true});});
+const flow=createWorkflow({store,engine,shares,tempDir:join(root,'tmp'),...options,fileOps:{openDirectSource:syntheticDirectSource,...syntheticOutputOps,...options.fileOps}});t.after(async()=>{await flow.close();await fs.rm(root,{recursive:true,force:true});});
  const target=await flow.createTarget(1000,local('archive','目标'));
  const source=await flow.createSource(1000,{name:'tree',type:'directory',ext:{schemaVersion:1,shareId:'share-a',path:'source'}});
  const processor=await flow.createProcessor(1000,duplicity('FROZEN'));
@@ -131,9 +132,9 @@ test('every local source and restore destination excludes nested repositories in
  assert.equal((await execute(flow,restore)).detail,'nested_repository');
  assert.equal(calls.length,0);
 });
-test('run cancellation covers source staging before any CLI write',async t=>{
+test('run cancellation covers source opening before any CLI write',async t=>{
  const started=Promise.withResolvers();
- const f=await fixture(t,{fileOps:{stageSource:async(_root,_path,_stage,_auth,{signal})=>{
+ const f=await fixture(t,{fileOps:{openDirectSource:async(_root,_path,_auth,{signal})=>{
   started.resolve();await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));signal.throwIfAborted();
  }}}),task=await useRemote(f);
  const run=await submit(f.flow,task);await started.promise;await f.flow.stopRun(1000,task.id,run.id);
@@ -142,7 +143,7 @@ test('run cancellation covers source staging before any CLI write',async t=>{
 test('restore target preflight precedes extraction, unknown points fail, pinned points publish only once',async t=>{
  let exists=true,published=0;
  const f=await fixture(t,{fileOps:{preflightRestore:async()=>{if(exists)throw Object.assign(Error(),{code:'target_exists',status:409});},
-  publishRestore:async(root,path,source,authorize)=>{assert.equal(path,'restored');await authorize(root,'write');published++;}}}),task=await useRemote(f);
+  createDirectOutput:async(...args)=>{const out=await syntheticOutputOps.createDirectOutput(...args);return {...out,publish:async()=>{published++;await out.publish();}};}}}),task=await useRemote(f);
  const restore=await recovery(f.flow,task);
  assert.equal((await execute(f.flow,restore)).detail,'target_exists');assert.equal(f.calls.length,0);
  exists=false;
@@ -154,36 +155,30 @@ test('restore target preflight precedes extraction, unknown points fail, pinned 
  assert.deepEqual(f.calls.map(a=>a.operation),['points','points','restore']);
  assert.equal(f.calls.at(-1).generation.id,task.generationId);assert.equal(f.calls.at(-1).generation.options.passphrase,'FROZEN');
 });
-test('source authorization and grant identity are rechecked after all staging and before any write',async t=>{
- for(const mode of ['acl','remap']){
-  let changed=false;
-  const f=await fixture(t,{fileOps:{
-   stageSource:async(_root,_path,stage)=>({sourcePath:stage}),
-   stageFile:async(_root,_path,stage)=>{const file=join(stage,'single');await fs.writeFile(file,'one');changed=true;return {sourcePath:file};}
-  }}),task=await useRemote(f);
-  const extra=await f.flow.createSource(1000,{name:'extra',type:'file',ext:{schemaVersion:1,input:{kind:'shared-file',shareId:'share-a',path:'single'}}});
-  const current=await f.flow.updateTask(1000,task.id,{...f.body,targetId:task.targetId,expectedRevision:task.revision,ext:{schemaVersion:1,sources:[{sourceId:f.source.id,mountPath:'one'},{sourceId:extra.id,mountPath:'two'}]}});
-  const original=f.shares.resolve;
-  f.shares.resolve=async(...args)=>changed&&mode==='remap'?{path:join(f.root,'changed')}:original(...args);
-  f.shares.authorize=async(_uid,path)=>!(changed&&mode==='acl'&&path.endsWith('/source'));
-  assert.equal((await execute(f.flow,current)).detail,'authorization_required',mode);assert.equal(f.calls.length,0);
- }
+test('source authorization is rechecked by the original source adapter before any CLI write',async t=>{
+ const f=await fixture(t,{fileOps:{openDirectSource:async(root,path,authorize)=>{
+  f.shares.authorize=async()=>false;await authorize(join(root,path),'read');
+ }}}),task=await useRemote(f);
+ assert.equal((await execute(f.flow,task)).detail,'authorization_required');assert.equal(f.calls.length,0);
 });
-test('admission freezes nested recipes and directory plus file input, but refreshes access passwords after waiting for points',async t=>{
- const f=await fixture(t,{operationTimeout:5000,fileOps:{
-  stageSource:async(root,path,stage)=>{await fs.writeFile(join(stage,'tree'),'folder');return {sourcePath:stage};},
-  stageFile:async(root,path,stage)=>{const file=join(stage,'file');await fs.writeFile(file,'single');return {sourcePath:file};}
- }}),{flow,source,processor}=f;
+test('multi-source native plans fail without opening or copying either source',async t=>{
+ let opened=0;const f=await fixture(t,{fileOps:{openDirectSource:async()=>{opened++;throw Error();}}}),task=await useRemote(f);
+ const current=await f.flow.updateTask(1000,task.id,{...f.body,targetId:task.targetId,expectedRevision:task.revision,ext:{schemaVersion:1,sources:[{sourceId:f.source.id,mountPath:'one'},{sourceId:f.source.id,mountPath:'two'}]}});
+ assert.equal((await execute(f.flow,current)).detail,'execution_capability_unavailable');assert.equal(opened,0);assert.equal(f.calls.length,0);
+});
+test('admission freezes nested recipes and original directory input, but refreshes access passwords after waiting for points',async t=>{
+ const f=await fixture(t,{operationTimeout:5000}),{flow,source,processor}=f;
+ await fs.writeFile(join(f.root,'shared/source/tree'),'folder');
  const inner=await flow.createProcessor(1000,chain(processor.id)),outer=await flow.createProcessor(1000,chain(inner.id));
  const file=await flow.createSource(1000,{name:'one',type:'file',ext:{schemaVersion:1,input:{kind:'shared-file',shareId:'share-a',path:'file'}}});
  const remote=await flow.createTarget(1000,native());
- const task=await flow.createTask(1000,{...f.body,targetId:remote.id,processorId:outer.id,ext:{schemaVersion:1,sources:[{sourceId:source.id,mountPath:'folder'},{sourceId:file.id,mountPath:'more/single'}]}});
- await assert.rejects(flow.deleteSource(1000,file.id,{expectedRevision:1}),{code:'source_in_use'});
+ const task=await flow.createTask(1000,{...f.body,targetId:remote.id,processorId:outer.id,ext:{schemaVersion:1,sources:[{sourceId:source.id,mountPath:''}]}});
+ await assert.rejects(flow.deleteSource(1000,source.id,{expectedRevision:1}),{code:'source_in_use'});
  await assert.rejects(flow.deleteProcessor(1000,processor.id,{expectedRevision:1}),{code:'processor_in_use'});
  const started=Promise.withResolvers(),release=Promise.withResolvers(),calls=[];
  f.engine.run=async args=>{
   if(args.operation==='points'){started.resolve();await release.promise;return [];}
-  calls.push({...args,folder:await fs.readFile(join(args.source,'folder/tree'),'utf8'),file:await fs.readFile(join(args.source,'more/single'),'utf8')});
+  calls.push({...args,folder:await fs.readFile(join(args.source,'tree'),'utf8')});
   return {completed:true};
  };
  const reading=flow.points(1000,task.id,{expectedRevision:task.revision});await started.promise;
@@ -197,10 +192,10 @@ test('admission freezes nested recipes and directory plus file input, but refres
  await reading;
  const done=await finish(flow,run);assert.equal(done.state,'succeeded',JSON.stringify(done));assert.equal(done.result.kind,'restore-point');
  assert.equal(calls.length,1);const first=calls[0];assert.equal(first.generation.id,task.generationId);
- assert.equal(first.folder,'folder');assert.equal(first.file,'single');
+ assert.equal(first.folder,'folder');assert.equal(first.source,join(f.root,'shared/source'));
  assert.equal(first.generation.options.passphrase,'FROZEN');assert.equal(first.generation.target.credentials.password,'ROTATED');
  assert.equal(first.forceFull,true);assert.match(first.repository,/backup\.example/);
- await assert.rejects(fs.stat(first.source),{code:'ENOENT'});
+ assert.equal(await fs.readFile(join(first.source,'tree'),'utf8'),'folder');
  const next=(await flow.tasks()).find(t=>t.id===task.id);assert.notEqual(next.generationId,task.generationId);
  assert.equal((await execute(flow,next)).state,'succeeded');assert.equal(calls[1].generation.options.passphrase,'CHANGED');assert.equal(calls[1].generation.target.credentials.password,'DIFFERENT');
  assert.doesNotMatch(JSON.stringify([await flow.processors(),await flow.targets(),await flow.generations(task.id),await flow.runs(task.id)]),/FROZEN|CHANGED|ROTATED|DIFFERENT/);
@@ -224,11 +219,11 @@ test('managed Remote edits synchronize historical paths but preserve old endpoin
  assert.doesNotMatch(JSON.stringify(await flow.rcloneRemotes()),/OTHER|NEWER/);
 });
 test('accepted executions use their frozen deadline instead of the direct query budget',async t=>{
- const f=await fixture(t,{operationTimeout:1,fileOps:{stageSource:async()=>{await pause(30);return {sourcePath:'/synthetic'};}}}),task=await useRemote(f);
+ const f=await fixture(t,{operationTimeout:1,fileOps:{openDirectSource:async(...args)=>{await pause(30);return syntheticDirectSource(...args);}}}),task=await useRemote(f);
  const result=await execute(f.flow,task);assert.equal(result.state,'succeeded',JSON.stringify(result));
 });
 for(const warning of [false,true])test(`confirmed backup publishes one terminal state with a ${warning?'cleanup warning':'retention result'}`,async t=>{
- const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});let task=await useRemote(f),backedUp=false;
+ const f=await fixture(t,{fileOps:{openDirectSource:syntheticDirectSource}});let task=await useRemote(f),backedUp=false;
  const point={id:'20261212T010000Z',type:'full',time:'2026-12-12T01:00:00.000Z'};
  f.engine.run=async args=>{if(args.operation==='backup'){backedUp=true;return {completed:true};}if(args.operation==='points')return backedUp?[point]:[];if(args.operation==='retention-preview'){if(warning)throw Error('synthetic cleanup failure');return {version:1,chains:[],points:[point.id]};}throw Error('unexpected operation');};
  task=await f.flow.saveTaskSettings(1000,task.id,{expectedRevision:task.revision,retention:{mode:'chains',count:2}});const terminal=[],save=f.store.saveRun;f.store.saveRun=async r=>{if(!['queued','running','stopping'].includes(r.state))terminal.push(structuredClone(r));return save(r);};
@@ -304,7 +299,7 @@ test('a remapped directory grant after the last preflight cannot redirect public
 });
 
 for(const scenario of ['no points','unchanged point IDs','post-write query failure'])test('retained backup cannot checkpoint before confirmation: '+scenario,async t=>{
- const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});
+ const f=await fixture(t,{fileOps:{openDirectSource:syntheticDirectSource}});
  const original=await useRemote(f);
  const task=await f.flow.saveTaskSettings(1000,original.id,{expectedRevision:original.revision,retention:{mode:'chains',count:1}});
  const operations=[],checkpoints=[];
@@ -331,7 +326,7 @@ for(const scenario of ['no points','unchanged point IDs','post-write query failu
 });
 
 for(const unrelated of [false,true])test('automatic cleanup requires a confirmed point in its preview'+(unrelated?' even when another point appears':''),async t=>{
- const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});
+ const f=await fixture(t,{fileOps:{openDirectSource:syntheticDirectSource}});
  const original=await useRemote(f);
  const task=await f.flow.saveTaskSettings(1000,original.id,{expectedRevision:original.revision,retention:{mode:'chains',count:1}});
  const [a,b,c,d]=['01','02','03','04'].map(day=>({id:'202612'+day+'T010000Z',type:'full',time:'2026-12-'+day+'T01:00:00.000Z'}));
@@ -419,7 +414,7 @@ test('composite execution URLs retain Target paths beneath combine mappings',asy
  const target=await f.flow.createTarget(1000,cloud('pool/backups','root'));await f.flow.testTarget(1000,target.id,{expectedRevision:target.revision});assert.equal(f.calls.at(-1).repository,'rclone://root:/pool/backups');
 });
 test('incomplete current dependencies block new backups while historical restore metadata remains usable',async t=>{
- const f=await fixture(t,{fileOps:{stageSource:async()=>({sourcePath:'/synthetic'})}});f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});
+ const f=await fixture(t,{fileOps:{openDirectSource:syntheticDirectSource}});f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});
  await f.flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas\nknown_hosts=TRUSTED\n[root]\ntype=alias\nremote=leaf:data',names:['leaf','root'],expectedRevision:(await f.flow.rcloneRemotes()).revision});
  const target=await f.flow.createTarget(1000,cloud('backup','root')),task=await f.flow.createTask(1000,{...f.body,targetId:target.id});
  await f.flow.importRclone(1000,{config:'[leaf]\ntype=sftp\nhost=nas',names:['leaf'],replace:true,expectedRevision:(await f.flow.rcloneRemotes()).revision});

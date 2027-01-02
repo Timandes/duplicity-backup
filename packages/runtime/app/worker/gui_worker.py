@@ -22,7 +22,7 @@ if os.environ.get("DB_DIRECT_SOURCE"):
         if os.read(7, 1) != b"1":
             raise errors.FatalError("authorization_required", log.ErrorCode.user_error)
     def fatal_source(code):
-        raise errors.FatalError(code, log.ErrorCode.user_error)
+        log.FatalError(code, log.ErrorCode.user_error)
     install(source_path.Path, os.environ["DB_DIRECT_SOURCE"], 6, authorize_source, fatal_source)
     os.write(7, b'{"ready":"source-guard"}\n')
 

@@ -70,8 +70,13 @@ class SourceGuard:
         guard = self
         class Reader(io.FileIO):
             def verify(self):
-                now = guard.check(self.fileno(), os.fsencode(name))
-                if now.st_nlink != 1:
+                try:
+                    now = guard.check(self.fileno(), os.fsencode(name))
+                    if now.st_nlink != 1:
+                        raise SourceAccessError('unsafe_path')
+                except (SourceAccessError, OSError):
+                    if hasattr(guard, 'fatal'):
+                        guard.fatal('unsafe_path')
                     raise SourceAccessError('unsafe_path')
             def read(self, size=-1):
                 self.verify()
@@ -83,6 +88,7 @@ class SourceGuard:
 
 def install(path_class, root, fd, authorize, fatal):
     guard = SourceGuard(root, fd, authorize)
+    guard.fatal = fatal
     original_stat, original_list, original_open = path_class.setdata, path_class.listdir, path_class.open
     def checked(fn):
         try:

@@ -1,3 +1,4 @@
+import {syntheticDirectSource,syntheticOutputOps} from './test-fixtures/direct-execution.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -19,7 +20,7 @@ test('acceptance scenario continues an imported chain and restores both encrypte
  // descriptor-based file operations are replaced at their service boundary.
  const files=new Map(),points=new Map(),passphrases=new Map();
  const fileOps={
-  stageSource:async(root,path,stage)=>{await fs.cp(join(root,path),join(stage,'tree'),{recursive:true});return {sourcePath:join(stage,'tree')};},
+  openDirectSource:syntheticDirectSource,...syntheticOutputOps,
   preflightRestore:async()=>{},
   publishRestore:async(root,path,source)=>fs.cp(source,join(root,path),{recursive:true,errorOnExist:true,force:false})
  };
@@ -38,7 +39,7 @@ test('acceptance scenario continues an imported chain and restores both encrypte
     history.push({id,type:history.length?'incremental':'full',chain:history[0]?.id??id});
     points.set(generation.id,history);
    }else{
-    assert.equal(operation,'restore');assert.equal(files.get(time).generationId,generation.id);await fs.mkdir(destination);await fs.writeFile(join(destination,'fixture.txt'),files.get(time).bytes);
+    assert.equal(operation,'restore');assert.equal(files.get(time).generationId,generation.id);await fs.mkdir(destination,{recursive:true});await fs.writeFile(join(destination,'fixture.txt'),files.get(time).bytes);
    }
    return {completed:true};
   }};

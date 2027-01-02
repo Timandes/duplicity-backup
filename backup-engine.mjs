@@ -61,7 +61,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
     if(operation==='backup'){args.push(...(sourceFd===undefined?['--allow-source-mismatch']:[]),...(!opts.compression?['--no-compression']:[]),'--volsize',String(opts.volumeSize),'--full-if-older-than',opts.fullIfOlderThan,...(forceFull?['full']:[]),source,repository);}
     else if(operation==='points')args.push('collection-status',repository);
     else if(operation.startsWith('retention-')){if(!retention||!['chains','age'].includes(retention.mode))fail('invalid_retention');if(operation==='retention-clean')args.push('--force');args.push(retention.mode==='chains'?'remove-all-but-n-full':'remove-older-than',String(retention.count??retention.age),repository);}
-    else {if(!/^\d{8}T\d{6}Z$/.test(time??''))fail('invalid_restore_point');args.push('restore','--time',time,repository,destination);}
+    else {if(!/^\d{8}T\d{6}Z$/.test(time??''))fail('invalid_restore_point');args.push('restore',...(opts.volumeSize?['--volsize',String(opts.volumeSize)]:[]),'--time',time,repository,destination);}
     if(target.kind==='native'&&new URL(target.url).protocol==='sftp:')args.unshift('--ssh-options=-oStrictHostKeyChecking=yes');
     return await new Promise((resolve,reject)=>{
      let failure,diagnostic='',machine='',bytes=0,child,starting=Promise.resolve(),checking=Promise.resolve(),guardReady=false,requests='',authorizing=Promise.resolve();

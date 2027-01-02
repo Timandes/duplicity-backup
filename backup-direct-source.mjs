@@ -68,7 +68,8 @@ export async function* sourceEntries(bindings,shares,ctx){
  for(const {source,mountPath} of bindings){
   const loc=source.type==='directory'?source.ext:source.ext.input,grant=await shares.resolve(ctx.uid,loc.shareId,'read');
   const authorize=async(actual,mode)=>{
-   checkContext(ctx);if(actual!==grant.path&&!actual.startsWith(grant.path+'/'))fail('authorization_required',403);
+   checkContext(ctx);if((await shares.resolve(ctx.uid,loc.shareId,'read')).path!==grant.path)fail('authorization_required',403);
+   if(actual!==grant.path&&!actual.startsWith(grant.path+'/'))fail('authorization_required',403);
    if(await shares.authorize(ctx.uid,actual,mode)===false)fail('authorization_required',403);
   };
   if(source.type==='directory'){

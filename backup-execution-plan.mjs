@@ -29,10 +29,21 @@ export function compileExecutionPlan(generation,{forceFull=false,sourceGeneratio
  }
  const resources=bindings.map(b=>({sourceId:b.sourceId,type:b.source.type,mountPath:b.mountPath,
   access:b.source.type==='directory'||b.source.type==='file'?'original-path':b.source.type==='self-config'?'bounded-control':'repository'}));
+ const publicLocation=loc=>loc&&Object.fromEntries(Object.entries(loc).filter(([key])=>key!=='credentials'));
+ resources.forEach((resource,i)=>{const source=bindings[i].source;resource.location=source.type==='directory'?{shareId:source.ext.shareId,path:source.ext.path}:source.type==='file'?source.ext.input:undefined;});
+ resources.push({role:'target',type:target.type,location:publicLocation(target.ext.location??(target.type==='directory'?{shareId:target.ext.shareId,path:target.ext.path}:undefined))});
  const operations=effective.map(s=>({type:s.type,program:s.type==='duplicity'?'duplicity':'internal-stream',direction:s.ext.direction,
   ...(s.type==='duplicity'?{full:forceFull||s.ext.mode==='full-only',compression:s.ext.compression,volumeSizeMiB:s.ext.volumeSizeMiB,fullIfOlderThan:s.ext.fullIfOlderThan}:{} )}));
  if(mode==='native-restore')operations.push({type:'restore',program:'duplicity',point:single.source.ext.point});
  if(!mode.startsWith('native'))operations.push({type:target.type,program:target.type==='file'&&target.ext.location.kind!=='local'?'rclone':'target-writer'});
+ for(const operation of operations){
+  if(operation.type==='duplicity'){
+   const settings=effective.find(p=>p.type==='duplicity').ext;
+   operation.arguments=[operation.full?'full':'backup','--full-if-older-than',settings.fullIfOlderThan,'--volsize',String(settings.volumeSizeMiB),
+    ...(!settings.compression?['--no-compression']:[]),...(!settings.encryption.enabled?['--no-encryption']:[]),
+    '--archive-dir','$ENGINE_CACHE','--tempdir','$ENGINE_TMP','$SOURCE_ORIGINAL','$TARGET_REPOSITORY'];
+  }
+ }
  const plan={version:1,generationId:g.id,mode,resources,steps:operations,
   connections:operations.slice(1).map((_,i)=>({from:i,to:i+1,transport:'bounded-stream'})),
   locks:[{taskId:sourceGeneration?.taskId??g.taskId,generationId:sourceGeneration?.id??g.id}],

@@ -139,7 +139,7 @@ export function createFileTransport({engine,shares,fileOps={},clock=Date.now}){
       const access=mode==='read'?'read':'write';
       const {path:root}=await shares.resolve(ctx.uid,loc.shareId,access);
       const authorize=async(actual,permission)=>{
-        checkContext(ctx);
+        checkContext(ctx);if((await shares.resolve(ctx.uid,loc.shareId,access)).path!==root)fail('authorization_required',403);
         if(actual!==root&&!actual.startsWith(root+'/')||await shares.authorize(ctx.uid,actual,permission)===false)fail('authorization_required',403);
       };
       const dir=await (fileOps.openArtifactDirectory??openArtifactDirectory)(root,loc.path,task,generation,authorize,{write:access==='write',create:mode==='create',signal:ctx.signal});

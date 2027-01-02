@@ -15,7 +15,7 @@ const invalid=()=>fail('invalid_package');
 export function checkSize(length,limit=archiveLimit){
   if(length>limit)fail('size_limit',413);
 }
-function requirePassword(password){
+export function requirePassword(password){
   if(typeof password!=='string'||!password.length||Buffer.byteLength(password)>4096||!password.isWellFormed())fail('credential_missing');
 }
 export function deriveKey(password,salt){

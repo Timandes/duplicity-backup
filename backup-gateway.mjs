@@ -63,6 +63,7 @@ export function createGatewayApp({stateDir,tempDir,shares=createShareProvider(),
   app.put(route+'/:id',action(r=>r.api['update'+entity](r.uid,r.params.id,r.body)));
   app.delete(route+'/:id',action(r=>r.api['delete'+entity](r.uid,r.params.id,r.body)));
  }
+ app.post(PREFIX+'/api/tasks/:id/execution-plan',action(r=>r.api.previewExecution(r.uid,r.params.id,r.body)));
  app.post(PREFIX+'/api/config/import/preview',action(r=>r.api.previewConfig(r.uid,r.body)));
  app.post(PREFIX+'/api/config/import/apply',action(r=>r.api.applyConfig(r.uid,r.body)));
  app.get(PREFIX+'/api/config/import/status',action(r=>api.configImportStatus(r.uid)));

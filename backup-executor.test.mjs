@@ -1,0 +1,22 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {entity,duplicity} from './test-fixtures/entities.mjs';import {compileExecutionPlan} from './backup-execution-plan.mjs';import * as runtime from './backup-executor.mjs';
+const g={id:'gen',taskId:'task',sourcesSnapshot:[{sourceId:'source',mountPath:'',source:{id:'source',revision:1,...entity('directory',{shareId:'share',path:'original'})}}],processorSnapshot:{id:'processor',revision:1,...duplicity()},targetSnapshot:{id:'target',revision:1,...entity('duplicity',{location:{kind:'native',url:'s3://bucket/archive',credentials:{}}})}};
+test('native execution passes the original source and guard handle, never stages it',async()=>{
+ const calls=[],plan=compileExecutionPlan(g),ctx={uid:5,deadlineAt:Date.now()+30000,signal:new AbortController().signal};let closed=false;
+ const source={path:'/original',fd:17,verify:async()=>{},close:async()=>{closed=true;}};
+ const services={shares:{resolve:async()=>({path:'/share'}),authorize:async()=>true},openSource:async()=>source,targets:{write:async(target,data)=>{calls.push(data);return {completed:true};}}};
+ const result=await runtime.executePlan(plan,ctx,services);assert.equal(result.completed,true);assert.equal(closed,true);assert.equal(calls[0].handle.input.handle.root,'/original');assert.equal(calls[0].handle.input.handle.sourceFd,17);
+});
+test('restore plans write directly to the target allocation and preserve the historical generation',async()=>{
+ const restore={...g,sourcesSnapshot:[{sourceId:'point',mountPath:'',source:{id:'point',revision:1,...entity('duplicity-point',{sourceTaskId:'task',generationId:'gen',point:'20260101T000000Z'})}}],processorSnapshot:{id:'nop',revision:1,...entity('nop')},targetSnapshot:{id:'output',revision:1,...entity('directory',{shareId:'share',path:'new',mode:'create-new'})}};
+ const plan=compileExecutionPlan(restore,{sourceGeneration:g}),calls=[];
+ const result=await runtime.executePlan(plan,{deadlineAt:Date.now()+30000},{sinks:{restoreInto:async(target,ctx,fn)=>{await fn('/target/final');return {completed:true};}},targets:{restoreInto:async(...args)=>{calls.push(args);return {completed:true};}}});
+ assert.equal(result.completed,true);assert.equal(calls[0][2],'/target/final');assert.equal(calls[0][3].generation.id,'gen');
+});
+
+test('a remapped source grant cannot keep reading through a separately authorized old path',async()=>{
+ const plan=compileExecutionPlan(g),ctx={uid:5,deadlineAt:Date.now()+30000,signal:new AbortController().signal};let changed=false;
+ const shares={resolve:async()=>({path:changed?'/replacement':'/share'}),authorize:async()=>true};
+ const openSource=async(root,path,authorize)=>({path:'/share/original',verify:async(actual='/share/original')=>authorize(actual,'read'),close:async()=>{}});
+ await assert.rejects(runtime.executePlan(plan,ctx,{shares,openSource,targets:{write:async(_t,data)=>{changed=true;await data.handle.input.handle.sourceCheck('/share/original');return {completed:true};}}}),{code:'authorization_required'});
+});

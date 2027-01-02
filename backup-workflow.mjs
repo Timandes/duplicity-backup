@@ -7,11 +7,13 @@ import {createConfigRestore,recoverConfiguration} from './backup-config-restore.
 import {createAutomation} from './backup-automation.mjs';
 import {nextOccurrence} from './backup-schedule.mjs';
 import {fail,keys,parseTask,parseTarget,parseSource,optionalName,defaultSourceName,defaultTargetName,remoteDirectoryPath} from './backup-model.mjs';
-import {createSources,checkContext} from './backup-sources.mjs';
-import {createProcessors} from './backup-processors.mjs';
+import {checkContext} from './backup-sources.mjs';
+import {compileExecutionPlan} from './backup-execution-plan.mjs';
+import {executePlan} from './backup-executor.mjs';
+import {createExecutionTargets} from './backup-execution-targets.mjs';
 import {fileConnection} from './backup-file-transport.mjs';
 import {createTargets} from './backup-targets.mjs';
-import {stageSource,stageFile,openLocalRepository,openLocalTarget,preflightRestore} from './backup-files.mjs';
+import {openLocalRepository,openLocalTarget,preflightRestore} from './backup-files.mjs';
 import {ensureSpace} from './backup-space.mjs';
 import {createRcloneConfig,serializeRclone} from './backup-rclone.mjs';
 import {createRcloneSources} from './backup-rclone-sources.mjs';
@@ -27,7 +29,7 @@ const sourceLocation=source=>source.type==='directory'?source.ext:source.ext.inp
 const targetLocation=target=>target.type==='directory'?target.ext:target.ext.location;
 const remoteOf=target=>target.ext.location?.remote;
 const section=(current,name)=>serializeRclone(new Map([[name,current.sections.get(name)]]));
-const safeDetails=new Set(['rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention','invalid_target','operation_busy']);
+const safeDetails=new Set(['execution_capability_unavailable','rclone_not_ready','rclone_remote_missing','invalid_rclone_config','storage_unavailable','cli_failed','cli_unavailable','cli_auth_failed','cli_tls_failed','cli_permission_denied','rclone_unavailable','invalid_collections','snapshot_not_allowed','authorization_required','authorization_unavailable','unsafe_path','target_exists','insufficient_space','operation_interrupted','platform_unsupported','filesystem_denied','publication_uncertain','nested_repository','cli_timeout','size_limit','retention_changed','invalid_retention','invalid_target','operation_busy']);
 
 async function privateRoot(path){
  if(!isAbsolute(path)||normalize(path)!==path||path==='/')fail('storage_unavailable',503);
@@ -56,7 +58,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
  const configurationInstance=randomUUID();
  const lifetime=new AbortController(),leases=new Map(),browses=new Set(),previews=new Map();
  const targets=createTargets({store,engine,shares,rcloneConfig,fileOps,downloadDir:join(tempDir,'downloads')});
- const processors=createProcessors({store});
+ const executionTargets=createExecutionTargets({engine,shares,fileOps,downloadDir:join(tempDir,'downloads')});
  let discovery=lanDiscovery,probing=false,serial=Promise.resolve();
  const discoveryService=()=>{checkSignal(lifetime.signal);return discovery??=createLanDiscovery(lanNetwork);};
  const operationSignal=request=>AbortSignal.any([lifetime.signal,...(request?[request]:[]),AbortSignal.timeout(operationTimeout)]);
@@ -200,29 +202,24 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
    checkContext(ctx);
   }
   const scoped={resolve,authorize:(_user,path,permission)=>auth(path,permission)};
-  const sources=createSources({shares:scoped,fileOps:{stageSource,stageFile,...fileOps}});
+  const sinks=targetLocation(target)?.shareId?createExecutionTargets({engine,shares:scoped,fileOps}):executionTargets;
+  if(sinks!==executionTargets)ctx.defer(()=>sinks.close());
   // Keep grant identity checks in force inside the last publication/read,
   // including the target's own re-resolution after preflight.
   const destinations=targetLocation(target)?.shareId
    ?createTargets({store,engine,shares:scoped,rcloneConfig,fileOps}):targets;
   if(destinations!==targets)ctx.defer(()=>destinations.close());
-  return {validate,sources,destinations,resolve};
+  return {validate,scoped,sinks,destinations,resolve};
  }
  async function execute(uid,task,g,run,requestSignal,sourceGeneration){
   const signal=AbortSignal.any([lifetime.signal,requestSignal]),repository=sourceGeneration??g;
   const context={uid,runId:run.id,generation:g,forceFull:run.forceFull,trigger:run.trigger,signal,deadlineAt:Date.parse(run.deadlineAt)};
   return lease(repository,signal,true,()=>workspace(context,async ctx=>{
-   const target=g.targetSnapshot,{validate,sources,destinations,resolve}=guardedInputs(ctx,sourceGeneration);
+   const target=g.targetSnapshot,{validate,scoped,sinks,destinations,resolve}=guardedInputs(ctx,sourceGeneration);
    await validate();await readiness(repository.targetSnapshot);
-   ctx.restorePoint=async({point})=>{
-    await configuration(()=>refreshAccess(sourceGeneration));
-    const data=await destinations.read(sourceGeneration.targetSnapshot,point,{...ctx,generation:sourceGeneration});
-    return data.handle.root;
-   };
    ctx.readConfigSnapshot=()=>configuration(snapshot);
-   const input=await sources.read(g.sourcesSnapshot,ctx);
-   const output=await processors.process(g.processorSnapshot,input,ctx);
    await configuration(()=>refreshAccess(g));
+   const executionPlan=compileExecutionPlan(g,{forceFull:run.forceFull===true,sourceGeneration});
    const retain=task.retention.mode!=='all';
    let previousPointIds,confirmedPointIds;
    if(retain&&target.type==='duplicity'){
@@ -237,7 +234,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
     previousPointIds=new Set((await destinations.list(target,ctx)).map(p=>p.id));
    }
    await validate();
-   const receipt=await destinations.write(target,output,ctx);
+   const receipt=await executePlan(executionPlan,ctx,{shares:scoped,targets:destinations,sinks,openSource:fileOps.openDirectSource});
    if(previousPointIds){
     // CLI completion alone does not prove that a new restore point exists.
     // Confirm publication before checkpointing or entering warning-only cleanup.
@@ -393,7 +390,16 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   updateTask:(uid,id,body)=>configuration(()=>saveTask(uid,body,id)),
   deleteTask:(_uid,id,body)=>configuration(async()=>{const result=await store.deleteTask(id,body.expectedRevision);await automation.refresh();return result;}),
   deleteRun:(_uid,id,runId,body)=>configuration(()=>store.deleteRun(id,runId,body.expectedRevision)),
-  readDownload:targets.readDownload,
+  readDownload:executionTargets.readDownload,
+  previewExecution:(uid,id,body)=>configuration(async()=>{
+   keys(body,['expectedRevision','generationId','forceFull'],'invalid_task');if(body.forceFull!==undefined&&typeof body.forceFull!=='boolean')fail('invalid_task');await syncRclone();const task=await store.resolveTask(id);
+   if(task.revision!==body.expectedRevision)fail('task_changed',409);
+   const g=await store.resolveGeneration(id,body.generationId??task.generationId);
+   let sourceGeneration;const point=g.sourcesSnapshot[0]?.source;
+   if(point?.type==='duplicity-point')sourceGeneration=await store.resolveGeneration(point.ext.sourceTaskId,point.ext.generationId);
+   for(const {source} of g.sourcesSnapshot)await grant(uid,sourceLocation(source),'read');await grant(uid,targetLocation(g.targetSnapshot),'write');
+   return compileExecutionPlan(g,{forceFull:body.forceFull===true,sourceGeneration});
+  }),
   points(uid,id,body,signal){
    keys(body,['expectedRevision','generationId'],'invalid_task');
    return direct(uid,id,body,'points',signal,async(_task,target,ctx)=>({generationId:ctx.generation.id,points:await targets.list(target,ctx)}));
@@ -424,7 +430,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   async stop(){lifetime.abort();await Promise.all([automation.close(),discovery?.close()]);await serial;},
   async dispose(){
    rcloneSources.close();
-   try{await targets.close();}finally{try{await rcloneConfig.close();}finally{await store.close();}}
+   try{await executionTargets.close();await targets.close();}finally{try{await rcloneConfig.close();}finally{await store.close();}}
   }
  };
 }

@@ -25,3 +25,16 @@ test('compiles ordered stream operations and a target sink',()=>{
  const plan=module.compileExecutionPlan({...generation,processorSnapshot:{id:'chain',revision:1,...entity('chain',{nodes})},targetSnapshot:{id:'download',revision:1,...entity('download',{fileName:'backup.bin'})}});
  assert.equal(plan.mode,'stream');assert.deepEqual(plan.steps.map(s=>s.type),['archive','compression','encryption','download']);assert.doesNotMatch(JSON.stringify(plan),/HIDDEN/);
 });
+
+test('legacy staged generations rotate once while their original repository identity is retained',async t=>{
+ const fs=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),{createStore}=await import('./backup-store.mjs');
+ const root=await fs.mkdtemp(join(tmpdir(),'db-execution-migration-')),store=createStore({stateDir:join(root,'state')});t.after(async()=>{await store.close();await fs.rm(root,{recursive:true,force:true});});
+ const a=await store.createSource(entity('directory',{shareId:'share',path:'original'})),p=await store.createProcessor(duplicity()),d=await store.createTarget(entity('duplicity',{location:{kind:'native',url:'s3://bucket/archive',credentials:{}}}));
+ const task=await store.createTask({name:'legacy',type:'backup',processorId:p.id,targetId:d.id,ext:{schemaVersion:1,sources:[{sourceId:a.id,mountPath:''}]}});
+ const snapshot=await store.exportPrivate();for(const g of snapshot.generations)delete g.executionVersion;await store.importPrivate(snapshot);
+ await store.setRemoteConfigs(new Map(),{sections:new Map()});
+ const current=(await store.listTasks())[0];assert.notEqual(current.generationId,task.generationId);assert.equal(current.revision,task.revision+1);
+ assert.equal((await store.resolveGeneration(task.id,current.generationId)).executionVersion,2);
+ assert.equal((await store.resolveGeneration(task.id,task.generationId)).executionVersion,undefined);
+ await store.setRemoteConfigs(new Map(),{sections:new Map()});assert.equal((await store.listTasks())[0].generationId,current.generationId);
+});

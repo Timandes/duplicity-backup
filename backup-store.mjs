@@ -49,6 +49,7 @@ function content(snapshot){
  if(loc?.kind==='native')loc.credentials={username:loc.credentials.username};
  if(loc?.kind==='rclone')loc.connection=remoteConnection(loc.remote,remoteConfig);
  return {
+  executionVersion:snapshot.executionVersion??1,
   sources:sourcesSnapshot.map(({sourceId,mountPath,source})=>({sourceId,mountPath,type:source.type,ext:source.ext})),
   processor:recipe(processorSnapshot),target:{id:target.id,type:target.type,ext:target.ext}
  };
@@ -119,8 +120,8 @@ export function validateProcessorSnapshot(root){
  }
 }
 function validateGeneration(g,task){
- keys(g,['id','taskId','createdAt','sourcesSnapshot','processorSnapshot','targetSnapshot','remoteConfig'],'invalid_snapshot');
- parseId(g.id);parseId(g.taskId);
+ keys(g,['id','taskId','createdAt','sourcesSnapshot','processorSnapshot','targetSnapshot','remoteConfig','executionVersion'],'invalid_snapshot');
+ parseId(g.id);parseId(g.taskId);if(g.executionVersion!==undefined&&(g.executionVersion!==2||task.type!=='backup'||g.targetSnapshot?.type!=='duplicity'))invalid();
  if(typeof g.createdAt!=='string'||!Number.isFinite(Date.parse(g.createdAt)))invalid();
  parseBindings(g.sourcesSnapshot.map(({source,...binding})=>{
   if(validateEntity('sources',source).id!==binding.sourceId)invalid();
@@ -226,7 +227,7 @@ export function createStore({stateDir,clock=Date.now}){
  function snapshot(task){
   const sourcesSnapshot=task.ext.sources.map(b=>({...b,source:get('sources',b.sourceId)}));
   const processorSnapshot=resolveTree(get('processors',task.processorId)),targetSnapshot=get('targets',task.targetId);
-  const result={sourcesSnapshot,processorSnapshot,targetSnapshot},loc=targetSnapshot.ext.location;
+  const result={sourcesSnapshot,processorSnapshot,targetSnapshot,...(task.type==='backup'&&targetSnapshot.type==='duplicity'?{executionVersion:2}:{})},loc=targetSnapshot.ext.location;
   if(loc?.kind==='rclone'){
    const remote=find('remoteConfigs',loc.remote);
    if(!remote)fail('rclone_not_ready',409);
@@ -500,6 +501,7 @@ export function validatePrivateSnapshot(data){
    const g=get('generations',generationId);
    if(g.taskId!==id)invalid();
    const current={
+    ...(g.executionVersion===undefined?{}:{executionVersion:g.executionVersion}),
     sourcesSnapshot:task.ext.sources.map(b=>({...b,source:get('sources',b.sourceId)})),
     processorSnapshot:resolve(get('processors',task.processorId)),targetSnapshot:get('targets',task.targetId)
    };

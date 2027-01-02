@@ -1,4 +1,6 @@
 export function classifyCliError(message){
+ if(message.includes('unsafe_path'))return 'unsafe_path';
+ if(message.includes('authorization_required'))return 'authorization_required';
  if(message.includes('invalid_collections'))return 'invalid_collections';
  if(message.includes('snapshot_not_allowed'))return 'snapshot_not_allowed';
  if(/no space left|not enough.*space|disk quota exceeded/i.test(message))return 'insufficient_space';

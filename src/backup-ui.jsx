@@ -55,7 +55,7 @@ export function ErrorBox({code}){return code?<div className="note error" role="a
 export function Empty({title,text,children}){return <section className="card empty"><div className="symbol">▤</div><h3>{title}</h3><p>{text}</p>{children}</section>;}
 export function Limits({restore=false,steps=[]}){
  const archive=steps.some(p=>p.type==='archive'&&p.ext.direction==='pack');
- return <details className="limits"><summary>{restore?'恢复':'备份'}说明</summary><p>{archive?'普通归档含编码开销最多 64 MiB，最多 65536 项，目录深度最多 128 层。':'不设固定备份大小或文件数量上限。'}暂存和恢复时检查可用空间，空间不足会中止。拒绝链接和特殊文件。暂存期间源文件仍可能变化。</p>{restore&&<p>支持跨文件系统恢复，只发布到尚不存在的新目录，不覆盖已有内容；提交前重新检查共享授权、远端完整备份链和精确恢复点。不承诺所有权、ACL 或完整元数据保真。</p>}</details>;}
+ return <details className="limits"><summary>{restore?'恢复':'备份'}说明</summary><p>{archive?'普通归档采用流式处理，不设固定总大小或文件数量上限，来源目录遍历最多 128 层。':'不设固定备份大小或文件数量上限。'}直接读取来源，处理步骤之间不保存完整文件。引擎工作文件和最终输出会检查可用空间，空间不足会中止。拒绝链接、硬链接和特殊文件；读取期间源文件仍可能变化。</p>{restore&&<p>支持跨文件系统恢复，只发布到尚不存在的新目录，不覆盖已有内容；提交前重新检查共享授权、远端完整备份链和精确恢复点。不承诺所有权、ACL 或完整元数据保真。</p>}</details>;}
 export function TaskSummary({task,data}){
  const target=data.targets.find(t=>t.id===task.targetId),processor=data.processors.find(p=>p.id===task.processorId);
  return <div className="summary"><b>{task.name||taskKind(task.type)}</b><dl className="kv">

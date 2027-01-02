@@ -13,8 +13,8 @@ async function parentAt(root,relative,{create=false}={}){
  assertRelative(relative,{allowEmpty:true});let h=await fs.open('/proc/self/fd/'+root,C.O_RDONLY|C.O_DIRECTORY);
  try{for(const part of relative.split('/').filter(Boolean)){
    const name='/proc/self/fd/'+h.fd+'/'+part;
-   if(create)try{await fs.mkdir(name,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
-   const next=await fs.open(name,C.O_RDONLY|C.O_DIRECTORY|C.O_NOFOLLOW);await h.close();h=next;
+   let made=false;if(create)try{await fs.mkdir(name,{mode:0o700});made=true;}catch(e){if(e.code!=='EEXIST')throw e;}
+   const next=await fs.open(name,C.O_RDONLY|C.O_DIRECTORY|C.O_NOFOLLOW);if(made)await next.chmod(0o700);await h.close();h=next;
   }return h;
  }catch(e){await h.close();throw e;}
 }
@@ -24,7 +24,7 @@ export async function writeEntries(entries,fd,ctx,verify=async()=>{}){
   const parts=entry.path.split('/'),name=parts.pop(),parent=await parentAt(fd,parts.join('/'),{create:true});let file;
   try{const target='/proc/self/fd/'+parent.fd+'/'+name;
    if(entry.type==='directory'){
-    try{await fs.mkdir(target,{mode:0o700});}catch(e){if(!entry.synthetic||e.code!=='EEXIST')throw e;const st=await fs.lstat(target);if(!st.isDirectory())fail('unsafe_path');}
+    try{await fs.mkdir(target,{mode:0o700});const h=await fs.open(target,C.O_RDONLY|C.O_DIRECTORY|C.O_NOFOLLOW);try{await h.chmod(0o700);}finally{await h.close();}}catch(e){if(!entry.synthetic||e.code!=='EEXIST')throw e;const st=await fs.lstat(target);if(!st.isDirectory())fail('unsafe_path');}
    }else if(entry.type==='file'){
     file=await fs.open(target,C.O_WRONLY|C.O_CREAT|C.O_EXCL|C.O_NOFOLLOW,0o600);
     for await(const chunk of entry.open()){checkContext(ctx);await verify();await ensureSpace('/proc/self/fd/'+parent.fd,chunk.length);await file.writeFile(chunk);}
@@ -49,7 +49,8 @@ export function createExecutionTargets({engine,shares,fileOps={},downloadDir,clo
  async function directory(definition,ctx,write){
   const loc=definition.ext,grant=await shares.resolve(ctx.uid,loc.shareId,'write');
   const authorize=async(actual,permission)=>{
-   checkContext(ctx);if(actual!==grant.path&&!actual.startsWith(grant.path+'/'))fail('authorization_required',403);
+   checkContext(ctx);if((await shares.resolve(ctx.uid,loc.shareId,'write')).path!==grant.path)fail('authorization_required',403);
+   if(actual!==grant.path&&!actual.startsWith(grant.path+'/'))fail('authorization_required',403);
    if(await shares.authorize(ctx.uid,actual,permission)===false)fail('authorization_required',403);
   };
   const output=await (fileOps.createDirectOutput??createDirectOutput)(grant.path,loc.path,authorize,ctx);

@@ -95,3 +95,10 @@ test('managed file operations honor their own deadline, registry and permanent s
  await engine.stop();
  await assert.rejects(engine.runFile(args),{code:'operation_interrupted'});
 });
+
+test('restore uses its frozen volume size for Duplicity temporary-space estimates',async t=>{
+ const point='20260101T000000Z',frame='INFO 3\nbackend local\narchive-dir private\nchain-complete\n full '+point+' 1 enc\norphaned-sets-num 0\nincomplete-sets-num 0\n\n';
+ const {dir,engine}=await fixture(t,`import fs from 'node:fs';fs.writeFileSync(process.argv.at(-1),JSON.stringify(process.argv.slice(2)));fs.writeSync(3,${JSON.stringify(frame)});`),capture=join(dir,'capture');
+ await engine.run({operation:'restore',generation,repository:'file:///synthetic',destination:capture,time:point});
+ const args=JSON.parse(await fs.readFile(capture,'utf8'));assert.equal(args[args.indexOf('--volsize')+1],'10');
+});

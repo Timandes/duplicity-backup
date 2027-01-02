@@ -1,3 +1,5 @@
+import {syntheticDirectSource} from './test-fixtures/direct-execution.mjs';
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -172,7 +174,7 @@ test('maintenance cancels active and queued runs and a direct probe, then waits 
   testRclone:async({signal})=>{probe.resolve();await new Promise(r=>signal.addEventListener('abort',r,{once:true}));probeStopped.resolve();},
   run:async({signal})=>{started.resolve();await new Promise(r=>signal.addEventListener('abort',r,{once:true}));cleaning.resolve();await release.promise;signal.throwIfAborted();}
  };
- const {flow,stateDir}=await fixture(t,{engine:synthetic,shares:{resolve:async()=>({path:'/synthetic'}),authorize:async()=>true},fileOps:{stageSource:async(_r,_p,stage)=>({sourcePath:stage})}});
+ const {flow,stateDir}=await fixture(t,{engine:synthetic,shares:{resolve:async()=>({path:'/synthetic'}),authorize:async()=>true},fileOps:{openDirectSource:syntheticDirectSource}});
  const original=await flow.createSource(1000,entity('directory',{shareId:'share',path:'source'}));
  const processor=await flow.createProcessor(1000,duplicity()),target=await flow.createTarget(1000,entity('duplicity',{location:{kind:'native',url:'s3://synthetic/archive'}}));
  const task=await flow.createTask(1000,taskBody(original.id,processor.id,target.id));
@@ -329,7 +331,7 @@ test('local file exports publish complete encrypted versions and retain only the
   openArtifactDirectory:async()=>({
    close:async()=>{},list:async()=>[...files].map(([name,bytes])=>({name,size:bytes.length})),
    read:async(info,consume)=>consume([files.get(info.name)]),
-   publish:async(name,path)=>files.set(name,await fs.readFile(path)),
+   publishStream:async(makeName,input)=>{const chunks=[];for await(const b of input)chunks.push(b);const bytes=Buffer.concat(chunks),name=makeName({size:bytes.length,digest:createHash('sha256').update(bytes).digest('hex')});files.set(name,bytes);return name;},
    remove:async info=>files.delete(info.name)
   })
  }});
@@ -370,14 +372,14 @@ for(const scenario of ['clock rollback','same millisecond','missing from preview
     return scenario==='missing from preview'&&lists>1?rows.slice(1):rows;
    },
    read:async(info,consume)=>consume([files.get(info.name)]),
-   async publish(name,path){
-    const bytes=await fs.readFile(path);
+   async publishStream(makeName,input){
+    const chunks=[];for await(const b of input)chunks.push(b);const bytes=Buffer.concat(chunks),name=makeName({size:bytes.length,digest:createHash('sha256').update(bytes).digest('hex')});
     files.set(name,bytes);
     // Another machine's verified package sorts ahead of the new one.
     const parts=name.split('-');
     if(scenario==='clock rollback')parts[1]=String(Number(parts[1])+86400000);
     parts[2]=parts[2].slice(0,16)+'f'.repeat(32);
-    files.set(parts.join('-'),bytes);
+    files.set(parts.join('-'),bytes);return name;
    },
    remove:async({name})=>{removed.push(name);files.delete(name);}
   })

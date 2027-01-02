@@ -181,7 +181,7 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
       case 'duplicity':{
         const {ext:settings}=parseProcessor({name:'duplicity',type:'duplicity',ext:handle.settings});
         if(ctx.generation.processorSnapshot&&!equal(settings,settingsFor(ctx.generation)))incompatible();
-        const result=await repository(ext.location,ctx,'backup',{source:handle.input.handle.root,
+        const result=await repository(ext.location,ctx,'backup',{source:handle.input.handle.root,sourceFd:handle.input.handle.sourceFd,sourceCheck:handle.input.handle.sourceCheck,
           forceFull:settings.mode==='full-only'||ctx.forceFull===true},settings);
         if(result?.completed!==true)fail('publication_uncertain',409);
         return receipt('restore-point');
@@ -259,6 +259,6 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
     }
     return {state:'succeeded',deleted:deleteCount};
   }
-  return {write:(...args)=>write(...args).catch(rethrowStagingError),list,read,preview,clean,
+  return {restoreInto:async(target,id,destination,ctx)=>{const {ext}=definition(target,ctx);const points=await list(target,ctx);if(!points.some(p=>p.id===id))fail('snapshot_not_allowed',409);return repository(ext.location,ctx,'restore',{destination,time:id});},write:(...args)=>write(...args).catch(rethrowStagingError),list,read,preview,clean,
     readDownload:download.readDownload,close:download.close};
 }
