@@ -1,3 +1,4 @@
+import {duplicityArguments} from './backup-execution-commands.mjs';
 import {createRcloneProbe} from './backup-rclone-probe.mjs';
 import {parseRetentionFrame} from './backup-retention.mjs';
 import fs from 'node:fs/promises';
@@ -57,12 +58,8 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
      const h=await fs.open(rcloneConfigPath,constants.O_RDONLY|constants.O_NOFOLLOW);try{const s=await h.stat();if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o7777)!==0o600||s.nlink!==1)fail('storage_unavailable',503);}finally{await h.close();}
      env.RCLONE_CONFIG=rcloneConfigPath;
     }
-    const args=['--name','duplicity-backup-'+generation.id,'--archive-dir',cache,'--tempdir',tmp,'--log-fd','3','--verbosity','notice','--num-retries','1',...(!opts.encryption?['--no-encryption']:[])];
-    if(operation==='backup'){args.push(...(sourceFd===undefined?['--allow-source-mismatch']:[]),...(!opts.compression?['--no-compression']:[]),'--volsize',String(opts.volumeSize),'--full-if-older-than',opts.fullIfOlderThan,...(forceFull?['full']:[]),source,repository);}
-    else if(operation==='points')args.push('collection-status',repository);
-    else if(operation.startsWith('retention-')){if(!retention||!['chains','age'].includes(retention.mode))fail('invalid_retention');if(operation==='retention-clean')args.push('--force');args.push(retention.mode==='chains'?'remove-all-but-n-full':'remove-older-than',String(retention.count??retention.age),repository);}
-    else {if(!/^\d{8}T\d{6}Z$/.test(time??''))fail('invalid_restore_point');args.push('restore',...(opts.volumeSize?['--volsize',String(opts.volumeSize)]:[]),'--time',time,repository,destination);}
-    if(target.kind==='native'&&new URL(target.url).protocol==='sftp:')args.unshift('--ssh-options=-oStrictHostKeyChecking=yes');
+    const args=duplicityArguments({operation,generation,cache,tmp,source,repository,destination,time,forceFull,directSource:sourceFd!==undefined,retention});
+    for(const path of [runDir,cache,...monitorPaths])await ensureSpace(path);
     return await new Promise((resolve,reject)=>{
      let failure,diagnostic='',machine='',bytes=0,child,starting=Promise.resolve(),checking=Promise.resolve(),guardReady=false,requests='',authorizing=Promise.resolve();
      const stop=code=>{failure??=code;if(child?.pid)kill(child);};
@@ -93,7 +90,7 @@ export function createEngine({cliPath=defaultCli,rclonePaths=SYSTEM_RCLONE_PATHS
       clearTimeout(deadline);clearInterval(monitor);signal?.removeEventListener('abort',abort);await starting;await checking;await authorizing;active.delete(item);
       if(sourceFd!==undefined&&!guardReady)failure??='execution_capability_unavailable';
       if(failure||code!==0)return reject(Object.assign(new Error(failure??safeError(diagnostic)),{code:failure??safeError(diagnostic),status:502}));
-      try{if(operation==='restore'&&!parseCollections(machine).some(p=>p.id===time))fail('snapshot_not_allowed',409);resolve(operation==='points'?parseCollections(machine):operation.startsWith('retention-')?parseRetentionFrame(machine):{completed:true});}catch(e){reject(e);}
+      try{for(const path of [runDir,cache,...monitorPaths])await ensureSpace(path);if(['backup','restore'].includes(operation)&&/^WARNING (8|9|10|12|13)(?: |$)/m.test(machine))fail('filesystem_denied',502);if(operation==='restore'&&!parseCollections(machine).some(p=>p.id===time))fail('snapshot_not_allowed',409);resolve(operation==='points'?parseCollections(machine):operation.startsWith('retention-')?parseRetentionFrame(machine):{completed:true});}catch(e){reject(e);}
      });
     });
    }finally{await fs.rm(runDir,{recursive:true,force:true});}

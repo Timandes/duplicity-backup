@@ -1,4 +1,5 @@
 export function classifyCliError(message){
+ if(message.includes('filesystem_denied'))return 'filesystem_denied';
  if(message.includes('unsafe_path'))return 'unsafe_path';
  if(message.includes('authorization_required'))return 'authorization_required';
  if(message.includes('invalid_collections'))return 'invalid_collections';

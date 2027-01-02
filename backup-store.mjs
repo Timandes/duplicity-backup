@@ -91,7 +91,7 @@ const runFields={
  scheduledAt:timestamp,triggeredAt:timestamp,nextScheduledAt:timestamp,
  localKey:value=>typeof value==='string'&&timestamp(value+'Z'),triggerKey:plain,
  targetName:plain,detail:identifier,forceFull:boolean,
- result:value=>checkFields(value,receiptFields),retention:value=>checkFields(value,retentionFields)
+ cleanup:value=>checkFields(value,retentionFields),result:value=>checkFields(value,receiptFields),retention:value=>checkFields(value,retentionFields)
 };
 
 function validateEntity(table,value){

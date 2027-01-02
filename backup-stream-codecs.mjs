@@ -1,3 +1,4 @@
+import {gzipOptions} from './backup-execution-commands.mjs';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {createGzip,createGunzip} from 'node:zlib';
@@ -62,7 +63,7 @@ export async function* unpackEntries(input,ctx){
 
 export async function* zlibStream(input,direction,ctx,level){
  const source=Readable.from(input,{objectMode:false,highWaterMark:65536});
- const transform=direction==='compress'?createGzip({level}):createGunzip();
+ const transform=direction==='compress'?createGzip(gzipOptions(level)):createGunzip();
  const pumping=pipeline(source,transform,{signal:ctx.signal});pumping.catch(()=>{});
  try{for await(const bytes of transform){checkContext(ctx);yield bytes;}await pumping;}
  finally{source.destroy();transform.destroy();await pumping.catch(()=>{});}

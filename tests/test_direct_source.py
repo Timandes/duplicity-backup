@@ -26,3 +26,35 @@ class DirectSourceTests(unittest.TestCase):
     g=module.SourceGuard(os.fsencode(root),fd,lambda path:(_ for _ in ()).throw(PermissionError()))
     with self.assertRaises(module.SourceAccessError):g.list(os.fsencode(root))
    finally:os.close(fd)
+
+class FatalSource(BaseException):
+ pass
+
+class GuardIOTests(unittest.TestCase):
+ @unittest.skipUnless(Path('/proc/self/fd').is_dir(),'Linux descriptors required')
+ def test_enumeration_and_payload_io_failures_are_fatal_not_skipped(self):
+  import errno, io
+  from unittest.mock import patch
+  class FakePath:
+   def __init__(self,name):self.name=os.fsencode(name);self.fileobj=None
+   def setdata(self):pass
+   def listdir(self):return []
+   def open(self,mode='rb'):return open(self.name,mode)
+   def set_from_stat(self):pass
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);(root/'file').write_bytes(b'original');fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+   try:
+    def fatal(code):raise FatalSource(code)
+    module.install(FakePath,os.fsencode(root),fd,lambda p:None,fatal)
+    with patch.object(module.os,'listdir',side_effect=OSError(errno.EIO,'synthetic I/O')):
+     with self.assertRaises(FatalSource):FakePath(root).listdir()
+    real_file=io.FileIO
+    class BrokenRead(real_file):
+     def read(self,*args):raise OSError(errno.EIO,'synthetic I/O')
+     def readinto(self,*args):raise OSError(errno.EIO,'synthetic I/O')
+    with patch.object(module.io,'FileIO',BrokenRead):
+     for method in ['read','readinto']:
+      with FakePath(root/'file').open() as reader:
+       with self.assertRaises(FatalSource):
+        reader.read(1) if method=='read' else reader.readinto(bytearray(1))
+   finally:os.close(fd)

@@ -38,3 +38,16 @@ test('legacy staged generations rotate once while their original repository iden
  assert.equal((await store.resolveGeneration(task.id,task.generationId)).executionVersion,undefined);
  await store.setRemoteConfigs(new Map(),{sections:new Map()});assert.equal((await store.listTasks())[0].generationId,current.generationId);
 });
+
+test('previews include frozen restore operands, streaming commit commands and gzip options',()=>{
+ const sourceGeneration=structuredClone(generation),point='20260101T000000Z';
+ const restore={...generation,id:'restore-gen',sourcesSnapshot:[{sourceId:'point',mountPath:'',source:{id:'point',revision:1,...entity('duplicity-point',{sourceTaskId:'task',generationId:'gen',point})}}],processorSnapshot:{id:'copy',revision:1,...entity('nop',{})},targetSnapshot:{id:'out',revision:1,...entity('directory',{shareId:'share',path:'new',mode:'create-new'})}};
+ const plan=module.compileExecutionPlan(restore,{sourceGeneration}),command=plan.steps.at(-1).arguments;
+ assert.ok(command.includes('--no-restore-ownership'));assert.equal(command[command.indexOf('--volsize')+1],'77');assert.deepEqual(command.slice(-2),['$SOURCE_REPOSITORY','$TARGET_NEW_DIRECTORY']);
+ const nodes=[entity('archive',{format:'json',direction:'pack'}),entity('compression',{algorithm:'gzip',direction:'compress',level:6})].map((p,i)=>({nodeId:'n'+i,processorId:'p'+i,processor:{id:'p'+i,revision:1,...p}}));
+ const stream=module.compileExecutionPlan({...generation,processorSnapshot:{id:'chain',revision:1,...entity('chain',{nodes})},targetSnapshot:{...target,type:'file'}});
+ assert.deepEqual(stream.steps.find(s=>s.type==='compression').options,{level:6});
+ assert.deepEqual(stream.steps.at(-1).commands.map(c=>c.operation),['stream-capabilities','stream-upload','read','stream-publish','list','read']);
+ assert.deepEqual(stream.steps.at(-1).commands.filter(c=>c.operation==='stream-upload'||c.operation==='stream-publish').map(c=>c.arguments[0]),['rcat','rcat']);
+ assert.ok(stream.cleanup.some(c=>c.type==='remote-owned-objects'));
+});

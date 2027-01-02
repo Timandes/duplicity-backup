@@ -59,6 +59,8 @@ class SourceGuard:
         fd, _ = self.open(name, True)
         try:
             return [os.fsencode(x) for x in os.listdir(fd)]
+        except OSError as error:
+            raise SourceAccessError('filesystem_denied') from error
         finally:
             os.close(fd)
 
@@ -80,10 +82,20 @@ class SourceGuard:
                     raise SourceAccessError('unsafe_path')
             def read(self, size=-1):
                 self.verify()
-                return super().read(size)
+                try:
+                    return super().read(size)
+                except OSError as error:
+                    if hasattr(guard, 'fatal'):
+                        guard.fatal('filesystem_denied')
+                    raise SourceAccessError('filesystem_denied') from error
             def readinto(self, buffer):
                 self.verify()
-                return super().readinto(buffer)
+                try:
+                    return super().readinto(buffer)
+                except OSError as error:
+                    if hasattr(guard, 'fatal'):
+                        guard.fatal('filesystem_denied')
+                    raise SourceAccessError('filesystem_denied') from error
         return Reader(fd, mode='rb', closefd=True)
 
 def install(path_class, root, fd, authorize, fatal):
@@ -93,8 +105,8 @@ def install(path_class, root, fd, authorize, fatal):
     def checked(fn):
         try:
             return fn()
-        except SourceAccessError:
-            fatal('unsafe_path')
+        except (SourceAccessError, OSError) as error:
+            fatal('filesystem_denied' if isinstance(error, OSError) or str(error) == 'filesystem_denied' else 'unsafe_path')
     def setdata(self):
         if not guard.contains(self.name):
             return original_stat(self)

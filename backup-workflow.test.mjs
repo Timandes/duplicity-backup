@@ -430,3 +430,27 @@ test('retired historical closure is size-preflighted before leaf credentials are
  await assert.rejects(f.flow.saveRclone(1000,'s3',{fields:{known_hosts:'K'.repeat(16384)},expectedRevision:(await f.flow.rcloneRemotes()).revision}),{code:'rclone_snapshot_too_large'});
  assert.equal(await fs.readFile(file,'utf8'),before);await f.flow.init();assert.ok(Buffer.byteLength((await f.store.resolveGeneration(task.id,task.generationId)).remoteConfig)<=65536);
 });
+
+test('queued historical restore refreshes connection credentials while preserving repository and GPG identity',async t=>{
+ const f=await fixture(t,{fileOps:{preflightRestore:async()=>{}}}),task=await useRemote(f),restore=await recovery(f.flow,task),started=Promise.withResolvers(),release=Promise.withResolvers();t.after(()=>release.resolve());
+ let first=true,observed;
+ f.engine.run=async args=>{
+  if(args.operation==='points'){if(first){first=false;started.resolve();await release.promise;}return [{id:'20261212T010000Z',type:'full'}];}
+  if(args.operation==='restore')observed=args;return {completed:true};
+ };
+ const reading=f.flow.points(1000,task.id,{expectedRevision:task.revision});await started.promise;
+ const run=await submit(f.flow,restore);await f.flow.updateTarget(1000,task.targetId,{...native('ROTATED-WHILE-QUEUED'),expectedRevision:1});release.resolve();await reading;
+ const completed=await finish(f.flow,run);assert.equal(completed.state,'succeeded',JSON.stringify(completed));assert.equal(observed.generation.target.credentials.password,'ROTATED-WHILE-QUEUED');assert.equal(observed.generation.options.passphrase,'FROZEN');assert.equal(observed.generation.id,task.generationId);
+});
+
+test('failed remote cleanup remains visible in the durable failed run',async t=>{
+ const f=await fixture(t);f.engine.status=async()=>({duplicity:{state:'ready'},rclone:{state:'ready'}});
+ f.engine.runFile=async({operation})=>{if(operation==='stream-capabilities')return {Features:{PutStream:true}};throw Object.assign(Error(),{code:operation==='stream-delete'?'cli_permission_denied':'cli_timeout'});};
+ const source=await f.flow.createSource(1000,{type:'self-config',ext:{schemaVersion:1,scope:'complete-takeover'}});
+ const archive=await f.flow.createProcessor(1000,{type:'archive',ext:{schemaVersion:1,format:'json',direction:'pack'}}),seal=await f.flow.createProcessor(1000,{type:'encryption',ext:{schemaVersion:1,format:'aes-256-gcm',direction:'encrypt',credential:'synthetic'}});
+ const processor=await f.flow.createProcessor(1000,{type:'chain',ext:{schemaVersion:1,nodes:[{processorId:archive.id,nodeId:'archive'},{processorId:seal.id,nodeId:'seal'}]}});
+ const target=await f.flow.createTarget(1000,{type:'file',ext:{schemaVersion:1,location:{kind:'native',url:'s3://synthetic/bucket',credentials:{}}}});
+ const task=await f.flow.createTask(1000,{name:'export',type:'export-config',processorId:processor.id,targetId:target.id,ext:{schemaVersion:1,sources:[{sourceId:source.id,mountPath:''}]}});
+ const run=await execute(f.flow,task);assert.equal(run.state,'failed');assert.equal(run.detail,'cli_timeout');assert.deepEqual(run.cleanup,{state:'warning',detail:'cleanup_uncertain'});
+ assert.deepEqual((await f.store.listRuns(task.id))[0].cleanup,run.cleanup);
+});

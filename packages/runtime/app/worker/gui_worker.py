@@ -26,6 +26,13 @@ if os.environ.get("DB_DIRECT_SOURCE"):
     install(source_path.Path, os.environ["DB_DIRECT_SOURCE"], 6, authorize_source, fatal_source)
     os.write(7, b'{"ready":"source-guard"}\n')
 
+_warn = log.Warn
+def strict_warning(message, code=1, *args, **kwargs):
+    if code in (8, 9, 10, 12, 13) and (os.environ.get("DB_DIRECT_SOURCE") or config.action == "restore"):
+        log.FatalError("filesystem_denied", log.ErrorCode.user_error)
+    return _warn(message, code, *args, **kwargs)
+log.Warn = strict_warning
+
 _original = dup_collections.CollectionsStatus.set_values
 
 def strict_collections(self, *args, **kwargs):

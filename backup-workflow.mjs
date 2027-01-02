@@ -152,7 +152,7 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
   const path=await fs.mkdtemp(join(tempDir,'operations','operation-')),cleanup=[];
   try{
    await fs.chmod(path,0o700);await ensureSpace(path);
-   return await fn({...ctx,workspace:path,defer:fn=>cleanup.push(fn),report:()=>{}});
+   return await fn({...ctx,workspace:path,defer:fn=>cleanup.push(fn),report:ctx.report??(()=>{})});
   }finally{
    for(const release of cleanup.reverse())await release().catch(()=>{});
    await fs.rm(path,{recursive:true,force:true});
@@ -213,12 +213,12 @@ function runtime({store,engine,shares,tempDir,rcloneConfig,rcloneSources,fileOps
  }
  async function execute(uid,task,g,run,requestSignal,sourceGeneration){
   const signal=AbortSignal.any([lifetime.signal,requestSignal]),repository=sourceGeneration??g;
-  const context={uid,runId:run.id,generation:g,forceFull:run.forceFull,trigger:run.trigger,signal,deadlineAt:Date.parse(run.deadlineAt)};
+  const context={report:event=>{if(event.type==='cleanup')run.cleanup={state:'warning',detail:'cleanup_uncertain'};},uid,runId:run.id,generation:g,forceFull:run.forceFull,trigger:run.trigger,signal,deadlineAt:Date.parse(run.deadlineAt)};
   return lease(repository,signal,true,()=>workspace(context,async ctx=>{
    const target=g.targetSnapshot,{validate,scoped,sinks,destinations,resolve}=guardedInputs(ctx,sourceGeneration);
    await validate();await readiness(repository.targetSnapshot);
    ctx.readConfigSnapshot=()=>configuration(snapshot);
-   await configuration(()=>refreshAccess(g));
+   await configuration(async()=>{await refreshAccess(g);if(sourceGeneration)await refreshAccess(sourceGeneration);});
    const executionPlan=compileExecutionPlan(g,{forceFull:run.forceFull===true,sourceGeneration});
    const retain=task.retention.mode!=='all';
    let previousPointIds,confirmedPointIds;

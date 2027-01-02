@@ -1,3 +1,4 @@
+import {duplicityOptions} from './backup-execution-commands.mjs';
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
@@ -127,8 +128,7 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
     checkContext(ctx);
     const {taskId,id,remoteConfig}=ctx.generation;
     parseId(taskId);parseId(id);
-    const options={encryption:settings.encryption.enabled,passphrase:settings.encryption.credential,
-      compression:settings.compression,volumeSize:settings.volumeSizeMiB,fullIfOlderThan:settings.fullIfOlderThan};
+    const options=duplicityOptions(settings);
     const suffix='tasks/'+taskId+'/generations/'+id;
     let pinned,url,rcloneConfigPath;
     try{
@@ -152,7 +152,7 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
       }
       checkContext(ctx);
       return await engine.run({operation,generation:{id,taskId,target:location,options},repository:url,
-        repositoryFd:pinned?.fd,monitorPaths:pinned&&operation==='backup'?['/proc/self/fd/'+pinned.fd]:[],
+        repositoryFd:pinned?.fd,monitorPaths:operation==='restore'?[dirname(args.destination)]:pinned&&operation==='backup'?['/proc/self/fd/'+pinned.fd]:[],
         rcloneConfigPath,deadlineAt:ctx.deadlineAt,signal:ctx.signal,...args});
     }finally{await pinned?.close();}
   }

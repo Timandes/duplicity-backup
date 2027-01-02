@@ -61,7 +61,7 @@ export function createExecutionTargets({engine,shares,fileOps={},downloadDir,clo
   files,
   writeFile:(location,bytes,ctx)=>files.writeStream(location,bytes,ctx),
   writeTree:(target,entries,ctx)=>directory(target,ctx,out=>writeEntries(entries,out.fd,ctx,out.verify)),
-  restoreInto:(target,ctx,restore)=>directory(target,ctx,async out=>{await restore(out.path);await out.verify();await (fileOps.validateOutputTree??validateOutputTree)(out.fd,ctx);}),
+  restoreInto:(target,ctx,restore)=>directory(target,ctx,async out=>{await ensureSpace(out.path);await restore(out.path);await ensureSpace(out.path);await out.verify();await (fileOps.validateOutputTree??validateOutputTree)(out.fd,ctx);}),
   async download(fileName,bytes,ctx){
    checkContext(ctx);if(!Number.isSafeInteger(ctx.uid)||ctx.uid<0)fail('authorization_required',403);
    await fs.mkdir(downloadDir,{recursive:true,mode:0o700});const dir=await fs.lstat(downloadDir);

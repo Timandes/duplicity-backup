@@ -73,7 +73,7 @@
 **Files:** Create `scripts/check-direct-execution.mjs`, validation record; Modify README/spec/status.
 **Interfaces:** 真实 Linux Duplicity / rclone 闭环，无模拟成功替代实际结果。
 
-- [ ] 在隔离 Linux 环境验证全量、增量、不同口令历史、直接恢复、symlink 交换、内存/工作盘受限与失败无 prune。
-- [ ] `npm test`, Python unittest, `npm run build`；已有相关真实验收也必须通过。
-- [ ] 完成 fresh-context 整分支代码审阅，修复重要问题并补 RED→GREEN 回归。
-- [ ] 提交最终实现与验证记录，保留 feature 分支，不自动合并/推送/部署。
+- [x] 在隔离 Linux 环境验证全量、增量、不同口令历史、直接恢复、symlink 交换、内存/工作盘受限与失败无 prune。
+- [x] `npm test`, Python unittest, `npm run build`；已有相关真实验收也必须通过。
+- [x] 完成 fresh-context 整分支代码审阅，修复重要问题并补 RED→GREEN 回归。
+- [x] 提交最终实现与验证记录，保留 feature 分支，不自动合并/推送/部署。

@@ -42,9 +42,10 @@ export async function openDirectSource(root,relative,authorize,ctx){
   async function* content(relative){
    let item;
    try{item=await open(relative);if(!item.stat.isFile())fail('unsafe_path');
-    while(true){await verify(item.actual);if((await item.file.stat()).nlink!==1)fail('unsafe_path');
+    const verifyFile=async()=>{const actual=await fs.readlink(anchored(item.file));if(actual!==item.actual)fail('unsafe_path');await verify(actual);};
+    while(true){await verifyFile();if((await item.file.stat()).nlink!==1)fail('unsafe_path');
      const buffer=Buffer.allocUnsafe(64*1024),{bytesRead}=await item.file.read(buffer,0,buffer.length,null);if(!bytesRead)break;yield buffer.subarray(0,bytesRead);}
-    const after=await item.file.stat();if(after.size!==item.stat.size||after.ctimeMs!==item.stat.ctimeMs)fail('unsafe_path');await verify(item.actual);
+    const after=await item.file.stat();if(after.size!==item.stat.size||after.ctimeMs!==item.stat.ctimeMs)fail('unsafe_path');await verifyFile();
    }catch(e){rethrowStagingError(e);}finally{await item?.file.close();}
   }
   async function* walk(relative,mount,depth){
@@ -65,7 +66,10 @@ export async function openDirectSource(root,relative,authorize,ctx){
 }
 
 export async function* sourceEntries(bindings,shares,ctx){
+ const ancestors=new Set();
  for(const {source,mountPath} of bindings){
+  const parts=mountPath.split('/').filter(Boolean),count=source.type==='directory'?parts.length:parts.length-1;
+  for(let n=1;n<=count;n++){const path=parts.slice(0,n).join('/');if(!ancestors.has(path)){ancestors.add(path);yield {type:'directory',path,synthetic:true};}}
   const loc=source.type==='directory'?source.ext:source.ext.input,grant=await shares.resolve(ctx.uid,loc.shareId,'read');
   const authorize=async(actual,mode)=>{
    checkContext(ctx);if((await shares.resolve(ctx.uid,loc.shareId,'read')).path!==grant.path)fail('authorization_required',403);
@@ -74,7 +78,7 @@ export async function* sourceEntries(bindings,shares,ctx){
   };
   if(source.type==='directory'){
    const h=await openDirectSource(grant.path,loc.path,authorize,ctx);
-   try{if(mountPath)yield {type:'directory',path:mountPath,synthetic:true};yield* h.entries(mountPath);}finally{await h.close();}
+   try{yield* h.entries(mountPath);}finally{await h.close();}
   }else{
    const parts=loc.path.split('/'),name=parts.pop(),h=await openDirectSource(grant.path,parts.join('/'),authorize,ctx);
    try{yield {type:'file',path:mountPath,open:()=>h.openFile(name)};}finally{await h.close();}
