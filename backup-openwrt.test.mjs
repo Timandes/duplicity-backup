@@ -16,6 +16,8 @@ test('capture and prepare validate real configuration while preparing never writ
  const adapter=api.createOpenWrt({execute:async request=>{if(request.operation==='apply'){published=true;return {applied:true,running:false};}return {text,digest:digest(text),running:false,enabled:false,fingerprint:'SHA256:fixture'};}});
  try{
   const captured=await adapter.capture({type,ext:{connection}},ctx);
+  const packageData=JSON.parse(await fs.readFile(join(captured,type+'.json'),'utf8'));
+  assert.ok(Number.isFinite(Date.parse(packageData.capturedAt)));
   const prepared=await adapter.prepare({type,ext:{connection}},captured,ctx);
   assert.equal(prepared.sourceCount,1);assert.equal(prepared.targetCount,1);assert.equal(published,false);
   const result=await adapter.apply({type,ext:{connection}},prepared,ctx);assert.equal(result.applied,true);assert.equal(published,true);

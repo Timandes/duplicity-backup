@@ -25,7 +25,7 @@ test('browser module graph includes only shared validation and Remote schemas fr
  const result=await build({logLevel:'silent',build:{write:false}});
  const ids=result.output.filter(file=>file.type==='chunk').flatMap(chunk=>Object.keys(chunk.modules));
  const fromRoot=ids.filter(id=>id.startsWith(process.cwd()+'/')).map(id=>id.slice(process.cwd().length+1));
- assert.deepEqual(fromRoot.filter(id=>/^backup-[^/]+\.mjs$/.test(id)).sort(),['backup-entity-validation.mjs','backup-rclone-schema.mjs']);
+ assert.deepEqual(fromRoot.filter(id=>/^backup-[^/]+\.mjs$/.test(id)).sort(),['backup-entity-validation.mjs','backup-openwrt-model.mjs','backup-rclone-schema.mjs']);
  assert(!fromRoot.some(id=>/^(node_modules\/node-cron|test-fixtures|demo|prototype)\//.test(id)));
 });
 

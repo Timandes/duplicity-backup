@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import subprocess
 import sys
@@ -15,6 +16,11 @@ class OpenWrtWorkerTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+
+    def test_packaged_dispatch_works_with_safe_python_module_path(self):
+        result = subprocess.run([sys.executable, '-P', '-s', str(MODULE.parent / 'gui_worker.py'), '--openwrt'], input='{}', text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {'error': 'invalid_openwrt_connection'})
 
     def fixture(self, running=False, fail_reload=False):
         temp = tempfile.TemporaryDirectory()
@@ -41,7 +47,6 @@ class OpenWrtWorkerTests(unittest.TestCase):
         for old, new in [('/etc/config/dhcp', config), ('/etc/config/.duplicity-openwrt-lock', root / 'lock'), ('/etc/init.d/dnsmasq', service), ('/etc/openwrt_release', release), ('/sbin/uci', uci), ('/usr/sbin/dnsmasq', dnsmasq)]:
             script = script.replace(old, str(new))
         if sys.platform == 'darwin':
-            script = script.replace("stat -c '%h'", "stat -f '%l'")
             script = "sha256sum() { shasum -a 256 \"$@\"; }\n" + script
         return subprocess.run(['sh'], input=script, text=True, capture_output=True)
 
@@ -56,6 +61,15 @@ class OpenWrtWorkerTests(unittest.TestCase):
         self.assertFalse(data['running'])
         self.assertEqual(fixture[1].read_bytes(), before)
         self.assertFalse((fixture[0] / 'reloads').exists())
+
+    def test_snapshot_requires_no_optional_encoding_utility(self):
+        worker = self.worker()
+        fixture = self.fixture()
+        original = worker.remote_script
+        worker.remote_script = lambda *args, **kwargs: 'base64() { return 127; }\nstat() { return 127; }\n' + original(*args, **kwargs)
+        result = self.execute(worker, fixture, 'snapshot')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(worker.parse_snapshot(result.stdout)['text'], fixture[1].read_text())
 
     def test_apply_uses_checked_atomic_publication_and_never_starts_stopped_service(self):
         worker = self.worker()
@@ -90,6 +104,16 @@ class OpenWrtWorkerTests(unittest.TestCase):
         self.assertIn('openwrt_restore_rolled_back', result.stdout)
         self.assertEqual(fixture[1].read_bytes(), before)
         self.assertEqual((fixture[0] / 'reloads').read_text().count('reload'), 2)
+
+    def test_reload_waits_for_asynchronous_service_readiness(self):
+        worker = self.worker()
+        fixture = self.fixture(running=True)
+        pending = str(fixture[0] / 'pending')
+        fixture[3].write_text('#!/bin/sh\ncase "$1" in\nrunning) if [ -e "' + pending + '" ]; then rm "' + pending + '"; exit 1; fi; exit 0;;\nenabled) exit 1;;\nreload) touch "' + pending + '"; exit 0;;\nesac\n')
+        snapshot = worker.parse_snapshot(self.execute(worker, fixture, 'snapshot').stdout)
+        result = self.execute(worker, fixture, 'apply', expected=snapshot['digest'], candidate='config domain\n', operation_id='d' * 32)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(fixture[1].read_text(), 'config domain\n')
 
 
 if __name__ == '__main__':

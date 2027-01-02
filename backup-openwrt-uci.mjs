@@ -97,12 +97,12 @@ function validate(data,type){
  if(data.origin!==undefined){keys(data.origin,['release','board','architecture'],'invalid_openwrt_configuration');for(const v of Object.values(data.origin))if(typeof v!=='string'||v.length>256||/[\x00-\x1f\x7f]/.test(v))bad();}
  const sectionType=data.category==='dhcp-host'?'host':'domain';
  data.records.forEach(r=>validateRecord(r,sectionType));
- const names=new Set(),macs=new Set(),domains=new Map();
+ const names=new Set(),macs=new Set(),domains=new Set();
  for(const record of data.records){
   if(record.sectionName){if(names.has(record.sectionName))bad();names.add(record.sectionName);}
   for(const mac of values(record,'mac')){if(macs.has(mac.toLowerCase()))bad();macs.add(mac.toLowerCase());}
   if(sectionType==='domain')for(const name of values(record,'name')){
-   const id=name.toLowerCase(),ips=values(record,'ip').join(' ');if(domains.has(id)&&domains.get(id)!==ips)bad();domains.set(id,ips);
+   const mapping=name.toLowerCase()+':'+values(record,'ip').join(' ');if(domains.has(mapping))bad();domains.add(mapping);
   }
  }
  const refs=new Set();

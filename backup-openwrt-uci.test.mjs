@@ -51,3 +51,8 @@ test('malformed, duplicate-key, over-limit and mismatched packages are rejected'
  assert.throws(()=>api.parseOpenWrtPackage(Buffer.alloc(4*1024*1024+1,32),type),{code:'size_limit'});
  data.records=Array(10001).fill(data.records[0]);assert.throws(()=>api.parseOpenWrtPackage(Buffer.from(JSON.stringify(data)),type));
 });
+test('DNS hostnames can retain both IPv4 and IPv6 addresses',()=>{
+ const text="config domain\n option name 'dual.home'\n option ip '192.168.1.2'\nconfig domain\n option name 'dual.home'\n option ip '2001:db8::2'\n";
+ const data=api.captureConfiguration(text,'openwrt-dns-static');assert.equal(data.records.length,2);
+ const restored=api.replaceConfiguration('',data).text;assert.match(restored,/192\.168\.1\.2/);assert.match(restored,/2001:db8::2/);
+});

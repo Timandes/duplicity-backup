@@ -10,8 +10,12 @@ import hashlib
 import runpy
 import sys
 if sys.argv[1:] == ['--openwrt']:
-    from openwrt_worker import main
-    sys.exit(main())
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('openwrt_worker', Path(__file__).with_name('openwrt_worker.py'))
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    sys.exit(worker.main())
 from duplicity import config, dup_collections, dup_main, dup_time, errors, log
 
 _original = dup_collections.CollectionsStatus.set_values

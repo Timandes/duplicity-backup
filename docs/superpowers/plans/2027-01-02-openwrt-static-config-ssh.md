@@ -1,6 +1,6 @@
 # OpenWrt Static Configuration over SSH Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add independent OpenWrt DHCP static binding and DNS static hostname sources and restore targets using root SSH, replacing only the selected UCI category.
 
@@ -44,11 +44,11 @@
 
 **Interfaces:** Produces `isOpenWrt(type)`, `categoryFor(type)`, `parseConnection(value, previous?)`, `publicConnection(value)`, `parseOpenWrtPackage(bytes, type)`, `captureConfiguration(text, type, metadata?)`, `replaceConfiguration(text, package)`. Package includes version/category/records/dependencies; replacement returns candidate text and previous count.
 
-- [ ] Write failing node tests for required authentication/known_hosts, root/port, private-key newlines, public redaction, host/domain round trips, option/list and raw comment preservation, empty package, dependencies, named collisions, unknown syntax, duplicate JSON keys and 4 MiB/10000 limits.
-- [ ] Run `node --test backup-openwrt-model.test.mjs backup-openwrt-uci.test.mjs`. Expected: missing feature failures.
-- [ ] Implement the bounded schemas/parser and deterministic candidate generation; never evaluate UCI as shell.
-- [ ] Run the same command. Expected: all pass.
-- [ ] Commit `feat(openwrt): model scoped UCI configuration backups`.
+- [x] Write failing node tests for required authentication/known_hosts, root/port, private-key newlines, public redaction, host/domain round trips, option/list and raw comment preservation, empty package, dependencies, named collisions, unknown syntax, duplicate JSON keys and 4 MiB/10000 limits.
+- [x] Run `node --test backup-openwrt-model.test.mjs backup-openwrt-uci.test.mjs`. Expected: missing feature failures.
+- [x] Implement the bounded schemas/parser and deterministic candidate generation; never evaluate UCI as shell.
+- [x] Run the same command. Expected: all pass.
+- [x] Commit `feat(openwrt): model scoped UCI configuration backups`.
 
 ### Task 2: Verified SSH and remote publication
 
@@ -56,11 +56,11 @@
 
 **Interfaces:** Consumes Task 1. Produces `createOpenWrt({cliPath?, launcherPath?, workDir?, execute?})` with `snapshot(connection, ctx)`, `test(definition, ctx)`, `capture(definition, ctx)`, `prepare(definition, root, ctx)` and `apply(definition, prepared, ctx)`, `close()`. Prepared value binds package digest, target digest and candidate. Worker stdin JSON is private; stdout is bounded JSON with safe error codes.
 
-- [ ] Write failing tests for strict host-key/password/key handling, bounded subprocess output, abort/deadline, read-only snapshot, stale digest/lock rejection, original stopped service, reload failure rollback and disconnect uncertainty. Remote fixture must execute real transaction shell scripts against isolated paths, not assert mocked method calls.
-- [ ] Run `node --test backup-openwrt.test.mjs` and `python3 -m unittest discover -s tests -p test_openwrt_worker.py -v`. Expected: missing feature failures.
-- [ ] Implement supervised worker launch, Paramiko with no local agent/key discovery, fixed remote scripts, remote configuration lock/journal and atomic candidate replace. Verify UCI in an isolated directory, conditional service reload and guarded rollback. Keep secrets out of argv/logs.
-- [ ] Run both commands. Expected: all pass.
-- [ ] Commit `feat(openwrt): add verified SSH configuration transactions`.
+- [x] Write failing tests for strict host-key/password/key handling, bounded subprocess output, abort/deadline, read-only snapshot, stale digest/lock rejection, original stopped service, reload failure rollback and disconnect uncertainty. Remote fixture must execute real transaction shell scripts against isolated paths, not assert mocked method calls.
+- [x] Run `node --test backup-openwrt.test.mjs` and `python3 -m unittest discover -s tests -p test_openwrt_worker.py -v`. Expected: missing feature failures.
+- [x] Implement supervised worker launch, Paramiko with no local agent/key discovery, fixed remote scripts, remote configuration lock/journal and atomic candidate replace. Verify UCI in an isolated directory, conditional service reload and guarded rollback. Keep secrets out of argv/logs.
+- [x] Run both commands. Expected: all pass.
+- [x] Commit `feat(openwrt): add verified SSH configuration transactions`.
 
 ### Task 3: Sources, targets and historical state
 
@@ -68,11 +68,11 @@
 
 **Interfaces:** Consumes Tasks 1/2 adapter via dependency injection. Source read returns a private `files` tree with the category JSON. Target consumes a matching single-file `files` tree and requires a validated prepared confirmation in context. Public projections redact credentials; private configuration export retains them. New receipt kind `openwrt-configuration` carries only category/count/applied status.
 
-- [ ] Write failing tests for model defaults, credential edits, nested public generation secrecy, private export/import, one category per source task, Duplicity compatibility, matching recovery targets, scheduled/replace restore rejection and cross-category failure before writes.
-- [ ] Run `node --test backup-openwrt-integration.test.mjs`. Expected: feature failures.
-- [ ] Implement types, capabilities, staged source/target adapters, immutable generation identity and safe receipts. Keep existing schema 3 JSON rows backward compatible.
-- [ ] Run `node --test backup-openwrt-integration.test.mjs backup-model.test.mjs backup-store.test.mjs backup-sources.test.mjs backup-targets.test.mjs`. Expected: all pass.
-- [ ] Commit `feat(openwrt): integrate categorized backup and restore targets`.
+- [x] Write failing tests for model defaults, credential edits, nested public generation secrecy, private export/import, one category per source task, Duplicity compatibility, matching recovery targets, scheduled/replace restore rejection and cross-category failure before writes.
+- [x] Run `node --test backup-openwrt-integration.test.mjs`. Expected: feature failures.
+- [x] Implement types, capabilities, staged source/target adapters, immutable generation identity and safe receipts. Keep existing schema 3 JSON rows backward compatible.
+- [x] Run `node --test backup-openwrt-integration.test.mjs backup-model.test.mjs backup-store.test.mjs backup-sources.test.mjs backup-targets.test.mjs`. Expected: all pass.
+- [x] Commit `feat(openwrt): integrate categorized backup and restore targets`.
 
 ### Task 4: Preflight and confirmed execution
 
@@ -80,11 +80,11 @@
 
 **Interfaces:** Produces `workflow.testSource(uid,id,body,signal)`, SSH branch of `testTarget`, and `workflow.previewOpenWrtRestore(uid,id,{expectedRevision},signal) -> {token,category,sourceCount,targetCount,host,expiresAt}`. `submit` requires `confirmationToken` for OpenWrt restores; internal admission consumes it once and binds current task/generation/package/target state. HTTP: `POST sources/:id/test`, `POST tasks/:id/openwrt-preview`.
 
-- [ ] Write failing workflow/gateway tests for preview without publication, required/expired/consumed/cross-user tokens, changed revisions/package/target, explicit zero records, concurrent categories and final safe outcomes. Cover direct API calls and stop behavior.
-- [ ] Run `node --test backup-openwrt-workflow.test.mjs`. Expected: feature failures.
-- [ ] Implement preview using the fixed recovery point, one-use token admission, remote revalidation, device coordination and safe errors. A queued run must not silently use a later target or confirmation. Shutdown must stop workers and remove private staging.
-- [ ] Run `node --test backup-openwrt-workflow.test.mjs backup-workflow.test.mjs backup-automation.test.mjs backup-gateway.test.mjs`. Expected: all pass.
-- [ ] Commit `feat(openwrt): require bound previews before scoped restores`.
+- [x] Write failing workflow/gateway tests for preview without publication, required/expired/consumed/cross-user tokens, changed revisions/package/target, explicit zero records, concurrent categories and final safe outcomes. Cover direct API calls and stop behavior.
+- [x] Run `node --test backup-openwrt-workflow.test.mjs`. Expected: feature failures.
+- [x] Implement preview using the fixed recovery point, one-use token admission, remote revalidation, device coordination and safe errors. A queued run must not silently use a later target or confirmation. Shutdown must stop workers and remove private staging.
+- [x] Run `node --test backup-openwrt-workflow.test.mjs backup-workflow.test.mjs backup-automation.test.mjs backup-gateway.test.mjs`. Expected: all pass.
+- [x] Commit `feat(openwrt): require bound previews before scoped restores`.
 
 ### Task 5: Forms and recovery UX
 
@@ -92,11 +92,11 @@
 
 **Interfaces:** Consumes model public fields and Task 4 API. Shared SSH fields support default 22/root, password/private key conditional requirements, known_hosts and preserving saved credentials. Recovery form may select an existing matching OpenWrt target; execution opens a fresh preflight count confirmation.
 
-- [ ] Write failing Playwright coverage for both source/target names, required fields, saved-secret editing, connection tests, source task creation, matching target recovery, preview replacement counts and explicit 0-record clearing.
-- [ ] Run `node scripts/check-openwrt-ui.mjs`. Expected: missing UI failures.
-- [ ] Implement forms, compatible choices, read-only tests, manual confirmation, operation outcomes and Chinese error messages. Existing directory recovery remains available.
-- [ ] Run `npm run build` and `node scripts/check-openwrt-ui.mjs`. Expected: both builds and browser checks pass.
-- [ ] Commit `feat(openwrt): expose SSH sources and confirmed category restores`.
+- [x] Write failing Playwright coverage for both source/target names, required fields, saved-secret editing, connection tests, source task creation, matching target recovery, preview replacement counts and explicit 0-record clearing.
+- [x] Run `node scripts/check-openwrt-ui.mjs`. Expected: missing UI failures.
+- [x] Implement forms, compatible choices, read-only tests, manual confirmation, operation outcomes and Chinese error messages. Existing directory recovery remains available.
+- [x] Run `npm run build` and `node scripts/check-openwrt-ui.mjs`. Expected: both builds and browser checks pass.
+- [x] Commit `feat(openwrt): expose SSH sources and confirmed category restores`.
 
 ### Task 6: Runtime artifacts and isolated acceptance
 
@@ -104,11 +104,11 @@
 
 **Interfaces:** Real packaged worker, Paramiko, SSH endpoint and UCI/dnsmasq fixture exercise the same production paths as Tasks 1–5, with synthetic configuration only.
 
-- [ ] Add acceptance checks that fail if the actual Docker/fnOS runtime omits the SSH worker or cannot round-trip host/domain via SSH and Duplicity.
-- [ ] Run isolated Linux acceptance. Expected: failure until packaging/fixture integration is complete.
-- [ ] Complete artifact collection and run real SSH/UCI/dnsmasq plus Duplicity restore tests, stale-target, key mismatch, stopped service and rollback checks. Record exact environment and any unverified platform limits; never substitute unit tests for a claimed real-device result.
-- [ ] Run `npm test`, `python3 -m unittest discover -s tests -v`, `npm run build`, the OpenWrt UI and Linux acceptance commands, and `git diff --check`. Expected: all applicable checks pass with explicit platform skips.
-- [ ] Commit `test(openwrt): verify packaged SSH backup and restore workflows`.
+- [x] Add acceptance checks that fail if the actual Docker/fnOS runtime omits the SSH worker or cannot round-trip host/domain via SSH and Duplicity.
+- [x] Run isolated Linux acceptance. Expected: failure until packaging/fixture integration is complete.
+- [x] Complete artifact collection and run real SSH/UCI/dnsmasq plus Duplicity restore tests, stale-target, key mismatch, stopped service and rollback checks. Record exact environment and any unverified platform limits; never substitute unit tests for a claimed real-device result.
+- [x] Run `npm test`, `python3 -m unittest discover -s tests -v`, `npm run build`, the OpenWrt UI and Linux acceptance commands, and `git diff --check`. Expected: all applicable checks pass with explicit platform skips.
+- [x] Commit `test(openwrt): verify packaged SSH backup and restore workflows`.
 
 ## Final Verification and Review
 

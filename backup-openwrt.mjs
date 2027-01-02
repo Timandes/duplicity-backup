@@ -73,7 +73,7 @@ export function createOpenWrt({cliPath=defaultCli,launcherPath=defaultLauncher,w
   snapshot,
   async test(definition,ctx){const current=await snapshot(definition.ext.connection,ctx);const data=captureConfiguration(current.text,definition.type);return {state:'ready',count:data.records.length,category:data.category};},
   async capture(definition,ctx){
-   const current=await snapshot(definition.ext.connection,ctx),data=captureConfiguration(current.text,definition.type);
+   const current=await snapshot(definition.ext.connection,ctx),data=captureConfiguration(current.text,definition.type,{capturedAt:new Date().toISOString(),origin:current.origin??{}});
    const root=await fs.mkdtemp(join(ctx.workspace,'openwrt-'));await fs.chmod(root,0o700);ctx.defer(()=>fs.rm(root,{recursive:true,force:true}));
    await fs.writeFile(join(root,fileFor(definition.type)),JSON.stringify(data),{mode:0o600,flag:'wx'});return root;
   },

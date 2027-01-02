@@ -1,6 +1,6 @@
 # OpenWrt DHCP 静态绑定与 DNS 静态解析（SSH）
 
-日期：2027-01-02。状态：设计待用户批准，尚未实现。基于 main `c823560`，工作分支 `feature/openwrt-static-config-ssh`。
+日期：2027-01-02。状态：用户已批准，已实现；验收见 `docs/validation/2027-01-02-openwrt-static-config-ssh.md`。基于 main `c823560`，工作分支 `feature/openwrt-static-config-ssh`。
 
 ## 意图与已确定范围
 
@@ -45,7 +45,7 @@
 
 `/etc/hosts`、额外 hosts 文件、dnsmasq 的 address/hostrecord 配置、CNAME/SRV/MX、通配域名规则、上游 DNS、域后缀、DNS 重绑定例外、Passwall/OpenClash 插件配置不属于此类型；不会把这些机制生成的 DNS 结果混入备份。界面类型说明须写明“OpenWrt 原生主机名记录（UCI domain）”，避免暗示覆盖整台设备的全部解析设置。遇到其他机制只提示本类型范围，不修改它们。
 
-此边界是设计者建议，待本设计批准。知识库 2027-01-02 的 router-2/10 快照各有 58 条 host、没有 domain 节；它们可能依靠 DHCP 主机名和其他 DNS 来源提供解析，不能把“查询有结果”当成存在独立静态解析条目。
+此边界已由用户批准。知识库 2027-01-02 的 router-2/10 快照各有 58 条 host、没有 domain 节；它们可能依靠 DHCP 主机名和其他 DNS 来源提供解析，不能把“查询有结果”当成存在独立静态解析条目。
 
 ### 空集合与兼容性
 

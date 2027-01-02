@@ -26,10 +26,18 @@ UCI=/sbin/uci
 DNSMASQ=/usr/sbin/dnsmasq
 fail() { printf 'DB_ERROR %s\n' "$1"; exit 1; }
 hash() { sha256sum "$1" | cut -d ' ' -f 1; }
+wait_running() {
+ attempts=0
+ while ! "$SERVICE" running >/dev/null 2>&1; do
+  attempts=$((attempts + 1))
+  [ "$attempts" -lt 50 ] || return 1
+  sleep 0.1
+ done
+}
 check() {
  [ -f /etc/openwrt_release ] && [ -x "$UCI" ] && [ -x "$DNSMASQ" ] && [ -x "$SERVICE" ] || fail openwrt_unsupported
  [ -f "$CONFIG" ] && [ ! -L "$CONFIG" ] || fail unsafe_path
- [ "$(stat -c '%h' "$CONFIG")" = 1 ] || fail unsafe_path
+ [ "$(ls -dn "$CONFIG" | awk '{print $2}')" = 1 ] || fail unsafe_path
  [ "$(wc -c < "$CONFIG")" -le 4194304 ] || fail size_limit
  changes=$("$UCI" changes dhcp) || fail openwrt_unsupported
  [ -z "$changes" ] || fail openwrt_uncommitted_changes
@@ -41,12 +49,14 @@ check
 SNAPSHOT = r'''
 [ ! -e "$LOCK" ] || fail openwrt_recovery_required
 before=$(hash "$CONFIG")
-content=$(base64 < "$CONFIG" | tr -d '\n')
 running=0; "$SERVICE" running >/dev/null 2>&1 && running=1
 enabled=0; "$SERVICE" enabled >/dev/null 2>&1 && enabled=1
+size=$(wc -c < "$CONFIG")
+release=$(sed -n 's/^DISTRIB_RELEASE=//p' /etc/openwrt_release | tr -d "\042\047" | head -c 256)
+printf 'DB_OPENWRT_V1\n%s\n%s\n%s\n%s\n%s\n' "$before" "$running" "$enabled" "$size" "$release"
+cat "$CONFIG"
 check
 [ "$(hash "$CONFIG")" = "$before" ] || fail openwrt_target_changed
-printf 'DB_OPENWRT_V1\n%s\n%s\n%s\n%s\n' "$before" "$running" "$enabled" "$content"
 '''
 
 APPLY = r'''
@@ -60,7 +70,9 @@ printf 'preparing\n' > "$LOCK/state"
 [ "$(hash "$CONFIG")" = 'EXPECTED_DIGEST' ] || fail openwrt_target_changed
 cp -p "$CONFIG" "$LOCK/before"
 cp -p "$CONFIG" "$LOCK/candidate"
-printf '%s' 'CANDIDATE_BASE64' | base64 -d > "$LOCK/candidate" || fail invalid_openwrt_configuration
+cat <<'CANDIDATE_DELIMITER' | head -c CANDIDATE_LENGTH > "$LOCK/candidate"
+CANDIDATE_TEXT
+CANDIDATE_DELIMITER
 desired=$(hash "$LOCK/candidate")
 mkdir -m 700 "$LOCK/check"
 cp "$LOCK/candidate" "$LOCK/check/dhcp"
@@ -80,7 +92,7 @@ valid=1
 if [ "$running" = 1 ]; then
  "$SERVICE" reload >/dev/null 2>&1 || valid=0
  if [ "$valid" = 1 ]; then
-  "$SERVICE" running >/dev/null 2>&1 || valid=0
+  wait_running || valid=0
   for conf in /var/etc/dnsmasq.conf.*; do
    [ -f "$conf" ] || continue
    "$DNSMASQ" --test --conf-file="$conf" >/dev/null 2>&1 || valid=0
@@ -100,7 +112,7 @@ if [ "$valid" != 1 ]; then
  mv "$LOCK/rollback" "$CONFIG"
  if [ "$running" = 1 ]; then
   "$SERVICE" reload >/dev/null 2>&1 || fail openwrt_rollback_failed
-  "$SERVICE" running >/dev/null 2>&1 || fail openwrt_rollback_failed
+  wait_running || fail openwrt_rollback_failed
  fi
  [ "$(hash "$CONFIG")" = 'EXPECTED_DIGEST' ] || fail openwrt_rollback_failed
  published=0
@@ -119,19 +131,21 @@ def remote_script(operation, expected=None, candidate=None, operation_id=None):
         raise WorkerError('invalid_openwrt_configuration')
     if not isinstance(candidate, str) or len(candidate.encode()) > LIMIT or '\x00' in candidate:
         raise WorkerError('size_limit')
-    encoded = base64.b64encode(candidate.encode()).decode('ascii')
-    return COMMON + APPLY.replace('OPERATION_ID', operation_id).replace('EXPECTED_DIGEST', expected).replace('CANDIDATE_BASE64', encoded)
+    delimiter = 'DB_CANDIDATE_' + operation_id
+    while delimiter in candidate.splitlines():
+        delimiter += 'X'
+    return COMMON + APPLY.replace('OPERATION_ID', operation_id).replace('EXPECTED_DIGEST', expected).replace('CANDIDATE_DELIMITER', delimiter).replace('CANDIDATE_LENGTH', str(len(candidate.encode()))).replace('CANDIDATE_TEXT', candidate)
 
 
 def parse_snapshot(output):
-    lines = output.splitlines()
-    if len(lines) != 5 or lines[0] != 'DB_OPENWRT_V1' or not re.fullmatch(r'[a-f0-9]{64}', lines[1]) or lines[2] not in ('0', '1') or lines[3] not in ('0', '1'):
+    lines = output.split('\n', 6)
+    if len(lines) != 7 or lines[0] != 'DB_OPENWRT_V1' or not re.fullmatch(r'[a-f0-9]{64}', lines[1]) or lines[2] not in ('0', '1') or lines[3] not in ('0', '1') or not lines[4].strip().isdigit():
         raise WorkerError('openwrt_unsupported')
     try:
-        raw = base64.b64decode(lines[4], validate=True)
-        if len(raw) > LIMIT or hashlib.sha256(raw).hexdigest() != lines[1]:
+        raw = lines[6].encode('utf-8')
+        if len(raw) != int(lines[4]) or len(raw) > LIMIT or hashlib.sha256(raw).hexdigest() != lines[1]:
             raise ValueError()
-        return {'text': raw.decode('utf-8'), 'digest': lines[1], 'running': lines[2] == '1', 'enabled': lines[3] == '1'}
+        return {'text': raw.decode('utf-8'), 'digest': lines[1], 'running': lines[2] == '1', 'enabled': lines[3] == '1', 'origin': {'release': lines[5]}}
     except (ValueError, UnicodeError):
         raise WorkerError('invalid_openwrt_configuration') from None
 
