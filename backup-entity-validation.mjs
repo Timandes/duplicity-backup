@@ -22,6 +22,7 @@ function shortenName(name){
 }
 export function defaultSourceName(source,shareLabel){
  const {type,ext}=source;
+ if(isOpenWrt(type))return shortenName(openWrtNames[type]+' · '+ext.connection.host);
  if(type==='self-config')return '应用配置';
  if(type==='duplicity-point')return 'Duplicity · '+ext.point;
  if(ext.input?.kind==='upload')return '上传文件';
@@ -41,6 +42,7 @@ export function defaultProcessorName({type,ext}){
 }
 export function defaultTargetName(target,shareLabel){
  const {ext}=target,loc=ext.location;
+ if(isOpenWrt(target.type))return shortenName(openWrtNames[target.type]+' · '+ext.connection.host);
  if(!loc)return shortenName(ext.fileName??ext.path??'应用配置');
  const name=loc.kind==='local'?[shareLabel??loc.shareId,loc.path].filter(Boolean).join('/'):loc.kind==='rclone'?loc.remote+':/'+loc.path:loc.url;
  return shortenName(name);
@@ -95,6 +97,8 @@ export function validateConfigRecipe(steps){
 export function capabilities(task,{sourcesSnapshot,processorSnapshot,targetSnapshot}){
  const target=targetSnapshot.type,{input,output,steps}=pipeline(processorSnapshot);
  const single=sourcesSnapshot.length===1?sourcesSnapshot[0].source.type:null;
+ if(sourcesSnapshot.some(({source})=>isOpenWrt(source.type))&&(!isOpenWrt(single)||sourcesSnapshot[0].mountPath))fail('invalid_task');
+ if(isOpenWrt(target)&&(task.type!=='restore'||task.schedule?.enabled||task.execution?.overlapPolicy==='replace'))fail('invalid_task');
  if(target==='download'&&task.schedule?.enabled)fail('invalid_schedule');
  if(['self-config','duplicity-point'].includes(single)&&sourcesSnapshot[0].mountPath)fail('invalid_task');
  const {mode}=task.retention;
@@ -103,12 +107,13 @@ export function capabilities(task,{sourcesSnapshot,processorSnapshot,targetSnaps
   if(single!=='self-config'||!['file','download'].includes(target))fail('invalid_task');
   validateConfigRecipe(steps);
  }else if(task.type==='restore'){
-  if(single!=='duplicity-point'||target!=='directory'||processorSnapshot.type!=='nop')fail('invalid_task');
+  if(single!=='duplicity-point'||!(target==='directory'||isOpenWrt(target))||processorSnapshot.type!=='nop')fail('invalid_task');
  }else if(task.type==='backup'){
   for(const {source,mountPath} of sourcesSnapshot){
-   if(source.type!=='directory'&&(source.type!=='file'||source.ext.input.kind!=='shared-file'||!mountPath))fail('invalid_task');
+   if(!isOpenWrt(source.type)&&source.type!=='directory'&&(source.type!=='file'||source.ext.input.kind!=='shared-file'||!mountPath))fail('invalid_task');
   }
   const kind=output??'files';
   if(input&&input!=='files'||!(target==='duplicity'&&kind==='repository-plan'||['file','download'].includes(target)&&kind==='blob'||target==='directory'&&kind==='files'))fail('incompatible_processor');
  }else fail('invalid_task'); // Import is a one-off maintenance operation, never an ordinary task.
 }
+import {isOpenWrt,openWrtNames} from './backup-openwrt-model.mjs';

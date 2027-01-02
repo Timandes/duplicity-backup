@@ -10,6 +10,7 @@ import {openLocalRepository,publishRestore} from './backup-files.mjs';
 import {copyPrivateBlob,createFileTransport} from './backup-file-transport.mjs';
 import {collectionDigest} from './backup-retention.mjs';
 import {ensureSpace} from './backup-space.mjs';
+import {isOpenWrt,categoryFor} from './backup-openwrt-model.mjs';
 
 const within=(root,path)=>path===root||path.startsWith(root+'/');
 const accepts={file:'blob',download:'blob',directory:'files',duplicity:'repository-plan','application-config':'validated-config'};
@@ -26,7 +27,7 @@ function definition(target,ctx){
 }
 
 function checkData(type,data){
-  if(data?.kind!==accepts[type]||!data.handle||data.handle.configuration||data.handle.content==='configuration')incompatible();
+  if(data?.kind!==(isOpenWrt(type)?'files':accepts[type])||!data.handle||data.handle.configuration||data.handle.content==='configuration')incompatible();
   if(data.kind==='files'&&(typeof data.handle.root!=='string'||!isAbsolute(data.handle.root)))incompatible();
   if(data.kind==='blob'&&(typeof data.handle.path!=='string'||!isAbsolute(data.handle.path)))incompatible();
   if(type==='duplicity')checkData('directory',data.handle.input);
@@ -106,7 +107,7 @@ function expired(versions,policy,now){
   return versions.slice(1).filter(v=>Date.parse(v.completedAt)<now-days*86400000);
 }
 
-export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock=Date.now,
+export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock=Date.now,openwrt,
   downloadDir=store?.stateDir&&join(store.stateDir,'downloads')}={}){
   const files=createFileTransport({engine,shares,fileOps,clock});
   const download=downloads(downloadDir,clock);
@@ -163,6 +164,14 @@ export function createTargets({store,engine,shares,rcloneConfig,fileOps={},clock
     const {handle}=data;
     if(ctx.generation?.sourcesSnapshot?.some(({source})=>source.type==='self-config')&&
        (data.kind!=='blob'||handle.encrypted!==true))incompatible();
+    if(isOpenWrt(type)){
+      if(!ctx.openWrtPrepared||ctx.trigger==='schedule')fail('openwrt_confirmation_required',409);
+      const current=await openwrt.prepare(target,handle.root,ctx),expected=ctx.openWrtPrepared;
+      if(['packageDigest','targetDigest','fingerprint','category'].some(key=>current[key]!==expected[key]))fail('openwrt_target_changed',409);
+      const result=await openwrt.apply(target,current,ctx);
+      if(result?.applied!==true)fail('openwrt_restore_uncertain',502);
+      return {...receipt('openwrt-configuration'),category:categoryFor(type),recordCount:current.sourceCount,running:result.running};
+    }
     switch(type){
       case 'file':return files.write(ext.location,handle.path,ctx);
       case 'download':return download.publish(ext.fileName,handle.path,ctx);

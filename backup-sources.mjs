@@ -4,6 +4,7 @@ import {assertRelative,stageSource,stageFile} from './backup-files.mjs';
 import {serializeConfig} from './backup-config-package.mjs';
 import {ensureSpace} from './backup-space.mjs';
 import {fail,parseBindings,parseSource} from './backup-model.mjs';
+import {isOpenWrt} from './backup-openwrt-model.mjs';
 
 // Runtime handles can contain credentials, paths and private definitions.
 export function privateData(kind,handle){
@@ -79,7 +80,7 @@ async function sharedSource(source,ctx,shares,fileOps){
   return sourcePath;
 }
 
-export function createSources({shares,fileOps={stageSource,stageFile}}){
+export function createSources({shares,fileOps={stageSource,stageFile},openwrt}){
   async function read(bindings,ctx){
     checkContext(ctx);
     if(!Array.isArray(bindings))fail('invalid_source');
@@ -95,6 +96,11 @@ export function createSources({shares,fileOps={stageSource,stageFile}}){
       checkContext(ctx);
       const {type,ext}=source;
       ctx.report({type:'source',sourceId});
+      if(isOpenWrt(type)){
+        if(bindings.length!==1||mountPath)fail('invalid_source');
+        if(!openwrt)fail('openwrt_unsupported',503);
+        return privateData('files',{root:await openwrt.capture(source,ctx)});
+      }
       if(type==='self-config'){
         if(bindings.length!==1)fail('invalid_source');
         root=await privateDirectory(ctx);

@@ -10,6 +10,7 @@ import {inspectRcloneSection} from './backup-rclone-schema.mjs';
 import {parseRcloneFile,serializeRclone} from './backup-rclone-format.mjs';
 import {rcloneDataIdentity,refreshRcloneCredentials} from './backup-rclone-identity.mjs';
 import {selectRcloneClosure,analyzeRcloneDependencies} from './backup-rclone-dependencies.mjs';
+import {isOpenWrt,connectionIdentity} from './backup-openwrt-model.mjs';
 import {
  fail,keys,parseId,parseSource,parseProcessor,parseTarget,parseTask,parseBindings,parseRclone,
  publicSource,publicProcessor,publicTarget
@@ -46,10 +47,11 @@ function content(snapshot){
  const {sourcesSnapshot,processorSnapshot,targetSnapshot,remoteConfig}=snapshot;
  const recipe=({id,type,ext})=>({id,type,ext:type==='chain'?{nodes:ext.nodes.map(n=>recipe(n.processor))}:ext});
  const target=structuredClone(targetSnapshot),loc=target.ext.location;
+ if(isOpenWrt(target.type))target.ext.connection=connectionIdentity(target.ext.connection);
  if(loc?.kind==='native')loc.credentials={username:loc.credentials.username};
  if(loc?.kind==='rclone')loc.connection=remoteConnection(loc.remote,remoteConfig);
  return {
-  sources:sourcesSnapshot.map(({sourceId,mountPath,source})=>({sourceId,mountPath,type:source.type,ext:source.ext})),
+  sources:sourcesSnapshot.map(({sourceId,mountPath,source})=>({sourceId,mountPath,type:source.type,ext:isOpenWrt(source.type)?{...source.ext,connection:connectionIdentity(source.ext.connection)}:source.ext})),
   processor:recipe(processorSnapshot),target:{id:target.id,type:target.type,ext:target.ext}
  };
 }
@@ -57,6 +59,8 @@ function content(snapshot){
 // Admission and historical reads of the current generation must agree even
 // on credentials, which are deliberately excluded from repository identity.
 function checkCurrentAccess(g,current){
+ for(let i=0;i<current.sourcesSnapshot.length;i++)if(isOpenWrt(current.sourcesSnapshot[i].source.type)&&!equal(g.sourcesSnapshot[i].source.ext.connection,current.sourcesSnapshot[i].source.ext.connection))invalid();
+ if(isOpenWrt(current.targetSnapshot.type)&&!equal(g.targetSnapshot.ext.connection,current.targetSnapshot.ext.connection))invalid();
  const loc=current.targetSnapshot.ext.location;
  if(loc?.kind==='native'&&!equal(g.targetSnapshot.ext.location.credentials,loc.credentials))invalid();
  if(loc?.kind==='rclone'&&!equal(remoteFields(loc.remote,g.remoteConfig),remoteFields(loc.remote,current.remoteConfig)))invalid();
@@ -70,7 +74,8 @@ const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(v
 const boolean=value=>typeof value==='boolean';
 const oneOf=(...values)=>value=>values.includes(value);
 const receiptFields={
- kind:oneOf('file','directory','download','restore-point','configuration'),
+ kind:oneOf('file','directory','download','restore-point','configuration','openwrt-configuration'),
+ category:oneOf('dhcp-host','dns-domain'),recordCount:unsigned,running:boolean,
  artifactId:identifier,completedAt:timestamp,expiresAt:timestamp,downloadToken:identifier,
  fileName:value=>plain(value)&&!!value.trim()&&!/[\\/:]/.test(value)&&value!=='.'&&value!=='..',
  size:unsigned,completed:boolean
@@ -133,7 +138,7 @@ function validateGeneration(g,task){
  capabilities({...task,schedule:null,retention:{mode:'all'}},g);
 }
 function publicGeneration({remoteConfig,processorSnapshot,targetSnapshot,...g}){
- return {...g,processorSnapshot:publicProcessor(processorSnapshot),targetSnapshot:publicTarget(targetSnapshot)};
+ return {...g,sourcesSnapshot:g.sourcesSnapshot.map(binding=>({...binding,source:publicSource(binding.source)})),processorSnapshot:publicProcessor(processorSnapshot),targetSnapshot:publicTarget(targetSnapshot)};
 }
 export function createStore({stateDir,clock=Date.now}){
  let db,opening,handle,identity,fileIdentity,closed=false;
@@ -264,6 +269,14 @@ export function createStore({stateDir,clock=Date.now}){
    old.credentials=loc.credentials;put('generations',g);
   }
  }
+ function rotateOpenWrt(table,value){
+  if(!isOpenWrt(value.type))return;
+  for(const g of rows('generations')){
+   const definitions=table==='sources'?g.sourcesSnapshot.map(b=>b.source):[g.targetSnapshot];let changed=false;
+   for(const old of definitions)if(old.id===value.id&&old.type===value.type&&equal(connectionIdentity(old.ext.connection),connectionIdentity(value.ext.connection))){old.ext.connection=structuredClone(value.ext.connection);changed=true;}
+   if(changed)put('generations',g);
+  }
+ }
  function setRemoteConfigs(configs,{sections}={}){
   const registry=sections??new Map([...configs.values()].flatMap(config=>[...parseRcloneFile(config)]));
   for(const [id,config] of configs){
@@ -304,6 +317,7 @@ export function createStore({stateDir,clock=Date.now}){
   }
   put(table,value);
   if(old){
+   rotateOpenWrt(table,value);
    if(table==='targets')rotateNative(value);
    refresh();
   }else if(table==='processors')resolveTree(value);

@@ -4,6 +4,7 @@ import {parseSchedule} from './backup-schedule.mjs';
 import {inspectRcloneSection} from './backup-rclone-schema.mjs';
 import {parseRcloneFile} from './backup-rclone-format.mjs';
 import {selectRcloneClosure} from './backup-rclone-dependencies.mjs';
+import {isOpenWrt,parseConnection,publicConnection} from './backup-openwrt-model.mjs';
 export function parseRclone(config,remote,{allowIncomplete=false}={}){
  if(typeof config!=='string'||Buffer.byteLength(config)>65536||!config.isWellFormed()||/[\x00\r]/.test(config))fail('invalid_rclone_config');
  const sections=parseRcloneFile(config);
@@ -36,9 +37,11 @@ function fields(ext,allowed,code){
  keys(ext,['schemaVersion',...allowed],code);
 }
 const share=id=>text(id,{max:100,code:'invalid_share'});
-export function parseSource(body){
+export function parseSource(body,old){
  const code='invalid_source',source=definition(body,code),{type,ext}=source;
  switch(type){
+  case 'openwrt-dhcp-static':case 'openwrt-dns-static':
+   fields(ext,['connection'],code);source.ext={schemaVersion:1,connection:parseConnection(ext.connection,old?.type===type?old.ext.connection:undefined)};break;
   case 'directory':
    fields(ext,['shareId','path'],code);share(ext.shareId);relativePath(ext.path);break;
   case 'file':{
@@ -63,7 +66,7 @@ export function parseSource(body){
  source.name ||= defaultSourceName(source);
  return structuredClone(source);
 }
-export function publicSource(source){return structuredClone(source);}
+export function publicSource(source){const safe=structuredClone(source);if(isOpenWrt(safe.type))safe.ext.connection=publicConnection(safe.ext.connection);return safe;}
 
 function credential(value){
  text(value,{max:4096,code:'credential_missing'});
@@ -159,6 +162,8 @@ function location(input,previous){
 export function parseTarget(body,old){
  const code='invalid_target',target=structuredClone(definition(body,code)),{ext,type}=target;
  switch(type){
+  case 'openwrt-dhcp-static':case 'openwrt-dns-static':
+   fields(ext,['connection'],code);ext.connection=parseConnection(ext.connection,old?.type===type?old.ext.connection:undefined);break;
   case 'file':case 'duplicity':
    fields(ext,['location'],code);ext.location=location(ext.location,old?.ext.location);break;
   case 'directory':
@@ -175,6 +180,7 @@ export function parseTarget(body,old){
 }
 export function publicTarget(target){
  const safe=structuredClone(target),loc=safe.ext.location;
+ if(isOpenWrt(safe.type))safe.ext.connection=publicConnection(safe.ext.connection);
  if(loc?.kind==='native'){
   loc.credentialConfigured=!!Object.keys(loc.credentials).length;
   delete loc.credentials;
