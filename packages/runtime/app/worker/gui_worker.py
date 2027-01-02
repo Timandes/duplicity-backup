@@ -10,6 +10,22 @@ import hashlib
 import runpy
 from duplicity import config, dup_collections, dup_main, dup_time, errors, log
 
+# Direct sources use FD6 and a private per-read authorization channel on FD7.
+# The original canonical pathname stays in manifests and incremental identity.
+if os.environ.get("DB_DIRECT_SOURCE"):
+    import sys
+    sys.path.insert(0, os.path.dirname(__file__))
+    from direct_source import install
+    from duplicity import path as source_path
+    def authorize_source(actual):
+        os.write(7, (json.dumps({"path": os.fsdecode(actual)}) + "\n").encode())
+        if os.read(7, 1) != b"1":
+            raise errors.FatalError("authorization_required", log.ErrorCode.user_error)
+    def fatal_source(code):
+        raise errors.FatalError(code, log.ErrorCode.user_error)
+    install(source_path.Path, os.environ["DB_DIRECT_SOURCE"], 6, authorize_source, fatal_source)
+    os.write(7, b'{"ready":"source-guard"}\n')
+
 _original = dup_collections.CollectionsStatus.set_values
 
 def strict_collections(self, *args, **kwargs):
